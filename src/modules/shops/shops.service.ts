@@ -2,7 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { z } from 'zod';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { getShopPermissions, requireActorRole } from '../identity/authorization.js';
 import { ShopsPersistence } from './shops.persistence.js';
 import { AuthService } from '../identity/auth.service.js';
 import type {
@@ -11,6 +11,7 @@ import type {
   shopSettingsSchema,
   updateProfileSchema,
   passwordSchema,
+  SessionMembershipDto,
 } from './contracts.js';
 import { recordAudit, type AuditEvent } from '../../lib/audit.js';
 import { conflict, forbidden, notFound, unauthorized } from '../../lib/errors.js';
@@ -34,9 +35,14 @@ export class ShopsService {
       this.persistence.memberships(actor.user.id),
       this.auth.signInMethods(actor.user.id),
     ]);
+    const sessionMemberships: SessionMembershipDto[] = memberships.map(({ shop, role }) => ({
+      shop,
+      role,
+      permissions: getShopPermissions(role),
+    }));
     return {
       user: actor.user,
-      memberships,
+      memberships: sessionMemberships,
       session: actor.session && sessionMetadata(actor.session),
       ...methods,
     };

@@ -1,5 +1,7 @@
 # Shop team API
 
+`GET /api/v1/session` returns `memberships` with `shop`, `role` and `permissions` for each shop the signed-in account belongs to. `permissions` contains the effective shop action keys derived by the server for that membership. The endpoint requires the session cookie and returns `Cache-Control: no-store`. Accounts with zero shops receive an empty membership array.
+
 Owner routes use the cookie session and the `X-Shop-Id` header to select the shop. Writes require the session's CSRF proof. Owner responses containing account details use `Cache-Control: no-store`.
 
 | Method and path | Behavior |

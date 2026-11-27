@@ -8,6 +8,7 @@ import { SignJWT } from 'jose';
 import { pino } from 'pino';
 import { argon2id, hash } from 'argon2';
 import { SIGN_IN_LIMITER } from '../src/modules/identity/signin-limiter.js';
+import type { SessionMembershipDto } from '../src/modules/shops/contracts.js';
 import { countPasswordHashSettings } from './password-hash-report.js';
 import { waitForBlockedTransactions } from './support/postgresLocks.js';
 
@@ -56,6 +57,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
   const signupPassword = 'testpass10';
   const password = 'testpass';
   let shopId: string | undefined;
+  let foreignShopId: string | undefined;
   const getProof = (cookie = '') => api.post('/api/v1/auth/csrf').set({ Origin: origin, Cookie: cookie });
   const read = (browser: Browser) => api.get('/api/v1/session').set('Cookie', browser.cookie);
   const headers = (browser: Browser) => ({ Origin: origin, Cookie: browser.cookie, 'X-CSRF-Token': browser.proof });
@@ -120,6 +122,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const { user } = created.body;
     assert.deepEqual(created.body, { user: { id: user.id, email, fullName: 'Neuton Tester', avatarUrl: null } });
     const current = await authenticated(created);
+    assert.deepEqual((await read(current).expect(200)).body.memberships, []);
     const [stored] = await connection`SELECT password_hash FROM users WHERE id = ${user.id}`;
     assert.match(stored?.password_hash, /^\$argon2id\$v=19\$m=19456,t=3,p=1\$/);
     const legacy = await hash(password, { type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
@@ -135,13 +138,21 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const shop = await api.post('/api/v1/shops').set(headers(current)).send({ name: email });
     assert.equal(shop.status, 201);
     shopId = shop.body.shop.id as string;
+    const missingShop = await api.get('/api/v1/shop').set('Cookie', current.cookie).expect(400);
+    assert.equal(missingShop.body.error.code, 'MISSING_SHOP_ID');
     assert.equal((await api.get('/api/v1/shop').set({ Cookie: current.cookie, 'x-shop-id': shopId })).status, 200);
     assert.equal((await api.get('/api/v1/shop').set({ Cookie: current.cookie, 'x-shop-id': randomUUID() })).status, 403);
     const inspection = await read(current);
     assert.equal(inspection.status, 200);
     assert.equal(inspection.headers['cache-control'], 'no-store');
     assert.equal(inspection.body.user.fullName, 'Updated Name');
-    assert.deepEqual(inspection.body.memberships, [{ shop: shop.body.shop, role: 'owner' }]);
+    const [ownerMembership] = inspection.body.memberships as SessionMembershipDto[];
+    assert.equal(inspection.body.memberships.length, 1);
+    assert.ok(ownerMembership);
+    assert.equal(ownerMembership.role, 'owner');
+    assert.deepEqual(ownerMembership.shop, shop.body.shop);
+    assert.equal(ownerMembership.permissions.length, 34);
+    assert.ok(ownerMembership.permissions.includes('orders.view_profit'));
     assert.deepEqual(Object.keys(inspection.body.session).sort(), ['absoluteExpiresAt', 'id', 'idleExpiresAt', 'lastActivityAt', 'nextRenewalAt']);
 
     const jwt = await new SignJWT({ email }).setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
@@ -173,6 +184,20 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const unicodePassword = '😀'.repeat(64);
     const foreign = await authenticated(await api.post('/api/v1/auth/signup').set(headers(await anonymous()))
       .send({ email: otherEmail, password: unicodePassword }));
+    const foreignShop = await api.post('/api/v1/shops').set(headers(foreign)).send({ name: otherEmail }).expect(201);
+    foreignShopId = foreignShop.body.shop.id as string;
+    await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${foreignShopId}, ${user.id}, 'member')`;
+    const multiShop = await read(current).expect(200).expect('Cache-Control', 'no-store');
+    const memberships = multiShop.body.memberships as SessionMembershipDto[];
+    assert.equal(memberships.length, 2);
+    assert.deepEqual(memberships.find(({ shop }) => shop.id === shopId), ownerMembership);
+    const memberMembership = memberships.find(({ shop }) => shop.id === foreignShopId);
+    assert.ok(memberMembership);
+    assert.equal(memberMembership.role, 'member');
+    assert.equal(memberMembership.permissions.length, 10);
+    assert.ok(memberMembership.permissions.includes('payments.record'));
+    assert.ok(!memberMembership.permissions.includes('payments.record_refund'));
+    assert.ok(!memberMembership.permissions.includes('orders.view_profit'));
     const list = await api.get('/api/v1/auth/sessions').set('Cookie', current.cookie);
     assert.equal(list.body.sessions.length, 2);
     assert.equal(list.body.sessions.filter((session: { current: boolean }) => session.current).length, 1);
@@ -255,6 +280,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       .send({ currentPassword: unicodePassword, newPassword: signupPassword }).expect(200);
   } finally {
     if (shopId) await connection`DELETE FROM shops WHERE id = ${shopId}`;
+    if (foreignShopId) await connection`DELETE FROM shops WHERE id = ${foreignShopId}`;
     await connection`DELETE FROM users WHERE email IN (${email}, ${otherEmail}, ${googleOnlyEmail})`;
     await app.close();
     await connection.end();
