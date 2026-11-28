@@ -5,9 +5,13 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from '../src/db/schema/index.js';
-import { ShopsPersistence } from '../src/modules/shops/shops.persistence.js';
+import { SHOPS_DATABASE, ShopsPersistence } from '../src/modules/shops/shops.persistence.js';
 import { createShopSchema } from '../src/modules/shops/contracts.js';
 import { generateUniqueSlug } from '../src/lib/slug.js';
+import { AppModule } from '../src/app.js';
+import { IdentityRepository, SessionVerifier } from '../src/modules/identity/identity.ports.js';
+import { DrizzleIdentityRepository } from '../src/modules/identity/identity.repository.js';
+import { httpClient, testApplication } from './support/httpClient.js';
 const url = testDatabaseUrl;
 test(
   'onboarding rolls shop and owner back together and renamed slugs exclude only their own shop',
@@ -69,3 +73,63 @@ test(
     }
   },
 );
+
+test('shop settings require independent read and edit grants while personal profile remains available', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 20000,
+}, async () => {
+  const connection = postgres(url!);
+  const database = drizzle(connection, { schema });
+  const shopId = randomUUID();
+  const foreignShopId = randomUUID();
+  const accounts = (['owner', 'admin', 'member'] as const).map(role => ({
+    id: randomUUID(), email: `${randomUUID()}@example.test`, fullName: role, role,
+  }));
+  const [owner, admin, member] = accounts;
+  assert.ok(owner && admin && member);
+  const app = httpClient(await testApplication(AppModule, [
+    [SHOPS_DATABASE, database],
+    [IdentityRepository, new DrizzleIdentityRepository(database)],
+    [SessionVerifier, { verify: async (token: string) => accounts.find(account => account.id === token) ?? null }],
+  ]));
+  const headers = (account: typeof owner, selectedShopId: string = shopId) => ({
+    cookie: `__Host-neuton-session=${account.id}`, 'x-shop-id': selectedShopId,
+  });
+  const read = (account: typeof owner, selectedShopId?: string) =>
+    app.inject({ method: 'GET', url: '/api/v1/shop', headers: headers(account, selectedShopId) });
+  const write = (account: typeof owner, hourlyLaborCost: number) =>
+    app.inject({ method: 'PATCH', url: '/api/v1/shop', headers: headers(account), payload: { hourlyLaborCost } });
+  try {
+    await database.insert(schema.users).values(accounts.map(({ id, email, fullName }) => ({ id, email, fullName })));
+    await database.insert(schema.shops).values([
+      { id: shopId, name: 'Settings shop', slug: shopId, hourlyLaborCost: '25.00' },
+      { id: foreignShopId, name: 'Foreign shop', slug: foreignShopId },
+    ]);
+    await database.insert(schema.shopMembers).values(accounts.map(({ id, role }) => ({ shopId, userId: id, role })));
+
+    assert.equal((await read(member)).statusCode, 403);
+    assert.equal((await write(member, 80)).statusCode, 403);
+    assert.equal((await write(admin, 90)).statusCode, 403);
+    assert.equal((await read(owner, foreignShopId)).statusCode, 403);
+    for (const account of [owner, admin]) {
+      const response = await read(account);
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.headers['cache-control'], 'no-store');
+      assert.equal(response.json().shop.hourlyLaborCost, '25.00');
+    }
+    const edited = await write(owner, 30);
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.equal(edited.json().shop.hourlyLaborCost, '30.00');
+    assert.equal((await read(admin)).json().shop.hourlyLaborCost, '30.00');
+
+    const personal = await app.inject({ method: 'GET', url: '/api/v1/profile',
+      headers: { cookie: headers(member).cookie } });
+    assert.equal(personal.statusCode, 200, personal.body);
+    assert.equal(personal.json().profile.id, member.id);
+  } finally {
+    await app.close();
+    await connection`DELETE FROM shops WHERE id IN (${shopId}, ${foreignShopId})`;
+    await connection`DELETE FROM users WHERE id IN ${connection(accounts.map(account => account.id))}`;
+    await connection.end();
+  }
+});

@@ -2,7 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { z } from 'zod';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
-import { getShopPermissions, requireActorRole } from '../identity/authorization.js';
+import { getShopPermissions, requireShopPermission } from '../identity/authorization.js';
 import { ShopsPersistence } from './shops.persistence.js';
 import { AuthService } from '../identity/auth.service.js';
 import type {
@@ -101,11 +101,11 @@ export class ShopsService {
     return { shop };
   }
   async find(actor: ActorContext) {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'settings.view');
     return { shop: await this.persistence.find(actor.shop.id) };
   }
   async update(actor: ActorContext, body: z.infer<typeof shopSettingsSchema>) {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'settings.edit');
     const shop = await this.persistence.update(actor.shop, body);
     await this.audit(actor, shop.id, 'SHOP_UPDATED', {
       fields: Object.keys(body),
