@@ -56,7 +56,7 @@ export class OrdersService {
       await effect();
   }
   async list(actor: ActorContext, query: ListOrdersInput): Promise<PublicOrderResponse<ListOrdersOutput>> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'orders.view');
     const { rows, total } = await this.persistence.list(actor.shop.id, query);
     const history = await this.persistence.paymentHistory(actor.shop.id, rows.map(order => order.id));
     return projectOrderResponse(actor, {
@@ -69,10 +69,10 @@ export class OrdersService {
     });
   }
   async detail(actor: ActorContext, id: string): Promise<PublicOrderResponse<OrderDetailOutput>> {
+    requireShopPermission(actor, 'orders.view');
     return projectOrderResponse(actor, await this.readDetail(actor, id));
   }
   private async readDetail(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
     const order = await this.persistence.find(actor.shop.id, id);
     const [{ items, sources }, history, stock] = await Promise.all([
       this.persistence.detailLines(actor.shop.id, id),
@@ -111,7 +111,7 @@ export class OrdersService {
     };
   }
   async create(actor: ActorContext, body: CreateOrderInput): Promise<CreateOrderOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.create');
     if (!this.transaction) {
       const effects: Array<() => Promise<void>> = [];
       let attempts = 0;
@@ -203,7 +203,7 @@ export class OrdersService {
   }
 
   async edit(actor: ActorContext, id: string, body: UpdateOrderInput): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.edit');
     const order = await this.persistence.find(actor.shop.id, id);
     if (order.status !== 'processing') throw conflict('Only processing orders can be edited.');
     const shop = await this.persistence.currentShop(actor.shop.id);
@@ -261,7 +261,7 @@ export class OrdersService {
   }
 
   async verify(actor: ActorContext, id: string): Promise<OrderMutationOutput> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'orders.mark_delivered');
     const order = await this.persistence.find(actor.shop.id, id);
     if (order.status !== 'processing')
       throw badRequest(`Order is already ${order.status}`);
@@ -282,7 +282,7 @@ export class OrdersService {
     return { order: mapOrder(next) };
   }
   async undoDelivery(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.undo_delivery');
     if (!this.transaction) throw new Error('Undo delivery requires a transaction');
     await this.persistence.undoDelivery(actor.shop.id, id);
     await recordAudit({
@@ -325,7 +325,7 @@ export class OrdersService {
     return this.readDetail(actor, id);
   }
   async cancel(actor: ActorContext, id: string, decision: CancellationDecision): Promise<CancelOrderOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.cancel');
     if (!this.transaction) throw new Error('Order cancellation requires a transaction');
     const outcome = await cancelProcessingOrder(this.transaction, { shopId: actor.shop.id, orderId: id,
       userId: actor.user.id, ipAddress: actor.ipAddress, traceId: actor.traceId }, decision);

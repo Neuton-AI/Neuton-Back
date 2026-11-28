@@ -291,9 +291,13 @@ test(
       try {
         const replay = await member.inject({ method: 'POST', url: `/api/v1/orders/${createdOrderId}/verify`,
           headers: { ...headers, 'x-sync-id': verifyMutation, 'x-sync-version': String(orderVersion + 100) } });
-        assert.equal(replay.statusCode, 200, replay.body);
+        assert.equal(replay.statusCode, 403, replay.body);
         assert.doesNotMatch(replay.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
-        assert.equal(replay.json().order.status, 'delivered');
+        const createReplay = await member.inject({ method: 'POST', url: '/api/v1/orders', payload: orderPayload,
+          headers: { ...headers, 'x-sync-id': createMutation, 'x-sync-version': String(orderVersion) } });
+        assert.equal(createReplay.statusCode, 201, createReplay.body);
+        assert.doesNotMatch(createReplay.body, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        assert.equal(createReplay.json().order.id, createdOrderId);
       } finally {
         await member.close();
       }

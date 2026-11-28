@@ -15,6 +15,87 @@ import { buildSyncApplication } from './support/syncApp.js';
 const databaseUrl = testDatabaseUrl;
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
 
+test('Member can create and edit an order while fulfillment requires a separate grant', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
+  const connection = postgres(databaseUrl!);
+  const database = drizzle(connection, { schema });
+  const shopId = randomUUID();
+  const userId = randomUUID();
+  const recipeId = randomUUID();
+  const shop = { ...actorFor().shop, id: shopId, slug: shopId };
+  const member = await buildSyncApplication(database, shop, userId, 'member');
+  const admin = await buildSyncApplication(database, shop, userId, 'admin');
+  const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
+  try {
+    await database.insert(users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
+    await database.insert(shops).values(shop);
+    await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Bread', status: 'verified' });
+    const created = await member.inject({ method: 'POST', url: '/api/v1/orders', headers, payload: {
+      customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', refundDue: '80.00',
+      deliveryFee: '0.00', items: [{ recipeId, quantity: 1, unitPrice: 20 }],
+    } });
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(created.json().order.status, 'processing');
+    const id = created.json().order.id;
+    const url = `/api/v1/orders/${id}`;
+    const snapshot = async () => {
+      const response = await member.inject({ method: 'GET', url, headers: { ...headers, 'x-sync-snapshot': 'true' } });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json();
+    };
+    const initial = await snapshot();
+    const lineId = initial.order.items[0].id;
+    const command = (client: typeof member, path: string, base: number, payload?: object, mutationId = randomUUID()) =>
+      client.inject({ method: path ? 'POST' : 'PATCH', url: url + path, headers: { ...headers,
+        'x-sync-id': mutationId, 'x-sync-version': String(base + 100), 'x-sync-base-version': String(base) }, payload });
+    const edit = { deliveryFee: '4.00', items: [{ lineId, quantity: 2 }] };
+    assert.equal((await command(member, '', initial.syncVersion, { ...edit, status: 'cancelled', refundDue: '80.00' })).statusCode, 400);
+    const editKey = randomUUID();
+    const edited = await command(member, '', initial.syncVersion, edit, editKey);
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.doesNotMatch(edited.body, /"(?:netProfit|totalCost|unitCost|appliedProfitMargin)"\s*:/);
+    assert.equal(edited.json().order.totalAmount, '44.00');
+    assert.equal(edited.json().order.paymentSummary.balanceDue, '44.00');
+    const base = edited.json().syncVersion;
+    const beforeDenials = await snapshot();
+    const cancel = { madeItems: true, stockItems: [{ orderItemId: lineId, quantity: 1 }] };
+    const undo = { confirmedMarkedByMistake: true };
+    assert.equal((await member.inject({ method: 'POST', url: `${url}/verify`, headers })).statusCode, 403);
+    assert.equal((await command(member, '/verify', base)).statusCode, 403);
+    assert.equal((await command(member, '/undo-delivery', base, undo)).statusCode, 403);
+    assert.equal((await command(member, '/cancel', base, cancel)).statusCode, 403);
+    assert.equal((await member.inject({ method: 'DELETE', url, headers })).statusCode, 403);
+    assert.deepEqual(await snapshot(), beforeDenials);
+    assert.deepEqual(await database.select().from(schema.finishedStock).where(eq(schema.finishedStock.shopId, shopId)), []);
+    const receipts = await database.select().from(schema.documentMutations).where(eq(schema.documentMutations.shopId, shopId));
+    assert.deepEqual(receipts.map(row => row.id), [editKey]);
+    const audits = await database.select().from(auditLogs).where(eq(auditLogs.resourceId, id));
+    assert.deepEqual(audits.map(row => row.eventType).sort(), ['ORDER_CREATED', 'ORDER_UPDATED']);
+
+    const verifyKey = randomUUID();
+    const delivered = await command(admin, '/verify', base, undefined, verifyKey);
+    assert.equal(delivered.statusCode, 200, delivered.body);
+    assert.equal(delivered.json().order.status, 'delivered');
+    assert.equal((await command(member, '/verify', base, undefined, verifyKey)).statusCode, 403);
+    assert.equal((await command(member, '', base + 100, edit)).statusCode, 409);
+    const reopened = await command(admin, '/undo-delivery', base + 100, undo);
+    assert.equal(reopened.statusCode, 200, reopened.body);
+    assert.equal((await member.inject({ method: 'DELETE', url, headers })).statusCode, 403);
+    assert.equal((await admin.inject({ method: 'DELETE', url, headers })).statusCode, 409);
+    const canceled = await command(admin, '/cancel', reopened.json().syncVersion, cancel);
+    assert.equal(canceled.statusCode, 200, canceled.body);
+    assert.equal(canceled.json().order.status, 'cancelled');
+    assert.equal(canceled.json().stockAdded[0].quantityAdded, 1);
+  } finally {
+    await Promise.all([member.close(), admin.close()]);
+    await database.delete(schema.finishedStock).where(eq(schema.finishedStock.shopId, shopId));
+    await database.delete(shops).where(eq(shops.id, shopId));
+    await database.delete(users).where(eq(users.id, userId));
+    await connection.end();
+  }
+});
+
 test('undo delivery is scoped, versioned, audited, and replayable', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {

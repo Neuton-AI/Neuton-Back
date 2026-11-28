@@ -22,7 +22,7 @@ import {
 } from '@nestjs/common';
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { requireShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { OrdersService } from './orders.service.js';
 import { projectOrderResponse } from './order-response.js';
@@ -72,7 +72,7 @@ export class OrdersController {
     let reportedLegacyContract = false;
     const result = await this.sync.mutate(
       actor,
-      { ...orderMutation(request, null, 201), transactionIsolation: 'serializable' },
+      { ...orderMutation(request, null, 201), transactionIsolation: 'serializable', action: { permission: 'orders.create' } },
       async (tx, afterCommit) => {
         const input = createOrderSchema.parse(body);
         if (!reportedLegacyContract && (
@@ -108,7 +108,8 @@ export class OrdersController {
     const input = updateOrderSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, transactionIsolation: 'serializable' },
+      { ...mutation, mutationId, version, baseVersion, transactionIsolation: 'serializable',
+        action: { permission: 'orders.edit' } },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Order edit requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).edit(actor, id, input);
@@ -134,7 +135,7 @@ export class OrdersController {
       actor,
       {
         ...orderMutation(request, id),
-        allowedRoles: ['owner', 'admin', 'member'],
+        action: { permission: 'orders.mark_delivered' },
       },
       async (tx, afterCommit) => {
         const service =
@@ -164,7 +165,8 @@ export class OrdersController {
     undoDeliverySchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
+        action: { permission: 'orders.undo_delivery' } },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Undo delivery requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).undoDelivery(actor, id);
@@ -255,7 +257,8 @@ export class OrdersController {
     const decision = cancelOrderSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
+        action: { permission: 'orders.cancel' } },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Order cancellation requires a sync transaction');
         const result = await this.orders.inTransaction(tx, afterCommit).cancel(actor, id, decision);
@@ -272,7 +275,7 @@ export class OrdersController {
   @Delete(':id')
   legacyCancel(@CurrentActor() actor: ActorContext, @Param() params: unknown) {
     orderIdSchema.parse(params);
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.cancel');
     throw conflict('Reload the app and use Cancel from the order details.');
   }
 }

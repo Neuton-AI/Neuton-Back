@@ -11,12 +11,12 @@ test('create input rejects fractional quantity and strips caller supplied lifecy
   const body = createOrderSchema.parse({ customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', items: [{ recipeId: '44444444-4444-4444-4444-444444444444', quantity: 1 }] });
   assert.equal('status' in body, false);
 });
-test('business service refuses member mutations before touching persistence', async () => {
+test('business service refuses member fulfillment before touching persistence', async () => {
   const repository = new OrdersPersistence({} as never);
   const service = new OrdersService(repository, new OrdersAudit());
   await assert.rejects(service.cancel(actorFor('member'), '44444444-4444-4444-4444-444444444444',
     { madeItems: false, stockItems: [] }), { statusCode: 403 });
-  await assert.rejects(service.create(actorFor('member'), { customerName: 'Dana', destinationAddress: 'Market Street', items: [] }), { statusCode: 403 });
+  await assert.rejects(service.verify(actorFor('member'), '44444444-4444-4444-4444-444444444444'), { statusCode: 403 });
 });
 import request from 'supertest';
 import { FakeDb } from './support/fakeDb.js';
@@ -122,7 +122,7 @@ test('Nest order authorization, missing resources and input validation have stab
     assert.equal((await request(server).get('/api/v1/orders/not-id').set(auth)).status, 400);
     assert.equal((await request(server).get(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 404);
     assert.equal((await request(server).delete(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 403);
-    assert.equal((await request(server).post('/api/v1/orders').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', items: [{ recipeId: RECIPE_ID, quantity: 1 }] })).status, 403);
+    assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 403);
   }
   finally {
     await h.close();
