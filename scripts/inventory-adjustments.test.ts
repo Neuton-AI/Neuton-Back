@@ -36,9 +36,10 @@ test('Member cannot submit or replay stock adjustments', async () => {
   const db = new FakeDb();
   h.use({ db: db as never });
   try {
-    for (const headers of [{ 'idempotency-key': KEY }, {}]) {
+    for (const retryKey of [KEY, undefined]) {
       const response = await h.app.inject({
-        method: 'POST', url: '/api/v1/inventory/adjust', headers,
+        method: 'POST', url: '/api/v1/inventory/adjust',
+        headers: retryKey ? { 'idempotency-key': retryKey } : undefined,
         payload: { adjustments: [{ inventoryItemId: ID, deltaQuantity: 2 }] },
       });
       assert.equal(response.statusCode, 403, response.body);
