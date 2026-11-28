@@ -6,7 +6,7 @@ import { INVITABLE_SHOP_ROLES } from '../../db/schema/shop-invitations.js';
 import { SHOP_ROLES } from '../../db/schema/enums.js';
 import { recordAudit } from '../../lib/audit.js';
 import { conflict, forbidden, notFound } from '../../lib/errors.js';
-import { hasShopPermission, requireActorRole, requireShopPermission } from '../identity/authorization.js';
+import { hasShopPermission, requireShopPermission, type ShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
 import { SyncEvents } from '../sync/sync-events.js';
@@ -43,14 +43,16 @@ async function lockActingMembership(tx: Transaction, actor: ActorContext) {
   return membership;
 }
 
-async function lockManagedMember(tx: Transaction, actor: ActorContext, membershipId: string) {
-  const actingMembership = await lockActingMembership(tx, actor);
-  if (actingMembership.role !== 'owner') throw forbidden();
+function requireAnyTeamPermission(role: ActorContext['role'], ...permissions: ShopPermission[]) {
+  if (!permissions.some((permission) => hasShopPermission(role, permission))) throw forbidden();
+}
+
+async function lockManagedMember(tx: Transaction, shopId: string, membershipId: string) {
   const [member] = await tx.select({ id: shopMembers.id, userId: shopMembers.userId, role: shopMembers.role })
     .from(shopMembers)
     .where(and(
       eq(shopMembers.id, membershipId),
-      eq(shopMembers.shopId, actor.shop.id),
+      eq(shopMembers.shopId, shopId),
       inArray(shopMembers.role, [...INVITABLE_SHOP_ROLES]),
     ))
     .for('update');
@@ -96,9 +98,11 @@ export class ShopTeamService {
   }
 
   async changeRole(actor: ActorContext, membershipId: string, role: ShopTeamRole) {
-    requireActorRole(actor, ['owner']);
     await this.database.transaction(async (tx) => {
-      const member = await lockManagedMember(tx, actor, membershipId);
+      const actingMembership = await lockActingMembership(tx, actor);
+      requireAnyTeamPermission(actingMembership.role, 'team.promote_member', 'team.demote_admin');
+      const member = await lockManagedMember(tx, actor.shop.id, membershipId);
+      requireShopPermission(actingMembership, member.role === 'member' ? 'team.promote_member' : 'team.demote_admin');
       if (member.role === role) return;
 
       await tx.update(shopMembers).set({ role }).where(eq(shopMembers.id, member.id));
@@ -114,9 +118,11 @@ export class ShopTeamService {
   }
 
   async removeMember(actor: ActorContext, membershipId: string) {
-    requireActorRole(actor, ['owner']);
     await this.database.transaction(async (tx) => {
-      const member = await lockManagedMember(tx, actor, membershipId);
+      const actingMembership = await lockActingMembership(tx, actor);
+      requireAnyTeamPermission(actingMembership.role, 'team.remove_member', 'team.remove_admin');
+      const member = await lockManagedMember(tx, actor.shop.id, membershipId);
+      requireShopPermission(actingMembership, member.role === 'member' ? 'team.remove_member' : 'team.remove_admin');
       await tx.delete(shopMembers).where(eq(shopMembers.id, member.id));
       await recordAudit({
         shopId: actor.shop.id,
@@ -132,9 +138,7 @@ export class ShopTeamService {
   }
 
   async searchAccounts(actor: ActorContext, { query, page }: SearchShopAccounts) {
-    if (!hasShopPermission(actor.role, 'team.invite_member') && !hasShopPermission(actor.role, 'team.invite_admin')) {
-      throw forbidden();
-    }
+    requireAnyTeamPermission(actor.role, 'team.invite_member', 'team.invite_admin');
     const shopId = actor.shop.id;
     const rows = await this.database.select({
       id: users.id,
@@ -221,10 +225,7 @@ export class ShopTeamService {
   async cancel(actor: ActorContext, invitationId: string) {
     await this.database.transaction(async (tx) => {
       const actingMembership = await lockActingMembership(tx, actor);
-      if (!hasShopPermission(actingMembership.role, 'team.cancel_member_invitation') &&
-          !hasShopPermission(actingMembership.role, 'team.cancel_admin_invitation')) {
-        throw forbidden();
-      }
+      requireAnyTeamPermission(actingMembership.role, 'team.cancel_member_invitation', 'team.cancel_admin_invitation');
       const shopId = actor.shop.id;
       const [invitation] = await tx.select({ offeredRole: shopInvitations.offeredRole })
         .from(shopInvitations)

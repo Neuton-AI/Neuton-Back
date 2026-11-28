@@ -261,6 +261,79 @@ test('owner removal revokes existing access only in the selected shop and allows
   }
 });
 
+test('Admin removal follows the locked target role during concurrent Owner promotion', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 45000,
+}, async () => {
+  const { app, api, account, shop } = await invitationFixture();
+  const connection = postgres(testDatabaseUrl!);
+  try {
+    const owner = await account('Promotion Owner');
+    const admin = await account('Removal Admin');
+    const member = await account('Removal Member');
+    const firstTarget = await account('Promotion First');
+    const secondTarget = await account('Removal First');
+    const shopId = await shop(owner, 'Promotion Race Shop');
+    const memberships = await connection<{ id: string; user_id: string }[]>`
+      INSERT INTO shop_members (shop_id, user_id, role) VALUES
+        (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${firstTarget.id}, 'member'), (${shopId}, ${secondTarget.id}, 'member')
+      RETURNING id, user_id
+    `;
+    const adminMembership = memberships.find(({ user_id }) => user_id === admin.id);
+    const firstMembership = memberships.find(({ user_id }) => user_id === firstTarget.id);
+    const secondMembership = memberships.find(({ user_id }) => user_id === secondTarget.id);
+    assert.ok(adminMembership && firstMembership && secondMembership);
+    await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${shopId}, ${member.id}, 'member')`;
+    const remove = (actor: typeof owner, id: string) =>
+      api.delete(`${rosterPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId });
+    const change = (actor: typeof owner, id: string, role: 'admin' | 'member') =>
+      api.patch(`${rosterPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId }).send({ role });
+    await change(admin, adminMembership.id, 'member').expect(403);
+    await change(admin, firstMembership.id, 'member').expect(403);
+    await remove(member, firstMembership.id).expect(403);
+    await remove(admin, adminMembership.id).expect(403);
+
+    for (const [promoteFirst, { id }] of [[true, firstMembership], [false, secondMembership]] as const) {
+      const promote = () => change(owner, id, 'admin');
+      const removeTarget = () => remove(admin, id);
+      const first = promoteFirst ? promote : removeTarget;
+      const second = promoteFirst ? removeTarget : promote;
+      const queued = await connection.begin(async (tx) => {
+        const [blocker] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
+        assert.ok(blocker);
+        const winner = first().then((response) => response.status);
+        await waitForBlockedTransactions(connection, blocker.pid, 1);
+        const loser = second().then((response) => response.status);
+        await waitForBlockedTransactions(connection, blocker.pid, 2);
+        return { winner, loser };
+      });
+      assert.deepEqual(await Promise.all([queued.winner, queued.loser]), [204, promoteFirst ? 403 : 404]);
+      const rows = await connection<{ role: string }[]>`SELECT role FROM shop_members WHERE id = ${id}`;
+      assert.deepEqual(rows.map(({ role }) => role), promoteFirst ? ['admin'] : []);
+      const audit = await connection<{ event_type: string; user_id: string; metadata: { previousRole: string; role?: string } }[]>`
+        SELECT event_type, user_id, metadata FROM audit_logs WHERE shop_id = ${shopId} AND resource_id = ${id}
+      `;
+      if (promoteFirst) {
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0]?.event_type, 'SHOP_MEMBER_ROLE_CHANGED');
+        assert.equal(audit[0]?.user_id, owner.id);
+        assert.equal(audit[0]?.metadata.previousRole, 'member');
+        assert.equal(audit[0]?.metadata.role, 'admin');
+      } else {
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0]?.event_type, 'SHOP_MEMBER_REMOVED');
+        assert.equal(audit[0]?.user_id, admin.id);
+        assert.equal(audit[0]?.metadata.previousRole, 'member');
+      }
+    }
+    await remove(admin, firstMembership.id).expect(403);
+    await remove(owner, firstMembership.id).expect(204);
+  } finally {
+    await app.close();
+    await connection.end();
+  }
+});
+
 test('actors with an invitation grant can search literal account fragments with scoped eligibility and pagination', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
