@@ -140,6 +140,37 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     for (const effect of effects) await effect();
     assert.deepEqual(app.audits.map(audit => audit.eventType), ['RECIPE_CREATED']);
     assert.deepEqual(events.map(event => event.event), ['recipe_created']);
+
+    const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
+    const member = request(app.app.getHttpServer());
+    const draftPath = `/api/v1/recipes/${draftId}`;
+    await member.post('/api/v1/recipes').set(headers).send(recipeInput).expect(403);
+    await member.patch(draftPath).set(headers).send({ name: 'Unauthorized' }).expect(403);
+    await member.post(`${draftPath}/verify`).set(headers).send({}).expect(403);
+    const usage = { rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg' };
+    await member.post(`${draftPath}/barcode-price`).set(headers).send({ barcode: '12345678', ...usage }).expect(403);
+    await member.post(`${draftPath}/manual-product`).set(headers).send({
+      ...usage, name: 'Flour', price: 5, packageSize: 1, packageUnit: 'kg',
+    }).expect(403);
+    assert.equal((await connection`SELECT count(*)::int AS count FROM general_prices`)[0]?.count, 0);
+    assert.equal((await connection`SELECT name FROM recipes WHERE id=${draftId}`)[0]?.name, 'Draft');
+
+    for (const role of ['admin', 'owner'] as const) {
+      const editor = await buildNestCatalogApp(database, role);
+      try {
+        const api = request(editor.app.getHttpServer());
+        const created = await api.post('/api/v1/recipes').set(headers)
+          .send({ ...recipeInput, name: `${role} manual recipe` }).expect(201);
+        const path = `/api/v1/recipes/${created.body.recipe.id}`;
+        await api.patch(path).set(headers).send({ description: 'Edited' }).expect(200);
+        await api.post(`${path}/verify`).set(headers).send({}).expect(200).expect(({ body }) => {
+          assert.equal(body.recipe.status, 'verified');
+          assert.equal(body.recipe.description, 'Edited');
+        });
+      } finally {
+        await editor.close();
+      }
+    }
   } finally {
     await app?.close();
     await connection.unsafe(`DROP SCHEMA IF EXISTS ${namespace} CASCADE`);

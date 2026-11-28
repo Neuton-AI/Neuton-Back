@@ -15,6 +15,7 @@ import request from 'supertest';
 import { db } from '../src/db/client.js';
 import { mediaUploads, receipts, recipes, shops, users } from '../src/db/schema/index.js';
 import { buildNestPhase2App, SHOP_ID, USER_ID } from './support/nestPhase2App.js';
+import { buildNestCatalogApp } from './support/nestCatalogApp.js';
 
 const SHOP = '11111111-1111-1111-1111-111111111111';
 const UPLOAD = '22222222-2222-2222-2222-222222222222';
@@ -56,6 +57,9 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
   const apps = await Promise.all([
     buildNestPhase2App(db, 'member'), buildNestPhase2App(db, 'admin'), buildNestPhase2App(db, 'owner'),
   ]);
+  const catalogApps = await Promise.all([
+    buildNestCatalogApp(db, 'member'), buildNestCatalogApp(db, 'admin'), buildNestCatalogApp(db, 'owner'),
+  ]);
   const [member, admin] = apps;
   const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
   const post = (app: typeof member, path: string, body: object) => request(app.app.getHttpServer())
@@ -90,6 +94,49 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     const [recipeRow] = await db.select().from(recipes).where(eq(recipes.id, recipe.recipeId));
     assert.equal(receiptRow?.status, 'pending');
     assert.equal(recipeRow?.status, 'pending');
+    const recipePath = `/api/v1/recipes/${recipe.recipeId}`;
+    const adminCatalog = request(catalogApps[1]!.app.getHttpServer());
+    await adminCatalog.post(`${recipePath}/verify`).set(headers).send({}).expect(409);
+    const worker: WorkerDeps = {
+      db,
+      getObjectBytes: async () => new Uint8Array(source.byteSize),
+      searchProduct: async () => [],
+      extractOrder: async () => null,
+      extractReceipt: async () => ({
+        merchantName: 'Capture Market', receiptDate: null, totalAmount: 4, taxAmount: null, currency: 'USD',
+        items: [{
+          rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSku: null, isSkuEnriched: false,
+          rawSrcUnit: 'kg', srcUnit: 'kg', srcUnitAmount: null, baseUnit: null, baseUnitAmount: null,
+          unitPrice: 4, totalPrice: 4, confidence: 1,
+        }],
+      }),
+      extractRecipe: async () => ({
+        name: 'Captured focaccia', description: null, prepTimeMinutes: 20,
+        yieldQuantity: 2, yieldUnit: 'portions', allergens: ['gluten'],
+        steps: [{ stepNumber: 1, instruction: 'Bake.' }],
+        ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null }],
+      }),
+    };
+    for (const data of [...member.dispatched, ...admin.dispatched] as MediaJobData[]) {
+      const job = { id: `upload-${data.uploadId}`, data, updateProgress: async () => {} };
+      await runJob(data, job as unknown as Job<MediaJobData>, worker);
+    }
+    const receiptStatus = await request(member.app.getHttpServer())
+      .get(`/api/v1/receipts/${receipt.receiptId}/status`).set(headers).expect(200);
+    assert.equal(receiptStatus.body.status, 'unverified');
+    for (const app of catalogApps) {
+      await request(app.app.getHttpServer()).get(recipePath).set(headers).expect(200).expect(({ body }) => {
+        assert.equal(body.recipe.name, 'Captured focaccia');
+        assert.equal(body.recipe.status, 'unverified');
+        assert.equal(body.recipe.shopId, SHOP_ID);
+        assert.equal(body.recipe.sources[0].storagePath, recipe.sources[0].storagePath);
+      });
+    }
+    await adminCatalog.patch(recipePath).set(headers).send({ name: 'Reviewed focaccia' }).expect(200);
+    await adminCatalog.post(`${recipePath}/verify`).set(headers).send({}).expect(200).expect(({ body }) => {
+      assert.equal(body.recipe.status, 'verified');
+      assert.equal(body.recipe.name, 'Reviewed focaccia');
+    });
 
     const [foreignReceipt] = await db.insert(receipts).values({
       shopId: otherShopId, storagePath: `${otherShopId}/receipts/foreign.jpg`,
@@ -104,7 +151,7 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     await post(member, 'download-url', { path: unboundPath }).expect(404);
     assert.equal(member.dispatched.length, 1);
   } finally {
-    await Promise.all(apps.map((app) => app.close()));
+    await Promise.all([...apps, ...catalogApps].map((app) => app.close()));
     await db.delete(shops).where(eq(shops.id, SHOP_ID));
     await db.delete(shops).where(eq(shops.id, otherShopId));
     await db.delete(users).where(eq(users.id, USER_ID));

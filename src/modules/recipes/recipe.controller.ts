@@ -2,6 +2,7 @@ import { Req, Res, Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
+import { requireShopPermission } from '../identity/authorization.js';
 import type { Response } from 'express';
 import type { HttpRequest } from '../../http/request-context.js';
 import { syncMutation, sendMutation } from '../../http/sync-mutation.js';
@@ -27,7 +28,7 @@ export class RecipeController {
     const id = recipeIdSchema.parse(params).id;
     const result = await this.sync.mutate(
       actor,
-      syncMutation(request, 'recipe', id, 200),
+      { ...syncMutation(request, 'recipe', id), action: { permission: 'recipes.archive' } },
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
@@ -92,7 +93,7 @@ export class RecipeController {
     const id = recipeIdSchema.parse(params).id;
     const result = await this.sync.mutate(
       actor,
-      syncMutation(request, 'recipe', id, 200),
+      { ...syncMutation(request, 'recipe', id), action: { permission: 'recipes.edit' } },
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
@@ -114,15 +115,17 @@ export class RecipeController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = recipeIdSchema.parse(params).id;
+    const input = verifyRecipeSchema.parse(body);
+    if (input.ingredients) requireShopPermission(actor, 'recipes.edit');
     const result = await this.sync.mutate(
       actor,
-      syncMutation(request, 'recipe', id, 200),
+      { ...syncMutation(request, 'recipe', id), action: { permission: 'recipes.verify' } },
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
             ? this.recipeService.inTransaction(tx, afterCommit)
             : this.recipeService;
-        return service.verifyRecipe(actor, id, verifyRecipeSchema.parse(body));
+        return service.verifyRecipe(actor, id, input);
       },
     );
     return sendMutation(response, result);

@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { requireShopPermission } from '../identity/authorization.js';
 import { DomainAudit } from '../../lib/domainAudit.js';
 import { RecipePersistence } from './recipe.persistence.js';
 import type { DatabaseTransaction } from '../../db/types.js';
@@ -53,7 +53,7 @@ export class RecipeService {
     actor: ActorContext,
     id: string,
   ): Promise<{ ok: true; mode: 'hard' | 'soft' }> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'recipes.archive');
     const result = await new RecipeDeletionPersistence(
       this.persistence.database,
     ).delete(actor.shop.id, id, actor.traceId);
@@ -78,7 +78,7 @@ export class RecipeService {
     id: string,
     input: z.infer<typeof manualProductSchema>,
   ) {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'recipes.edit');
     await this.persistence.assertRecipe(actor.shop.id, id);
     return {
       product: await this.persistence.manualProduct(
@@ -94,7 +94,7 @@ export class RecipeService {
     id: string,
     input: BarcodePriceInput,
   ): Promise<{ price: BarcodePriceDto }> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'recipes.edit');
     await this.persistence.assertRecipe(actor.shop.id, id);
     const { price, quantity } = await prepareBarcodePrice(input, this.search);
     const priceId = await this.persistence.barcodePrice(price);
@@ -118,7 +118,7 @@ export class RecipeService {
     actor: ActorContext,
     input: CreateRecipeInput,
   ): Promise<{ recipe: RecipeDto }> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'recipes.create');
     const recipe = await this.persistence.createRecipe(actor.shop.id, input);
     await this.committed(async () => {
       await this.audit.record(actor, {
@@ -141,7 +141,7 @@ export class RecipeService {
     id: string,
     input: RecipePatchInput,
   ): Promise<{ recipe: RecipeDto }> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'recipes.edit');
     const { ingredients, ...metadata } = input;
     const recipe = await this.persistence.editRecipe(
       actor.shop.id,
@@ -170,7 +170,8 @@ export class RecipeService {
     id: string,
     input: VerifyRecipeInput,
   ): Promise<{ recipe: RecipeDto }> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'recipes.verify');
+    if (input.ingredients) requireShopPermission(actor, 'recipes.edit');
     const recipe = await this.persistence.verifyRecipe(
       actor.shop.id,
       id,
@@ -207,7 +208,7 @@ export class RecipeService {
     actor: ActorContext,
     query: RecipeQuery,
   ): Promise<{ recipes: CostedRecipeDto[] }> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'recipes.view');
     const rows = await this.persistence.listRecipes(actor.shop.id, query);
     return {
       recipes: await Promise.all(
@@ -223,7 +224,7 @@ export class RecipeService {
     actor: ActorContext,
     id: string,
   ): Promise<{ recipe: RecipeDetailDto }> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'recipes.view');
     const recipe = await this.persistence.recipe(actor.shop.id, id);
     const { orderPricing, orderPricingError, ...costing } = await this.costing(actor, recipe);
     const sources = await this.persistence.recipeSources(actor.shop.id, id);
