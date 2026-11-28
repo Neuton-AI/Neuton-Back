@@ -15,9 +15,11 @@ export class SyncPersistence {
     const rows = await this.database.execute(sql`select updated_at from document_versions where shop_id=${shopId}::uuid and kind=${kind} and id=${id}::uuid`);
     return rows[0] ? Number(rows[0].updated_at) : undefined;
   }
-  async documents(shopId: string): Promise<DocumentMeta[]> {
+  async documents(shopId: string, kinds: readonly DocumentMeta['kind'][]): Promise<DocumentMeta[]> {
+    if (!kinds.length) return [];
     const rows = await this.database.execute(
-      sql`select kind,id,updated_at,deleted from document_versions where shop_id=${shopId}::uuid`,
+      sql`select kind,id,updated_at,deleted from document_versions
+        where shop_id=${shopId}::uuid and kind in (${sql.join(kinds.map((kind) => sql`${kind}`), sql`, `)})`,
     );
     return rows.map((row) => ({
       kind: row.kind as DocumentMeta['kind'],

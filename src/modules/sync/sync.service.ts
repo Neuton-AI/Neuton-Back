@@ -1,12 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { compareDocuments, type DocumentMeta } from '../../lib/documentSync.js';
+import { compareDocuments, documentKey, type DocumentMeta } from '../../lib/documentSync.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { requireActorRole, requireShopPermission } from '../identity/authorization.js';
 import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
-import { syncVersionSchema, type SyncMutation } from './contracts.js';
+import { documentReadPermissions, readableDocumentKinds, syncVersionSchema, type SyncMutation } from './contracts.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
-import { AppError } from '../../lib/errors.js';
+import { AppError, forbidden, notFound } from '../../lib/errors.js';
 export type CommitEffect = (effect: () => Promise<void>) => void;
 @Injectable()
 export class SyncService {
@@ -14,19 +14,20 @@ export class SyncService {
     @Inject(SyncPersistence) private readonly persistence: SyncPersistence,
   ) {}
   async check(actor: ActorContext, documents: DocumentMeta[]) {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
-    return compareDocuments(
-      documents,
-      await this.persistence.documents(actor.shop.id),
-    );
+    const kinds = readableDocumentKinds(actor.role);
+    if (!kinds.length) throw forbidden();
+    const server = await this.persistence.documents(actor.shop.id, kinds);
+    const scopedKeys = new Set(server.map(documentKey));
+    return compareDocuments(documents.filter((document) => scopedKeys.has(documentKey(document))), server);
   }
   async snapshot<T extends object>(actor: ActorContext, kind: DocumentMeta['kind'], id: string, read: () => Promise<T>) {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, documentReadPermissions[kind]);
     for (let attempt = 0; attempt < 3; attempt++) {
       const before = await this.persistence.version(actor.shop.id, kind, id);
+      if (before === undefined) throw notFound('Document not found');
       const document = await read();
       const after = await this.persistence.version(actor.shop.id, kind, id);
-      if (before !== undefined && before === after) return { ...document, syncVersion: after };
+      if (before === after) return { ...document, syncVersion: after };
     }
     throw new AppError(503, 'SYNC_SNAPSHOT_RETRY', 'Document changed during download; retry sync');
   }

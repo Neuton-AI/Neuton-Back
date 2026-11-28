@@ -5,6 +5,8 @@ import { IdentityService } from '../identity/identity.service.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { SyncEvents, SyncEventSource } from './sync-events.js';
+import { readableDocumentKinds } from './contracts.js';
+import { forbidden } from '../../lib/errors.js';
 
 @Controller('api/v1/sync')
 @UseGuards(ShopGuard)
@@ -21,6 +23,11 @@ export class SyncEventsController {
     @Req() request: Request,
     @Res() response: Response,
   ) {
+    if (!readableDocumentKinds(actor.role).length) throw forbidden();
+    const authorize = async () => {
+      const current = await this.identity.resolve({ request, shopId: actor.shop.id });
+      if (current.shop.id !== actor.shop.id || !readableDocumentKinds(current.role).length) throw forbidden();
+    };
     let closed = false;
     let pending = false;
     let sending = false;
@@ -42,10 +49,7 @@ export class SyncEventsController {
       pending = false; // Hints arriving during authorization need a trailing send.
       try {
         // Recheck membership/session before forwarding any hint, including recovery.
-        await this.identity.resolve({
-          request,
-          shopId: actor.shop.id,
-        });
+        await authorize();
         if (closed) return;
         if (!response.write('event: reconcile\ndata: {}\n\n')) stop(); // Bound slow-client buffering; reconnect will compare.
       } catch {
@@ -85,7 +89,7 @@ export class SyncEventsController {
         heartbeat = setInterval(async () => {
           if (closed) return;
           try {
-            await this.identity.resolve({ request, shopId: actor.shop.id });
+            await authorize();
             if (closed) return;
             if (!response.write(': heartbeat\n\n')) stop();
           } catch {

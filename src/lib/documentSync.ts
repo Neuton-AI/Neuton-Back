@@ -6,21 +6,21 @@ export type DocumentMeta = {
   baseUpdatedAt?: number;
 };
 
-const key = (document: DocumentMeta) => `${document.kind}:${document.id}`;
+export const documentKey = (document: DocumentMeta) => `${document.kind}:${document.id.toLowerCase()}`;
 
 /** Tombstones win over offline edits: deleted domain records cannot be recreated by a patch. */
 export function compareDocuments(
   local: DocumentMeta[],
   server: DocumentMeta[],
 ) {
-  const localById = new Map(local.map((document) => [key(document), document]));
+  const localById = new Map(local.map((document) => [documentKey(document), document]));
   const serverById = new Map(
-    server.map((document) => [key(document), document]),
+    server.map((document) => [documentKey(document), document]),
   );
   const toPush: DocumentMeta[] = [];
   const toPull: DocumentMeta[] = [];
   for (const remote of server) {
-    const own = localById.get(key(remote));
+    const own = localById.get(documentKey(remote));
     if (
       !own ||
       (remote.deleted && !own.deleted) ||
@@ -34,7 +34,7 @@ export function compareDocuments(
       toPush.push(own);
   }
   for (const own of local) {
-    if (!serverById.has(key(own)) && !own.deleted)
+    if (!serverById.has(documentKey(own)) && !own.deleted)
       toPull.push({ ...own, deleted: true });
   }
   return { toPush, toPull };

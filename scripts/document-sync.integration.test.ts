@@ -20,6 +20,12 @@ test(
   async () => {
     const [{db,sql:connection},{sql},{buildSyncApplication}]=await Promise.all([import('../src/db/client.js'),import('drizzle-orm'),import('./support/syncApp.js')]);
     const shopId = randomUUID();
+    const foreignShopId = randomUUID();
+    const foreignDocuments = [
+      { kind: 'order', id: randomUUID(), endpoint: 'orders' },
+      { kind: 'receipt', id: randomUUID(), endpoint: 'receipts' },
+      { kind: 'recipe', id: randomUUID(), endpoint: 'recipes' },
+    ] as const;
     const userId = randomUUID();
     const recipeId = randomUUID();
     const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5',deliveryRatePerKm:'1'},userId);
@@ -44,6 +50,22 @@ test(
           headers,
           payload: { documents: [] },
         });
+      await db.execute(sql`insert into shops(id,name,slug) values (${foreignShopId}::uuid,'Foreign shop',${foreignShopId})`);
+      await db.execute(sql`insert into orders(id,shop_id,order_number) values (${foreignDocuments[0].id}::uuid,${foreignShopId}::uuid,1)`);
+      await db.execute(sql`insert into receipts(id,shop_id,storage_path) values
+        (${foreignDocuments[1].id}::uuid,${foreignShopId}::uuid,${`${foreignShopId}/fixture.jpg`})`);
+      await db.execute(sql`insert into recipes(id,shop_id,name) values (${foreignDocuments[2].id}::uuid,${foreignShopId}::uuid,'Foreign recipe')`);
+      const compared = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
+        payload: { documents: foreignDocuments.map(({ kind, id }) => ({ kind, id, updatedAt: 1 })) } });
+      assert.equal(compared.statusCode, 200, compared.body);
+      assert.deepEqual(compared.json().toPush, []);
+      assert.deepEqual(compared.json().toPull.map(({ id }: { id: string }) => id), [recipeId]);
+      for (const { endpoint, id } of foreignDocuments) {
+        const snapshot = await app.inject({ method: 'GET', url: `/api/v1/${endpoint}/${id}`,
+          headers: { ...headers, 'x-sync-snapshot': 'true' } });
+        assert.equal(snapshot.statusCode, 404, snapshot.body);
+        assert.equal(snapshot.json().error.message, 'Document not found');
+      }
       const first = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId);
       assert.equal(first.id, recipeId);
       const version = first.updatedAt + 100;
@@ -275,6 +297,21 @@ test(
       assert.equal(downloaded.json().order.deliveryDate, '2024-02-29');
       assert.equal(downloaded.json().order.items[0].costComplete, true);
       assert.equal(typeof downloaded.json().syncVersion, 'number');
+      assert.ok(downloaded.json().order.netProfit > 0);
+      for (const role of ['admin', 'member'] as const) {
+        const restricted = await buildSyncApplication(db, actor.shop, userId, role);
+        try {
+          const snapshot = await restricted.inject({ method: 'GET', url: `/api/v1/orders/${createdOrderId}`,
+            headers: { ...headers, 'x-sync-snapshot': 'true' } });
+          assert.equal(snapshot.statusCode, 200, snapshot.body);
+          assert.equal(snapshot.json().syncVersion, downloaded.json().syncVersion);
+          assert.equal(snapshot.json().order.totalAmount, downloaded.json().order.totalAmount);
+          assert.deepEqual(snapshot.json().order.paymentSummary, downloaded.json().order.paymentSummary);
+          assert.doesNotMatch(snapshot.body, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        } finally {
+          await restricted.close();
+        }
+      }
       assert.deepEqual((await mutateOrder('', createMutation, orderVersion, orderPayload)).json(), created.json());
       assert.deepEqual((await audits()).map(row => row.event_type), ['ORDER_CREATED']);
       const orderState = () => db.execute(sql`select status from orders where id=${createdOrderId}::uuid`);
@@ -426,7 +463,7 @@ test(
     } finally {
       await app.close();
       await db.execute(sql`delete from storage_object_deletions where shop_id=${shopId}::uuid`);
-      await db.execute(sql`delete from shops where id=${shopId}::uuid`);
+      await db.execute(sql`delete from shops where id in (${shopId}::uuid, ${foreignShopId}::uuid)`);
       await db.execute(sql`delete from public.users where id=${userId}::uuid`);
       await connection.end({ timeout: 5 });
     }
