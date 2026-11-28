@@ -109,7 +109,7 @@ test('the invitation migration preserves memberships and enforces the new storag
   }
 });
 
-test('only the active shop owner can see its Admin and Member roster', {
+test('all roles can see the active shop Admin and Member roster', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
@@ -129,10 +129,12 @@ test('only the active shop owner can see its Admin and Member roster', {
     const roster = (actor: typeof owner, scope = shopId) =>
       api.get(rosterPath).set({ ...actor.headers, 'X-Shop-Id': scope });
     await api.get(rosterPath).set('X-Shop-Id', shopId).expect(401);
-    await roster(admin).expect(403);
-    await roster(member).expect(403);
+    const adminRoster = await roster(admin).expect(200);
+    const memberRoster = await roster(member).expect(200);
     await roster(owner, otherShopId).expect(403);
     const response = await roster(owner).expect('Cache-Control', 'no-store').expect(200);
+    assert.deepEqual(adminRoster.body, response.body);
+    assert.deepEqual(memberRoster.body, response.body);
     const memberships = await connection<{ id: string; user_id: string }[]>`
       SELECT id, user_id FROM shop_members WHERE shop_id = ${shopId}
     `;
@@ -173,6 +175,8 @@ test('only the selected shop owner can change teammate roles, and existing sessi
       api.patch(endpoint(id)).set({ ...actor.headers, 'X-Shop-Id': scope }).send({ role });
     const editSettings = (scope = shopId) => api.patch('/api/v1/shop')
       .set({ ...member.headers, 'X-Shop-Id': scope }).send({ targetProfitMargin: 42 });
+    const readSettings = (scope = shopId) => api.get('/api/v1/shop')
+      .set({ ...member.headers, 'X-Shop-Id': scope });
 
     await api.patch(endpoint()).set('X-Shop-Id', shopId).send({ role: 'admin' }).expect(401);
     await api.patch(endpoint()).set({ Origin: origin, Cookie: owner.headers.Cookie, 'X-Shop-Id': shopId })
@@ -183,13 +187,16 @@ test('only the selected shop owner can change teammate roles, and existing sessi
     await change(owner, 'admin', shopId, ownerMembership!.id).expect(404);
     await change(owner, 'admin', otherShopId).expect(404);
     await editSettings().expect(403);
+    await readSettings().expect(403);
 
     await change(owner, 'admin').expect(204);
     await change(owner, 'admin').expect(204);
-    await editSettings().expect(200);
-    await editSettings(otherShopId).expect(403);
-    await change(owner, 'member').expect(204);
+    await readSettings().expect(200);
     await editSettings().expect(403);
+    await editSettings(otherShopId).expect(403);
+    await readSettings(otherShopId).expect(403);
+    await change(owner, 'member').expect(204);
+    await readSettings().expect(403);
     await api.get('/api/v1/orders').set({ ...member.headers, 'X-Shop-Id': shopId }).expect(200);
     const roleEvents = await connection<{ metadata: { previousRole: string; role: string } }[]>`
       SELECT metadata FROM audit_logs WHERE shop_id = ${shopId} AND resource_id = ${target.id}

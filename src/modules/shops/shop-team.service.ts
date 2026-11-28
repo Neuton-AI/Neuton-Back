@@ -5,7 +5,7 @@ import { shopInvitations, shopMembers, shops, users } from '../../db/schema/inde
 import { INVITABLE_SHOP_ROLES } from '../../db/schema/shop-invitations.js';
 import { recordAudit } from '../../lib/audit.js';
 import { conflict, forbidden, notFound } from '../../lib/errors.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { requireActorRole, requireShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
 import { SyncEvents } from '../sync/sync-events.js';
@@ -82,7 +82,7 @@ export class ShopTeamService {
   ) {}
 
   async roster(actor: ActorContext) {
-    requireActorRole(actor, ['owner']);
+    requireShopPermission(actor, 'team.view');
     const members = await this.database.select({
       id: shopMembers.id, fullName: users.fullName, email: users.email, role: shopMembers.role,
     }).from(shopMembers)

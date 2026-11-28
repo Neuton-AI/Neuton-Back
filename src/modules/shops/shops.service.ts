@@ -35,11 +35,15 @@ export class ShopsService {
       this.persistence.memberships(actor.user.id),
       this.auth.signInMethods(actor.user.id),
     ]);
-    const sessionMemberships: SessionMembershipDto[] = memberships.map(({ shop, role }) => ({
-      shop,
-      role,
-      permissions: getShopPermissions(role),
-    }));
+    const sessionMemberships: SessionMembershipDto[] = memberships.map(({ shop, role }) => {
+      const permissions = getShopPermissions(role);
+      const { id, name, currency, timezone, deliveryBaseFee } = shop;
+      return {
+        role,
+        permissions,
+        shop: permissions.includes('settings.view') ? shop : { id, name, currency, timezone, deliveryBaseFee },
+      };
+    });
     return {
       user: actor.user,
       memberships: sessionMemberships,

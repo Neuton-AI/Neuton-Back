@@ -75,8 +75,10 @@ export interface ProfileDto {
   updatedAt: string;
 }
 
+export type ShopOperatingDefaults = Pick<ShopDto, 'id' | 'name' | 'currency' | 'timezone' | 'deliveryBaseFee'>;
+
 export interface SessionMembershipDto {
-  shop: ShopDto;
+  shop: ShopDto | ShopOperatingDefaults;
   role: ShopRole;
   /** Effective grants for this membership, derived by the server. */
   permissions: ShopPermission[];

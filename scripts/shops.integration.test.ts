@@ -12,6 +12,7 @@ import { AppModule } from '../src/app.js';
 import { IdentityRepository, SessionVerifier } from '../src/modules/identity/identity.ports.js';
 import { DrizzleIdentityRepository } from '../src/modules/identity/identity.repository.js';
 import { httpClient, testApplication } from './support/httpClient.js';
+import type { SessionMembershipDto } from '../src/modules/shops/contracts.js';
 const url = testDatabaseUrl;
 test(
   'onboarding rolls shop and owner back together and renamed slugs exclude only their own shop',
@@ -103,9 +104,13 @@ test('shop settings require independent read and edit grants while personal prof
     await database.insert(schema.users).values(accounts.map(({ id, email, fullName }) => ({ id, email, fullName })));
     await database.insert(schema.shops).values([
       { id: shopId, name: 'Settings shop', slug: shopId, hourlyLaborCost: '25.00' },
-      { id: foreignShopId, name: 'Foreign shop', slug: foreignShopId },
+      {
+        id: foreignShopId, name: 'Foreign shop', slug: foreignShopId,
+        targetProfitMargin: '42.00', hourlyLaborCost: '58.00', deliveryBaseFee: '5.75',
+      },
     ]);
     await database.insert(schema.shopMembers).values(accounts.map(({ id, role }) => ({ shopId, userId: id, role })));
+    await database.insert(schema.shopMembers).values({ shopId: foreignShopId, userId: member.id, role: 'owner' });
 
     assert.equal((await read(member)).statusCode, 403);
     assert.equal((await write(member, 80)).statusCode, 403);
@@ -126,6 +131,37 @@ test('shop settings require independent read and edit grants while personal prof
       headers: { cookie: headers(member).cookie } });
     assert.equal(personal.statusCode, 200, personal.body);
     assert.equal(personal.json().profile.id, member.id);
+
+    const session = async (account: typeof owner) => {
+      const response = await app.inject({ method: 'GET', url: '/api/v1/session',
+        headers: { cookie: headers(account).cookie } });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.headers['cache-control'], 'no-store');
+      return response.json().memberships as SessionMembershipDto[];
+    };
+    const memberships = await session(member);
+    const restricted = memberships.find(({ shop }) => shop.id === shopId);
+    assert.ok(restricted);
+    assert.equal(restricted.role, 'member');
+    assert.ok(restricted.permissions.includes('orders.create'));
+    assert.ok(restricted.permissions.includes('team.view'));
+    assert.ok(!restricted.permissions.includes('settings.view'));
+    assert.deepEqual(Object.keys(restricted.shop).sort(), ['currency', 'deliveryBaseFee', 'id', 'name', 'timezone']);
+    const owned = memberships.find(({ shop }) => shop.id === foreignShopId);
+    assert.ok(owned && 'hourlyLaborCost' in owned.shop);
+    assert.equal(owned.role, 'owner');
+    assert.equal(owned.shop.hourlyLaborCost, '58.00');
+    const [adminMembership] = await session(admin);
+    assert.ok(adminMembership && 'hourlyLaborCost' in adminMembership.shop);
+    assert.equal(adminMembership.shop.hourlyLaborCost, '30.00');
+
+    for (const account of accounts) {
+      const roster = await app.inject({
+        method: 'GET', url: '/api/v1/shop/team/members', headers: headers(account),
+      });
+      assert.equal(roster.statusCode, 200, roster.body);
+      assert.deepEqual(roster.json().members.map(({ role }: { role: string }) => role).sort(), ['admin', 'member']);
+    }
   } finally {
     await app.close();
     await connection`DELETE FROM shops WHERE id IN (${shopId}, ${foreignShopId})`;
