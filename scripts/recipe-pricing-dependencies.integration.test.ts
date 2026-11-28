@@ -23,7 +23,7 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
   const app = await buildSyncApplication(db, shop, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   let version = 0;
-  const changed = async (mutation: SQL, expectedPrice: string, deleted = false) => {
+  const changed = async (mutation: SQL, expectedPrice: string, isActive = true) => {
     await db.execute(mutation);
     const comparison = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
       payload: { documents: [{ kind: 'recipe', id: recipeId, updatedAt: version }] } });
@@ -32,12 +32,12 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
     assert.ok(meta, 'dependency edit invalidates the previously downloaded version');
     assert.ok(meta.updatedAt > version);
     version = meta.updatedAt;
-    assert.equal(meta.deleted, deleted);
-    if (deleted) return;
+    assert.equal(meta.deleted, false);
     const response = await app.inject({ method: 'GET', url: `/api/v1/recipes/${recipeId}`,
       headers: { ...headers, 'x-sync-snapshot': 'true' } });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.json().syncVersion, version);
+    assert.equal(response.json().recipe.isActive, isActive);
     assert.equal(response.json().recipe.orderPricing.unitPrice, expectedPrice);
   };
   try {
@@ -59,7 +59,7 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
     await changed(sql`UPDATE shops SET hourly_labor_cost=2 WHERE id=${shopId}::uuid`, '14.30');
     shop.targetProfitMargin = '50';
     await changed(sql`UPDATE shops SET target_profit_margin=50 WHERE id=${shopId}::uuid`, '16.50');
-    await changed(sql`UPDATE recipes SET is_active=false WHERE id=${recipeId}::uuid`, '', true);
+    await changed(sql`UPDATE recipes SET is_active=false WHERE id=${recipeId}::uuid`, '16.50', false);
     await db.execute(sql`UPDATE general_prices SET base_unit_cost=6 WHERE id=${priceId}::uuid`);
     await changed(sql`UPDATE recipes SET is_active=true WHERE id=${recipeId}::uuid`, '19.50');
     await changed(sql`DELETE FROM recipe_ingredients WHERE id=${ingredientId}::uuid`, '1.00');

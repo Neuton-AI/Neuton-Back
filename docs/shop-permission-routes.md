@@ -96,3 +96,11 @@ The frontend uses the active membership's grants for routes, requests and contro
 | `POST /api/v1/categories` | Separate category policy allows Owner and Admin to create a category. A category alone has no recipe or inventory effect. | [Category HTTP](../scripts/nest-catalog.test.ts) |
 
 Health and `/api/v1/auth/*` use health or account-level rules. See [team and session contracts](shop-team-api.md) for payload and error details.
+
+## Client and server rollout
+
+The [PostgreSQL role journey](../scripts/shop-permissions.integration.test.ts) verifies shop isolation, profit omission for both Admin and Member, and permission changes on an existing session, including replay.
+
+In a local Chrome smoke test, the production frontend bundle built from `6834f11` displayed `$0.00` profit and `NaN% margin` after a service-worker-controlled reload when the API omitted those fields. The current bundle denied a direct visit to `/orders/new` when the session omitted membership grants and made no order or recipe requests.
+
+Make membership grants available in the session response first. Activate the compatible frontend in browser and PWA sessions before enabling profit redaction. With the current service-worker configuration, open tabs controlled by the previous service worker can delay activation until they close. Publishing the new assets alone does not complete this step.
