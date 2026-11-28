@@ -25,6 +25,7 @@ import { CurrentActor } from '../identity/current-actor.js';
 import { requireActorRole } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { OrdersService } from './orders.service.js';
+import { projectOrderResponse } from './order-response.js';
 import {
   cancelOrderSchema,
   createOrderSchema,
@@ -35,6 +36,11 @@ import {
   undoDeliverySchema,
   updateOrderSchema,
 } from './contracts.js';
+
+function orderMutation(request: HttpRequest, id: string | null, status = 200) {
+  return { ...syncMutation(request, 'order', id, status), projectResponse: projectOrderResponse };
+}
+
 @Controller('api/v1/orders')
 @UseGuards(ShopGuard)
 export class OrdersController {
@@ -64,10 +70,9 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     let reportedLegacyContract = false;
-    const id = null;
     const result = await this.sync.mutate(
       actor,
-      { ...syncMutation(request, 'order', id, 201), transactionIsolation: 'serializable' },
+      { ...orderMutation(request, null, 201), transactionIsolation: 'serializable' },
       async (tx, afterCommit) => {
         const input = createOrderSchema.parse(body);
         if (!reportedLegacyContract && (
@@ -96,7 +101,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id);
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -128,7 +133,7 @@ export class OrdersController {
     const result = await this.sync.mutate(
       actor,
       {
-        ...syncMutation(request, 'order', id, 200),
+        ...orderMutation(request, id),
         allowedRoles: ['owner', 'admin', 'member'],
       },
       async (tx, afterCommit) => {
@@ -152,7 +157,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id);
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -182,7 +187,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id);
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -212,14 +217,15 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id);
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
     const input = recordRefundSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
+        action: { permission: 'payments.record_refund' } },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Recording a refund requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).recordRefund(actor, id, input);
@@ -242,7 +248,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id);
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);

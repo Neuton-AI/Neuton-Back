@@ -25,6 +25,7 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
   const shop = { ...TEST_SHOP, id: shopId, slug: shopId };
   const owner = await buildSyncApplication(database, shop, userId);
   const admin = await buildSyncApplication(database, shop, userId, 'admin');
+  const member = await buildSyncApplication(database, shop, userId, 'member');
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   const occurredAt = '2026-11-23T10:00:00.000Z';
   const date = new Date(occurredAt);
@@ -37,9 +38,11 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
     assert.equal(response.statusCode, 200, response.body);
     return response.json();
   };
-  const mutate = async (id: string, route: string, base: number, payload: object, syncId = randomUUID()) => {
-    const response = await owner.inject({ method: route ? 'POST' : 'PATCH', url: path(id) + route, payload,
+  const send = (client: typeof owner, id: string, route: string, base: number, payload: object, syncId = randomUUID()) =>
+    client.inject({ method: route ? 'POST' : 'PATCH', url: path(id) + route, payload,
       headers: { ...headers, 'x-sync-id': syncId, 'x-sync-base-version': String(base), 'x-sync-version': String(base + 100) } });
+  const mutate = async (id: string, route: string, base: number, payload: object, syncId = randomUUID()) => {
+    const response = await send(owner, id, route, base, payload, syncId);
     assert.equal(response.statusCode, 200, response.body);
     return response.json();
   };
@@ -63,7 +66,20 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
     assert.equal(legacy.order.cancellationMadeItems, null);
 
     const start = await snapshot();
-    const deposit = await mutate(orderId, '/payments', start.syncVersion, { kind: 'deposit', amount: '50.00', occurredAt });
+    const depositKey = randomUUID();
+    const depositInput = { kind: 'deposit', amount: '50.00', occurredAt };
+    const deposit = await mutate(orderId, '/payments', start.syncVersion, depositInput, depositKey);
+    assert.equal(deposit.order.netProfit, 110);
+    const replay = await send(admin, orderId, '/payments', start.syncVersion, depositInput, depositKey);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.doesNotMatch(replay.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+    assert.equal(replay.json().syncVersion, deposit.syncVersion);
+    assert.deepEqual(replay.json().order.paymentSummary, deposit.order.paymentSummary);
+    assert.deepEqual(replay.json().order.paymentHistory, deposit.order.paymentHistory);
+    const stale = await send(admin, orderId, '/payments', start.syncVersion, depositInput);
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.doesNotMatch(stale.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+    assert.deepEqual((await snapshot()).order.paymentHistory, deposit.order.paymentHistory);
     const paid = await mutate(orderId, '/payments', deposit.syncVersion, { kind: 'payment', amount: '150.00', occurredAt });
     const edited = await mutate(orderId, '', paid.syncVersion, { deliveryFee: '50.00', items: [{ lineId, quantity: 10 }] });
     assert.equal(edited.order.totalAmount, '240.00');
@@ -101,6 +117,9 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
     assert.deepEqual(refunded.order.paymentHistory.filter((row: { kind: string }) => row.kind === 'refund')
       .map((row: { amount: string }) => row.amount), ['200.00']);
     assert.deepEqual(await mutate(orderId, '/refund', canceled.syncVersion, { occurredAt }, refundKey), refunded);
+    const deniedReplay = await send(member, orderId, '/refund', canceled.syncVersion, { occurredAt }, refundKey);
+    assert.equal(deniedReplay.statusCode, 403, deniedReplay.body);
+    assert.doesNotMatch(deniedReplay.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
     const refundedSnapshot = await snapshot(orderId, admin);
     assert.equal(refundedSnapshot.syncVersion, refunded.syncVersion);
     assert.deepEqual(refundedSnapshot.order.paymentHistory, refunded.order.paymentHistory);
@@ -114,7 +133,7 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
     const stock = await connection`SELECT quantity_added, quantity_remaining FROM finished_stock WHERE shop_id = ${shopId}`;
     assert.deepEqual([...stock], [{ quantity_added: 6, quantity_remaining: 6 }]);
   } finally {
-    await Promise.all([owner.close(), admin.close()]);
+    await Promise.all([owner.close(), admin.close(), member.close()]);
     await connection`DELETE FROM finished_stock WHERE shop_id = ${shopId}`;
     await connection`DELETE FROM order_payments WHERE order_id IN (${orderId}, ${deliveredId})`;
     await connection`DELETE FROM order_items WHERE shop_id = ${shopId}`;

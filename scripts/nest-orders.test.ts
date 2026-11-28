@@ -67,11 +67,11 @@ test('Nest orders preserves list/detail strings, dates, snapshot names and expli
     await h.close();
   }
 });
-test('Nest create uses transactional invoice numbering and the old quote path is unavailable', async () => {
+test('Nest create uses transactional invoice numbering, projects Admin totals and rejects the old quote path', async () => {
   const fake = new FakeDb({
     ...pricingResponses(), 'update:shops': [[{ lastOrderNumber: 1 }]], 'insert:orders': [[storedOrder]], 'insert:orderItems': [[]]
   });
-  const h = await buildNestOrdersApp('owner', fake as never);
+  const h = await buildNestOrdersApp('admin', fake as never);
   try {
     const created = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', items: [{
           recipeId: RECIPE_ID, quantity: 2, unitPrice: 5
@@ -79,6 +79,7 @@ test('Nest create uses transactional invoice numbering and the old quote path is
     assert.equal(created.status, 201);
     assert.equal(created.body.order.status, 'processing');
     assert.equal(created.body.totals.totalAmount, 15);
+    assert.doesNotMatch(created.text, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
     assert.equal(h.audits.length, 1);
     assert.equal((fake.onlyCallTo('insert', 'orders').values as {
       status: string;

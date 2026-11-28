@@ -74,8 +74,13 @@ test('cancellation syncs both outcomes, rejects stale decisions, and replays a d
     assert.equal(kept.json().order.items[0].name, 'Saved cake');
     assert.equal(kept.json().stockAdded[0].quantityAdded, 2);
     assert.equal(kept.json().order.cancellationMadeItems, true);
+    assert.deepEqual((await snapshot(retained)).json(), { order: kept.json().order, syncVersion: retainedBase + 100 });
     const remote = await snapshot(retained, member);
-    assert.deepEqual(remote.json(), { order: kept.json().order, syncVersion: retainedBase + 100 });
+    assert.equal(remote.statusCode, 200, remote.body);
+    assert.doesNotMatch(remote.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+    assert.equal(remote.json().syncVersion, retainedBase + 100);
+    assert.equal(remote.json().order.items[0].name, 'Saved cake');
+    assert.equal(remote.json().order.stockAdded[0].quantityAdded, 2);
     const sync = await member.inject({ method: 'POST', url: '/api/v1/sync/check', headers, payload: { documents: [
       { id: deleted, kind: 'order', updatedAt: deletedBase }, { id: retained, kind: 'order', updatedAt: retainedBase },
     ] } });

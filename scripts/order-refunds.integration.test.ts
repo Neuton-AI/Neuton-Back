@@ -29,8 +29,8 @@ test('records the full refund once from received money and publishes the updated
   const member = await buildSyncApplication(database, shop, userId, 'member');
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   const occurredAt = '2026-11-21T12:00:00+02:00';
-  const snapshot = async (id = orderId) => {
-    const response = await owner.inject({ method: 'GET', url: `/api/v1/orders/${id}`,
+  const snapshot = async (id = orderId, app = owner) => {
+    const response = await app.inject({ method: 'GET', url: `/api/v1/orders/${id}`,
       headers: { ...headers, 'x-sync-snapshot': 'true' } });
     assert.equal(response.statusCode, 200, response.body);
     return response.json();
@@ -74,6 +74,7 @@ test('records the full refund once from received money and publishes the updated
     const successIndex = responses.findIndex(response => response.statusCode === 200);
     const successful = responses[successIndex];
     assert.ok(successful);
+    assert.doesNotMatch(successful.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
     const result = successful.json();
     const syncId = requests[successIndex];
     assert.equal(result.syncVersion, base + 10);
@@ -87,7 +88,7 @@ test('records the full refund once from received money and publishes the updated
     assert.equal(completed.amount, '200.00');
     assert.equal(completed.recordedByUserId, userId);
     assert.equal(completed.occurredAt, '2026-11-21T10:00:00.000Z');
-    assert.deepEqual(await snapshot(), result);
+    assert.deepEqual(await snapshot(orderId, admin), result);
     assert.deepEqual((await refund(base, { syncId })).json(), result);
     assert.equal((await refund(base, { syncId, payload: { occurredAt: '2026-11-22T12:00:00+02:00' } })).statusCode, 409);
     assert.equal((await refund(result.syncVersion)).statusCode, 409);

@@ -14,9 +14,11 @@ The shared SQL profit/correction expressions feed order list/detail (and sync do
 
 The document-processing writer replaces lines and totals atomically and clears any old profit snapshot in that same transaction. Its existing complete-cost guard remains in force. Changes to current recipe names, status, costs or shop pricing do not recalculate saved profit.
 
-## Order reads
+## Order API responses
 
 Order list, detail, recent orders and order sync snapshots return profit, applied margin and saved production costs only for the shop Owner. Admin and Member responses omit these properties. Selling prices, order totals, delivery fees and authorized payment information remain available to all three roles.
+
+Order commands apply the same policy to fresh responses, nested totals and error details. A sync retry checks the caller's current authorization before reading the saved response, then applies the caller's current profit permission when returning it. Existing saved responses retain their original contents and an authorized retry does not repeat the write.
 
 ## Rollout and rollback
 

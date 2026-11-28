@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { ActorContext } from '../src/modules/identity/contracts.js';
 import type { SyncMutation } from '../src/modules/sync/contracts.js';
+import { AppError } from '../src/lib/errors.js';
 import { apiLogger } from '../src/lib/logger/index.js';
+import { projectOrderResponse } from '../src/modules/orders/order-response.js';
 import { SyncPersistence } from '../src/modules/sync/sync.persistence.js';
 import { SyncService } from '../src/modules/sync/sync.service.js';
 
@@ -172,7 +174,7 @@ test(
       );
       const beforeCostChange = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
       await db.execute(
-        sql`update inventory_items set base_unit_cost=0.003 where id=${inventoryId}::uuid`,
+        sql`update inventory_items set base_unit_cost=0.003, base_unit_average_cost=0.003 where id=${inventoryId}::uuid`,
       );
       assert.ok((await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt > beforeCostChange);
       const beforeShopChange = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
@@ -185,7 +187,7 @@ test(
       await db.execute(sql`insert into recipes(id,shop_id,name,status)
         values (${orderRecipeId}::uuid,${shopId}::uuid,'Order fixture','verified')`);
       await db.execute(sql`insert into recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
-        values (${shopId}::uuid,${orderRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'g','g',1)`);
+        values (${shopId}::uuid,${orderRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1000,'g','g',1000)`);
       const rejectedMutation = randomUUID();
       const constraintName = `sync_order_rollback_${shopId.replaceAll('-', '')}`;
       const orderPayload = { customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2024-02-29T12:00:00Z', deliveryFee: '0.00', deliveryDistanceKm: 123, deliveryDate: '2024-02-29', items: [{ recipeId: orderRecipeId, quantity: 1 }] };
@@ -234,6 +236,35 @@ test(
       const createMutation = randomUUID();
       const created = await mutateOrder('', createMutation, orderVersion, orderPayload);
       assert.equal(created.statusCode, 201, created.body);
+      const createdTotals = created.json().totals;
+      assert.ok(createdTotals.netProfit > 0);
+      assert.ok(createdTotals.profitMarginPercent > 0);
+      const admin = await buildSyncApplication(db, actor.shop, userId, 'admin');
+      try {
+        const replay = await admin.inject({ method: 'POST', url: '/api/v1/orders', payload: orderPayload,
+          headers: { ...headers, 'x-sync-id': createMutation, 'x-sync-version': String(orderVersion) } });
+        assert.equal(replay.statusCode, 201, replay.body);
+        assert.doesNotMatch(replay.body, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        assert.equal(replay.json().totals.totalAmount, createdTotals.totalAmount);
+        assert.equal(replay.json().order.id, created.json().order.id);
+      } finally {
+        await admin.close();
+      }
+      const conflictSnapshot = { order: created.json().order, totals: createdTotals };
+      await assert.rejects(sync.mutate({ ...actor, role: 'admin' }, {
+        kind: 'order', documentId: conflictSnapshot.order.id, status: 200,
+        method: 'PATCH', path: `/orders/${conflictSnapshot.order.id}`, body: undefined,
+        mutationId: undefined, version: undefined, projectResponse: projectOrderResponse,
+      }, async () => {
+        throw new AppError(409, 'CONFLICT', 'Order changed', { snapshot: conflictSnapshot });
+      }), (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.statusCode, 409);
+        const details = JSON.stringify(error.details);
+        assert.doesNotMatch(details, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        assert.equal(JSON.parse(details).snapshot.totals.totalAmount, createdTotals.totalAmount);
+        return true;
+      });
       const createdOrderId = created.json().order.id;
       assert.equal(created.json().order.deliveryDate, '2024-02-29');
       assert.equal(created.json().order.deliveryFee, '0.00');
@@ -256,6 +287,16 @@ test(
       const verified = await verify(verifyMutation);
       assert.equal(verified.statusCode, 200, verified.body);
       assert.deepEqual((await verify(verifyMutation)).json(), verified.json());
+      const member = await buildSyncApplication(db, actor.shop, userId, 'member');
+      try {
+        const replay = await member.inject({ method: 'POST', url: `/api/v1/orders/${createdOrderId}/verify`,
+          headers: { ...headers, 'x-sync-id': verifyMutation, 'x-sync-version': String(orderVersion + 100) } });
+        assert.equal(replay.statusCode, 200, replay.body);
+        assert.doesNotMatch(replay.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        assert.equal(replay.json().order.status, 'delivered');
+      } finally {
+        await member.close();
+      }
       assert.deepEqual((await audits()).map(row => row.event_type), ['ORDER_CREATED', 'ORDER_DELIVERED']);
 
       const undo = await mutateOrder(`/${createdOrderId}/undo-delivery`, randomUUID(), orderVersion + 200,
