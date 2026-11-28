@@ -5,9 +5,11 @@ export function syncMutation(
   request: HttpRequest,
   kind: SyncMutation['kind'],
   documentId: string | null,
+  permission: SyncMutation['action']['permission'],
   status = 200,
 ): SyncMutation {
   return {
+    action: { permission },
     mutationId: request.headers['x-sync-id'],
     version: request.headers['x-sync-version'],
     baseVersion: request.headers['x-sync-base-version'],

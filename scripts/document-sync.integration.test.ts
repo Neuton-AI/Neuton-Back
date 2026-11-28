@@ -274,6 +274,7 @@ test(
       }
       const conflictSnapshot = { order: created.json().order, totals: createdTotals };
       await assert.rejects(sync.mutate({ ...actor, role: 'admin' }, {
+        action: { permission: 'orders.edit' },
         kind: 'order', documentId: conflictSnapshot.order.id, status: 200,
         method: 'PATCH', path: `/orders/${conflictSnapshot.order.id}`, body: undefined,
         mutationId: undefined, version: undefined, projectResponse: projectOrderResponse,

@@ -20,6 +20,8 @@ Order list, detail, recent orders and order sync snapshots return profit, applie
 
 Order commands apply the same policy to fresh responses, nested totals and error details. A sync retry checks the caller's current authorization before reading the saved response, then applies the caller's current profit permission when returning it. Existing saved responses retain their original contents and an authorized retry does not repeat the write.
 
+For Admin and Member, clients must accept omitted financial properties, including `netProfit`, `appliedProfitMargin`, `profitMarginPercent`, `totalCost` and line `unitCost`. The aggregate dashboard and inventory valuation additionally require `dashboard.view_financials`. Recent orders and low-stock counts remain available through the operational endpoints. [Route permission inventory](shop-permission-routes.md)
+
 ## Rollout and rollback
 
 Apply nullable, no-default migration 0041 before deploying code selecting the field. Coordinate T05/T07 provider contracts, T16 accounting, and the frontend workflow before production rollout. Application rollback restores the old calculation behavior while leaving captured snapshots and financial history intact; dropping the column is not the rollback procedure. No physical historical-column cleanup is authorized.

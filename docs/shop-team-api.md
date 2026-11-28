@@ -1,18 +1,22 @@
 # Shop team API
 
-`GET /api/v1/session` returns `memberships` with `shop`, `role` and `permissions` for each shop the signed-in account belongs to. `permissions` contains the effective shop action keys derived by the server for that membership. The endpoint requires the session cookie and returns `Cache-Control: no-store`. Accounts with zero shops receive an empty membership array.
+`GET /api/v1/session` returns `memberships` with `shop`, `role` and `permissions` for each shop the signed-in account belongs to. The server derives the effective action keys independently for each membership. The endpoint requires the session cookie, works without `X-Shop-Id` and returns `Cache-Control: no-store`. Accounts with zero shops receive an empty membership array.
 
-Owner routes use the cookie session and the `X-Shop-Id` header to select the shop. Writes require the session's CSRF proof. Owner responses containing account details use `Cache-Control: no-store`.
+Memberships with `settings.view` receive full shop configuration. Other memberships receive the operating defaults `id`, `name`, `currency`, `timezone` and `deliveryBaseFee`. Full settings require `settings.view` on `GET /api/v1/shop`. Updates require `settings.edit` on `PATCH /api/v1/shop`. Clients receiving an older session response with no `permissions` array treat it as an empty grant list.
+
+Team routes use the cookie session and the `X-Shop-Id` header to select the shop. Writes require the session's CSRF proof. Team responses use `Cache-Control: no-store`.
 
 | Method and path | Behavior |
 | --- | --- |
-| `GET /api/v1/shop/team/members` | Returns `{ members }` for the selected shop. Each Member or Admin row has a membership `id`, nullable `fullName`, `email`, and `role`. |
-| `PATCH /api/v1/shop/team/members/:membershipId` | Accepts `{ role }` with `member` or `admin` and returns `204`. Repeating the current role has no effect. Owner memberships and IDs outside the selected shop return `404`. |
-| `DELETE /api/v1/shop/team/members/:membershipId` | Revokes the selected Member or Admin membership and returns `204`. The account and other shops are unaffected. Missing, owner, or out-of-scope memberships return `404`. |
-| `POST /api/v1/shop/team/accounts/search` | Accepts `{ query, page }` and returns `200` with `{ accounts, page, pageCount }`. A trimmed nonblank query matches literal parts of full names and emails case-insensitively. `page` defaults to 1. Results are ordered by email with up to four accounts per page. |
-| `GET /api/v1/shop/team/invitations` | Returns `{ invitations }` containing only pending invitations for the selected shop, newest first. |
-| `POST /api/v1/shop/team/invitations` | Accepts `{ recipientId, offeredRole }` and returns `201` with `{ invitation }`. The recipient must be an existing account. The offered role is `member` or `admin`. |
-| `DELETE /api/v1/shop/team/invitations/:invitationId` | Cancels a pending invitation from the selected shop and returns `204`. |
+| `GET /api/v1/shop/team/members` | All three roles have `team.view`. Returns `{ members }` for the selected shop, including the Owner. Rows have a membership `id`, nullable `fullName`, `email`, and `role`. |
+| `PATCH /api/v1/shop/team/members/:membershipId` | Owner only. Accepts `{ role }` with `member` or `admin` and returns `204`. Repeating the current role has no effect. |
+| `DELETE /api/v1/shop/team/members/:membershipId` | Owner can revoke a Member or Admin. Admin can revoke a Member. Returns `204` and revokes membership in the selected shop. |
+| `POST /api/v1/shop/team/accounts/search` | Owner and Admin can search. Accepts `{ query, page }` and returns `200` with `{ accounts, page, pageCount }`. A trimmed nonblank query matches literal parts of full names and emails case-insensitively. `page` defaults to 1. Results are ordered by email with up to four accounts per page. |
+| `GET /api/v1/shop/team/invitations` | Owner and Admin can list both offered roles. Returns `{ invitations }` containing pending invitations for the selected shop, newest first. |
+| `POST /api/v1/shop/team/invitations` | Owner can offer either role. Admin can offer `member`. Accepts `{ recipientId, offeredRole }` for an existing account and returns `201` with `{ invitation }`. |
+| `DELETE /api/v1/shop/team/invitations/:invitationId` | Owner can cancel either offered role. Admin can cancel a pending invitation offering Member. Returns `204`. |
+
+Role changes and removals use the target's current stored role. The Owner row is display-only. A caller with a relevant management grant receives `404` for Owner, missing or out-of-shop membership IDs. A missing grant for the requested action returns `403`. Cancellation uses the stored offered role regardless of who sent the invitation. [Route permission inventory](shop-permission-routes.md)
 
 Each outgoing invitation contains `id`, `recipientId`, `offeredRole`, `fullName`, `email`, and ISO `createdAt`. `fullName` can be `null`. Sending returns `409` if the account already belongs to the selected shop or has a pending invitation there. Sending an invitation leaves shop membership unchanged.
 

@@ -17,8 +17,8 @@ Verification includes 18 disposable-PostgreSQL scenarios covering ordinary and s
 
 ## Editing an order
 
-Shop owners and admins can edit processing orders with `PATCH /api/v1/orders/:id`. Load a current detail snapshot with `X-Sync-Snapshot: true`. Send its `syncVersion` as `X-Sync-Base-Version`, a greater revision as `X-Sync-Version`, and a UUID as `X-Sync-Id`. Identical retries can reuse the same headers and body. A stale revision or an order that has left processing returns HTTP 409.
+All three shop roles have `orders.edit` and can edit processing orders with `PATCH /api/v1/orders/:id`. Load a current detail snapshot with `X-Sync-Snapshot: true`. Send its `syncVersion` as `X-Sync-Base-Version`, a greater revision as `X-Sync-Version`, and a UUID as `X-Sync-Id`. Identical retries can reuse the same headers and body. A stale revision or an order that has left processing returns HTTP 409.
 
 The body includes the saved delivery fee and the complete desired set of lines. Reference an existing line by `lineId` and `quantity`. Add a new line with `recipeId`, `quantity`, and `expectedUnitPrice`. Omitted saved lines are removed. Existing lines retain their price, name, and cost snapshots. New lines go through the same pricing and availability review as creation, including `confirmedUnavailableRecipeIds` when needed.
 
-Send changed customer, address, and date fields with the update. The response contains the full saved order and its new `syncVersion`. The order ID, invoice number, and attachments carry through the edit.
+Send changed customer, address, and date fields with the update. The response contains the saved order projected for the current caller and its new `syncVersion`. The order ID, invoice number, and attachments carry through the edit. [Order financial fields](order-profit.md#order-api-responses)

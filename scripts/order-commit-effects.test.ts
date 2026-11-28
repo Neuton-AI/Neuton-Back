@@ -22,6 +22,7 @@ for (const replay of [false, true]) {
       },
     } as SyncPersistence;
     const result = await new SyncService(persistence).mutate(actorFor(), {
+      action: { permission: 'orders.create' },
       kind: 'order', documentId: null, method: 'POST', path: '/api/v1/orders', body: {},
       status: 201, mutationId: randomUUID(), version: 1, transactionIsolation: 'serializable',
     }, async (_tx, afterCommit) => {
@@ -42,6 +43,7 @@ test('sync transactions retry only when their caller explicitly requests seriali
     throw Object.assign(new Error('rollback'), { code: '40001' });
   } } as unknown as SyncPersistence;
   await assert.rejects(new SyncService(persistence).mutate(actorFor(), {
+    action: { permission: 'orders.create' },
     kind: 'order', documentId: null, method: 'POST', path: '/api/v1/orders', body: {},
     status: 201, mutationId: randomUUID(), version: 1,
   }, async () => ({})));

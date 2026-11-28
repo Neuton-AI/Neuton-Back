@@ -26,10 +26,10 @@ export class RecipeController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = recipeIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'recipe', id);
+    const mutation = syncMutation(request, 'recipe', id, 'recipes.archive');
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, action: { permission: 'recipes.archive' }, requireExistingDocument: true },
+      { ...mutation, requireExistingDocument: true },
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
@@ -94,7 +94,7 @@ export class RecipeController {
     const id = recipeIdSchema.parse(params).id;
     const result = await this.sync.mutate(
       actor,
-      { ...syncMutation(request, 'recipe', id), action: { permission: 'recipes.edit' } },
+      syncMutation(request, 'recipe', id, 'recipes.edit'),
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
@@ -120,7 +120,7 @@ export class RecipeController {
     if (input.ingredients) requireShopPermission(actor, 'recipes.edit');
     const result = await this.sync.mutate(
       actor,
-      { ...syncMutation(request, 'recipe', id), action: { permission: 'recipes.verify' } },
+      syncMutation(request, 'recipe', id, 'recipes.verify'),
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit

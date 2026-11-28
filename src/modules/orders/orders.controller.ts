@@ -2,7 +2,7 @@ import type { Response } from 'express';
 import type { HttpRequest } from '../../http/request-context.js';
 import { syncMutation, sendMutation } from '../../http/sync-mutation.js';
 import { SyncService } from '../sync/sync.service.js';
-import { syncVersionSchema } from '../sync/contracts.js';
+import { syncVersionSchema, type SyncMutation } from '../sync/contracts.js';
 import { conflict } from '../../lib/errors.js';
 import { z } from 'zod';
 import {
@@ -37,8 +37,8 @@ import {
   updateOrderSchema,
 } from './contracts.js';
 
-function orderMutation(request: HttpRequest, id: string | null, status = 200) {
-  return { ...syncMutation(request, 'order', id, status), projectResponse: projectOrderResponse };
+function orderMutation(request: HttpRequest, id: string | null, permission: SyncMutation['action']['permission'], status = 200) {
+  return { ...syncMutation(request, 'order', id, permission, status), projectResponse: projectOrderResponse };
 }
 
 @Controller('api/v1/orders')
@@ -72,7 +72,7 @@ export class OrdersController {
     let reportedLegacyContract = false;
     const result = await this.sync.mutate(
       actor,
-      { ...orderMutation(request, null, 201), transactionIsolation: 'serializable', action: { permission: 'orders.create' } },
+      { ...orderMutation(request, null, 'orders.create', 201), transactionIsolation: 'serializable' },
       async (tx, afterCommit) => {
         const input = createOrderSchema.parse(body);
         if (!reportedLegacyContract && (
@@ -101,15 +101,14 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = orderMutation(request, id);
+    const mutation = orderMutation(request, id, 'orders.edit');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
     const input = updateOrderSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, transactionIsolation: 'serializable',
-        action: { permission: 'orders.edit' } },
+      { ...mutation, mutationId, version, baseVersion, transactionIsolation: 'serializable' },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Order edit requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).edit(actor, id, input);
@@ -133,10 +132,7 @@ export class OrdersController {
     const id = orderIdSchema.parse(params).id;
     const result = await this.sync.mutate(
       actor,
-      {
-        ...orderMutation(request, id),
-        action: { permission: 'orders.mark_delivered' },
-      },
+      orderMutation(request, id, 'orders.mark_delivered'),
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
@@ -158,15 +154,14 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = orderMutation(request, id);
+    const mutation = orderMutation(request, id, 'orders.undo_delivery');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
     undoDeliverySchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
-        action: { permission: 'orders.undo_delivery' } },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Undo delivery requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).undoDelivery(actor, id);
@@ -189,15 +184,14 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = orderMutation(request, id);
+    const mutation = orderMutation(request, id, 'payments.record');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
     const input = recordPaymentSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
-        action: { permission: 'payments.record' } },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Recording a payment requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).recordPayment(actor, id, input);
@@ -220,15 +214,14 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = orderMutation(request, id);
+    const mutation = orderMutation(request, id, 'payments.record_refund');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
     const input = recordRefundSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
-        action: { permission: 'payments.record_refund' } },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Recording a refund requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).recordRefund(actor, id, input);
@@ -251,15 +244,14 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = orderMutation(request, id);
+    const mutation = orderMutation(request, id, 'orders.cancel');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
     const decision = cancelOrderSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
-        action: { permission: 'orders.cancel' } },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Order cancellation requires a sync transaction');
         const result = await this.orders.inTransaction(tx, afterCommit).cancel(actor, id, decision);

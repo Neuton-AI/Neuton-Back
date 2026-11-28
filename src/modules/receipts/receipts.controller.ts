@@ -65,7 +65,7 @@ export class ReceiptsController {
     const id = receiptIdSchema.parse(params).id;
     const input = receiptPatchSchema.parse(body);
     const result = await this.sync.mutate(
-      actor, { ...syncMutation(request, 'receipt', id), action: { permission: 'receipts.edit_draft' } },
+      actor, syncMutation(request, 'receipt', id, 'receipts.edit_draft'),
       async (tx, afterCommit) => {
         const service = tx && afterCommit
           ? this.receipts.inTransaction(tx, afterCommit) : this.receipts;
@@ -84,7 +84,7 @@ export class ReceiptsController {
     const id = receiptIdSchema.parse(params).id;
     const result = await this.sync.mutate(
       actor,
-      { ...syncMutation(request, 'receipt', id), action: { permission: 'receipts.verify' } },
+      syncMutation(request, 'receipt', id, 'receipts.verify'),
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit

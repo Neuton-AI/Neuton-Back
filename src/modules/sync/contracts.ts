@@ -30,9 +30,7 @@ export const syncVersionSchema = z.coerce
   .positive()
   .max(Number.MAX_SAFE_INTEGER);
 export interface SyncMutation {
-  action?: { permission: ShopPermission };
-  /** Transitional role restriction for callers without an action. */
-  allowedRoles?: readonly ShopRole[];
+  action: { permission: ShopPermission };
   /** Project the outgoing body or error details using the current actor. */
   projectResponse?: (actor: ActorContext, body: unknown) => unknown;
   mutationId: unknown;

@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { compareDocuments, documentKey, type DocumentMeta } from '../../lib/documentSync.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole, requireShopPermission } from '../identity/authorization.js';
+import { requireShopPermission } from '../identity/authorization.js';
 import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
 import { documentReadPermissions, readableDocumentKinds, syncVersionSchema, type SyncMutation } from './contracts.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
@@ -36,11 +36,8 @@ export class SyncService {
     input: SyncMutation,
     operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
   ): Promise<{ status: number; body: unknown }> {
-    if (input.action) {
-      requireShopPermission(actor, input.action.permission);
-    } else {
-      requireActorRole(actor, input.allowedRoles ?? ['owner', 'admin']);
-    }
+    if (!input.action) throw forbidden();
+    requireShopPermission(actor, input.action.permission);
     const { projectResponse } = input;
     let result;
     try {
