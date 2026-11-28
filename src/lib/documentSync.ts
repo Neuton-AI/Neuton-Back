@@ -24,6 +24,8 @@ export function compareDocuments(
     if (
       !own ||
       (remote.deleted && !own.deleted) ||
+      // Older clients represented recipe archives as local tombstones.
+      (remote.kind === 'recipe' && !remote.deleted && own.deleted && remote.updatedAt >= own.updatedAt) ||
       (own.baseUpdatedAt !== undefined && remote.updatedAt !== own.baseUpdatedAt) ||
       remote.updatedAt > own.updatedAt
     )

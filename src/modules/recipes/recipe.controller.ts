@@ -19,22 +19,23 @@ export class RecipeController {
   ) {}
 
   @Delete('recipes/:id')
-  async deleteRecipe(
+  async archiveRecipe(
     @CurrentActor() actor: ActorContext,
     @Param() params: unknown,
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = recipeIdSchema.parse(params).id;
+    const mutation = syncMutation(request, 'recipe', id);
     const result = await this.sync.mutate(
       actor,
-      { ...syncMutation(request, 'recipe', id), action: { permission: 'recipes.archive' } },
+      { ...mutation, action: { permission: 'recipes.archive' }, requireExistingDocument: true },
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
             ? this.recipeService.inTransaction(tx, afterCommit)
             : this.recipeService;
-        return service.deleteRecipe(actor, id);
+        return service.archiveRecipe(actor, id, mutation.mutationId !== undefined);
       },
     );
     return sendMutation(response, result);

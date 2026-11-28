@@ -153,6 +153,29 @@ export class RecipePersistence {
     return rows.map(mapRecipe);
   }
 
+  async archiveRecipe(shopId: string, id: string, versioned: boolean): Promise<boolean> {
+    const scope = and(eq(recipes.id, id), eq(recipes.shopId, shopId));
+    const [updated] = await this.database.update(recipes)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(and(scope, eq(recipes.isActive, true)))
+      .returning({ id: recipes.id });
+    if (updated) return true;
+
+    if (versioned) {
+      // A distinct sync mutation must advance the document version even when
+      // the recipe was already archived, so clients can acknowledge its revision.
+      const [archived] = await this.database.update(recipes)
+        .set({ updatedAt: new Date() })
+        .where(and(scope, eq(recipes.isActive, false)))
+        .returning({ id: recipes.id });
+      if (!archived) throw notFound('Recipe not found');
+      return false;
+    }
+    const [existing] = await this.database.select({ id: recipes.id }).from(recipes).where(scope).limit(1);
+    if (!existing) throw notFound('Recipe not found');
+    return false;
+  }
+
   async recipe(shopId: string, id: string): Promise<RecipeDto> {
     const [recipe] = await this.database.select().from(recipes)
       .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId))).limit(1);

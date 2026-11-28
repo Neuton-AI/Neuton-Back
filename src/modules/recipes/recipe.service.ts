@@ -7,7 +7,6 @@ import type { DatabaseTransaction } from '../../db/types.js';
 import type { CommitEffect } from '../sync/sync.service.js';
 import { convertEditedIngredients } from '../../lib/recipeEdits.js';
 import { costRecipe } from './recipe.costing.js';
-import { RecipeDeletionPersistence } from './recipe-deletion.persistence.js';
 import { prepareManualProduct, type manualProductSchema } from '../../lib/manualProduct.js';
 import { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
 import { searchProduct } from '../../lib/supermarket/product-search.js';
@@ -49,29 +48,29 @@ export class RecipeService {
     else await effect();
   }
 
-  async deleteRecipe(
+  async archiveRecipe(
     actor: ActorContext,
     id: string,
-  ): Promise<{ ok: true; mode: 'hard' | 'soft' }> {
+    versioned: boolean,
+  ): Promise<{ ok: true; mode: 'soft' }> {
     requireShopPermission(actor, 'recipes.archive');
-    const result = await new RecipeDeletionPersistence(
-      this.persistence.database,
-    ).delete(actor.shop.id, id, actor.traceId);
+    const archived = await this.persistence.archiveRecipe(actor.shop.id, id, versioned);
+    if (!archived) return { ok: true, mode: 'soft' };
+
     await this.committed(async () => {
       await this.audit.record(actor, {
         shopId: actor.shop.id,
         userId: actor.user.id,
-        eventType: 'RECIPE_DELETED',
+        eventType: 'RECIPE_ARCHIVED',
         resourceId: id,
         ipAddress: actor.ipAddress,
-        metadata: { mode: result.mode },
       });
       actor.log.info(
-        { event: 'recipe_deleted', recipeId: id, mode: result.mode },
-        'recipe deleted',
+        { event: 'recipe_archived', recipeId: id },
+        'recipe archived',
       );
     });
-    return result;
+    return { ok: true, mode: 'soft' };
   }
   async manualProduct(
     actor: ActorContext,

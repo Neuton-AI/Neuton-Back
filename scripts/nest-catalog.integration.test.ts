@@ -32,7 +32,14 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       CREATE TABLE ${namespace}.recipes (LIKE public.recipes INCLUDING ALL);
       CREATE TABLE ${namespace}.recipe_ingredients (LIKE public.recipe_ingredients INCLUDING ALL);
       CREATE TABLE ${namespace}.general_prices (LIKE public.general_prices INCLUDING ALL);
-      CREATE TABLE ${namespace}.media_uploads (LIKE public.media_uploads INCLUDING ALL);`);
+      CREATE TABLE ${namespace}.media_uploads (LIKE public.media_uploads INCLUDING ALL);
+      CREATE TABLE ${namespace}.storage_object_deletions (LIKE public.storage_object_deletions INCLUDING ALL);
+      CREATE TABLE ${namespace}.orders (LIKE public.orders INCLUDING ALL);
+      CREATE TABLE ${namespace}.order_items (LIKE public.order_items INCLUDING ALL);
+      ALTER TABLE ${namespace}.order_items ADD FOREIGN KEY (order_id) REFERENCES ${namespace}.orders(id) ON DELETE CASCADE;
+      ALTER TABLE ${namespace}.order_items ADD FOREIGN KEY (recipe_id) REFERENCES ${namespace}.recipes(id) ON DELETE RESTRICT;
+      ALTER TABLE ${namespace}.recipe_ingredients ADD FOREIGN KEY (recipe_id) REFERENCES ${namespace}.recipes(id) ON DELETE CASCADE;
+      ALTER TABLE ${namespace}.media_uploads ADD FOREIGN KEY (recipe_id) REFERENCES ${namespace}.recipes(id) ON DELETE CASCADE;`);
     const foreignShop = randomUUID();
     await connection`INSERT INTO categories(shop_id,name) VALUES
       (${SHOP_ID},'Zulu'),(${foreignShop},'Foreign'),(${SHOP_ID},'Alpha')`;
@@ -144,6 +151,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
     const member = request(app.app.getHttpServer());
     const draftPath = `/api/v1/recipes/${draftId}`;
+    await member.delete(draftPath).set(headers).expect(403);
     await member.post('/api/v1/recipes').set(headers).send(recipeInput).expect(403);
     await member.patch(draftPath).set(headers).send({ name: 'Unauthorized' }).expect(403);
     await member.post(`${draftPath}/verify`).set(headers).send({}).expect(403);
@@ -170,6 +178,45 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       } finally {
         await editor.close();
       }
+    }
+
+    const orderId = randomUUID();
+    await connection`INSERT INTO orders (id,shop_id,order_number,status) VALUES (${orderId},${SHOP_ID},1,'delivered')`;
+    await connection`INSERT INTO order_items (shop_id,order_id,recipe_id,recipe_name,unit_price) VALUES (${SHOP_ID},${orderId},${verifiedId},'Original sales name',19)`;
+    const admin = await buildNestCatalogApp(database, 'admin');
+    try {
+      const api = request(admin.app.getHttpServer());
+      for (const id of [verifiedId, draftId]) {
+        const storagePath = `${SHOP_ID}/recipes/${id}.jpg`;
+        const previewPath = `${SHOP_ID}/recipes/${id}.webp`;
+        const sources = [{ sourceId: randomUUID(), storagePath, originalFilename: 'scan.jpg', contentType: 'image/jpeg', byteSize: 16, previewStoragePath: previewPath }];
+        await connection`UPDATE recipes SET storage_path=${storagePath}, image_url=${previewPath} WHERE id=${id}`;
+        await connection`INSERT INTO media_uploads (id,shop_id,uploaded_by,kind,recipe_id,sources)
+          VALUES (${randomUUID()},${SHOP_ID},${USER_ID},'recipe',${id},${JSON.stringify(sources)}::jsonb)`;
+        const path = `/api/v1/recipes/${id}`;
+        await api.delete(path).set(headers).expect(200, { ok: true, mode: 'soft' });
+        const [archived] = await connection`SELECT updated_at, storage_path, image_url FROM recipes WHERE id=${id}`;
+        assert.equal(archived?.storage_path, storagePath);
+        assert.equal(archived?.image_url, previewPath);
+        await api.delete(path).set(headers).expect(200, { ok: true, mode: 'soft' });
+        assert.deepEqual((await connection`SELECT updated_at FROM recipes WHERE id=${id}`)[0]?.updated_at, archived?.updated_at);
+        assert.deepEqual((await connection`SELECT sources FROM media_uploads WHERE recipe_id=${id}`)[0]?.sources, sources);
+        await member.get(path).set(headers).expect(200).expect(({ body }) => {
+          assert.equal(body.recipe.isActive, false);
+          assert.equal(body.recipe.costing.ingredients[0].rawName, 'Reviewed flour');
+          assert.equal(body.recipe.sources[0].storagePath, storagePath);
+        });
+      }
+      const [history] = await connection`SELECT recipe_id, recipe_name, unit_price FROM order_items WHERE order_id=${orderId}`;
+      assert.deepEqual(history, { recipe_id: verifiedId, recipe_name: 'Original sales name', unit_price: '19.00' });
+      assert.equal((await connection`SELECT count(*)::int AS count FROM storage_object_deletions`)[0]?.count, 0);
+      assert.equal(admin.audits.filter(audit => audit.eventType === 'RECIPE_ARCHIVED').length, 2);
+      assert.deepEqual(new Set(recipeNames(await get('/recipes?includeUnverified=true'))), new Set(['Committed recipe', 'admin manual recipe', 'owner manual recipe']));
+      const orderableNames = recipeNames(await get('/recipes'));
+      assert.deepEqual(new Set(orderableNames), new Set(['admin manual recipe', 'owner manual recipe']));
+      await api.delete(`/api/v1/recipes/${foreignId}`).set(headers).expect(404);
+    } finally {
+      await admin.close();
     }
   } finally {
     await app?.close();
