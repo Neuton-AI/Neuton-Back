@@ -3,15 +3,62 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import * as schema from '../src/db/schema/index.js';
 import { verifyReceipt } from '../src/lib/verifyReceipt.js';
+import { ReceiptsPersistence } from '../src/modules/receipts/receipts.persistence.js';
+import { waitForBlockedTransactions } from './support/postgresLocks.js';
 
 // Opt in with a disposable database; never repoint the normal developer database.
 const databaseUrl = testDatabaseUrl;
 const skip = skipWithoutDisposableDatabase;
+
+test('an edit queued behind verification preserves the verified receipt and its inventory', { skip }, async () => {
+  const connection = postgres(databaseUrl!, { max: 4 });
+  const db = drizzle(connection, { schema });
+  const shopId = randomUUID();
+  const userId = randomUUID();
+  const receiptId = randomUUID();
+  const lineId = randomUUID();
+  try {
+    await db.insert(schema.shops).values({ id: shopId, name: 'Receipt corrections', slug: shopId });
+    await db.insert(schema.users).values({ id: userId, email: `${userId}@example.test` });
+    await db.insert(schema.receipts).values({
+      id: receiptId, shopId, status: 'unverified', merchantName: 'Original',
+      storagePath: `${shopId}/receipts/fixture.jpg`,
+    });
+    await db.insert(schema.receiptItems).values({
+      id: lineId, receiptId, shopId, rawName: 'Flour', rawMaterialName: 'Flour', srcUnit: 'unit', quantity: '2',
+      unitPrice: '4', baseUnit: 'g', baseUnitAmount: '500',
+    });
+    const persistence = new ReceiptsPersistence(db);
+    assert.equal((await persistence.edit(shopId, receiptId, { merchantName: 'Reviewed' })).merchantName, 'Reviewed');
+    let checkEdit: Promise<void> | undefined;
+    await db.transaction(async (tx) => {
+      const [lock] = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+      assert.ok(lock);
+      await new ReceiptsPersistence(tx).verify(shopId, userId, receiptId, {
+        items: [{ id: lineId, accepted: true }],
+      });
+      const edit = persistence.edit(shopId, receiptId, { merchantName: 'Late edit' });
+      checkEdit = assert.rejects(edit, { statusCode: 409 });
+      void checkEdit.catch(() => {});
+      await waitForBlockedTransactions(connection, lock.pid, 1);
+    });
+    await checkEdit;
+    const persisted = await persistence.find(shopId, receiptId);
+    assert.equal(persisted.status, 'verified');
+    assert.equal(persisted.merchantName, 'Reviewed');
+    const [inventory] = await db.select().from(schema.inventoryItems).where(eq(schema.inventoryItems.shopId, shopId));
+    assert.equal(inventory?.baseUnitAmount, '1000.000');
+  } finally {
+    await db.delete(schema.shops).where(eq(schema.shops.id, shopId));
+    await db.delete(schema.users).where(eq(schema.users.id, userId));
+    await connection.end();
+  }
+});
 
 test('migration converts package amounts and backfills the latest 20 verified costs', { skip }, async () => {
   const connection = postgres(databaseUrl!, { max: 1 });

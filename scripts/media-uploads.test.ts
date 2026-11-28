@@ -44,11 +44,15 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const otherShopId = randomUUID();
+  const otherUploaderId = randomUUID();
   await db.insert(shops).values([
     { id: SHOP_ID, name: 'Capture permissions', slug: SHOP_ID },
     { id: otherShopId, name: 'Other capture shop', slug: otherShopId },
   ]);
-  await db.insert(users).values({ id: USER_ID, email: `${USER_ID}@example.test` });
+  await db.insert(users).values([
+    { id: USER_ID, email: `${USER_ID}@example.test` },
+    { id: otherUploaderId, email: `${otherUploaderId}@example.test` },
+  ]);
   const apps = await Promise.all([
     buildNestPhase2App(db, 'member'), buildNestPhase2App(db, 'admin'), buildNestPhase2App(db, 'owner'),
   ]);
@@ -74,6 +78,14 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
       await post(app, 'download-url', { path: receipt.sources[0].storagePath }).expect(200);
       await post(app, 'download-url', { path: recipe.sources[0].storagePath }).expect(200);
     }
+    await db.update(receipts).set({ uploadedBy: otherUploaderId }).where(eq(receipts.id, receipt.receiptId));
+    for (const app of apps) {
+      const api = request(app.app.getHttpServer());
+      await api.get(`/api/v1/receipts/${receipt.receiptId}`).set(headers).expect(200).expect(({ body }) => {
+        assert.equal(body.receipt.uploadedBy, otherUploaderId);
+        assert.equal(body.receipt.sources[0].storagePath, receipt.sources[0].storagePath);
+      });
+    }
     const [receiptRow] = await db.select().from(receipts).where(eq(receipts.id, receipt.receiptId));
     const [recipeRow] = await db.select().from(recipes).where(eq(recipes.id, recipe.recipeId));
     assert.equal(receiptRow?.status, 'pending');
@@ -96,6 +108,7 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     await db.delete(shops).where(eq(shops.id, SHOP_ID));
     await db.delete(shops).where(eq(shops.id, otherShopId));
     await db.delete(users).where(eq(users.id, USER_ID));
+    await db.delete(users).where(eq(users.id, otherUploaderId));
   }
 });
 

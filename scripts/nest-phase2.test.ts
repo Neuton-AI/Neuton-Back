@@ -235,37 +235,16 @@ test('a Member can complete a receipt but cannot submit a recipe or override the
     await member.close();
   }
 });
-test('Nest receipt deletion rejects verified documents and member writes before cleanup intent', async () => {
+test('Nest rejects verification before a receipt finishes extraction', async () => {
   const db = new FakeDb({
-    'select:receipts': [[{ ...receipt, status: 'verified' }]],
+    'select:receipts': [[{ ...receipt, status: 'pending' }]],
   });
   const owner = await buildNestPhase2App(db as unknown as Database);
-  const memberDb = new FakeDb();
-  const member = await buildNestPhase2App(
-    memberDb as unknown as Database,
-    'member',
-  );
   try {
-    assert.equal(
-      (
-        await request(owner.app.getHttpServer())
-          .delete(`/api/v1/receipts/${ID}`)
-          .set(headers)
-      ).status,
-      409,
-    );
-    assert.equal(db.callsTo('insert', 'storageObjectDeletions').length, 0);
-    assert.equal(
-      (
-        await request(member.app.getHttpServer())
-          .delete(`/api/v1/receipts/${ID}`)
-          .set(headers)
-      ).status,
-      403,
-    );
-    assert.equal(memberDb.calls.length, 0);
+    await request(owner.app.getHttpServer()).post(`/api/v1/receipts/${ID}/verify`)
+      .set(headers).send({ items: [{ id: ID, accepted: true }] }).expect(409);
+    assert.deepEqual(db.callSequence(), ['select:receipts']);
   } finally {
     await owner.close();
-    await member.close();
   }
 });

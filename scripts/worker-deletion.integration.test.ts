@@ -7,7 +7,6 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import type { Job } from 'bullmq';
 import type { Database } from '../src/db/client.js';
 import * as schema from '../src/db/schema/index.js';
-import { ReceiptsPersistence } from '../src/modules/receipts/receipts.persistence.js';
 import { runJob, type WorkerDeps } from '../src/worker.js';
 import type { MediaJobData } from '../src/lib/queue.js';
 
@@ -69,7 +68,7 @@ function observe(
 }
 const url = testDatabaseUrl;
 test(
-  'receipt deletion and grouped worker agree on document-before-upload locks',
+  'grouped worker stops when its receipt is removed by a database cascade',
   {
     skip: skipWithoutDisposableDatabase,
     timeout: 15000,
@@ -90,7 +89,9 @@ test(
       create table ${namespace}.receipts(like public.receipts including all);
       create table ${namespace}.media_uploads(like public.media_uploads including all);
       alter table ${namespace}.media_uploads add foreign key(receipt_id) references ${namespace}.receipts(id) on delete cascade;
-      create table ${namespace}.storage_object_deletions(like public.storage_object_deletions including all);`);
+      create table ${namespace}.shops(id uuid primary key);
+      alter table ${namespace}.receipts add foreign key(shop_id) references ${namespace}.shops(id) on delete cascade;`);
+      await connection`insert into shops(id) values(${shopId})`;
       await connection`insert into receipts(id,shop_id,storage_path,status) values(${receiptId},${shopId},${storagePath},'pending')`;
       const sources = [
         {
@@ -107,12 +108,11 @@ test(
       const locked = deferred(),
         release = deferred(),
         associated = deferred();
-      const deleting = new ReceiptsPersistence(
-        observe(database, schema.receipts, async () => {
-          locked.resolve();
-          await release.promise;
-        }),
-      ).delete(shopId, receiptId, 'worker-delete-test');
+      const deleting = connection.begin(async (tx) => {
+        await tx`delete from shops where id=${shopId}`;
+        locked.resolve();
+        await release.promise;
+      });
       await locked.promise;
       const workerDb = observe(database, schema.mediaUploads, async () => {
         associated.resolve();
@@ -153,11 +153,7 @@ test(
           ?.count,
         0,
       );
-      const deletions = await connection`select storage_path from storage_object_deletions order by storage_path`;
-      assert.deepEqual(deletions.map(({ storage_path }) => storage_path), [
-        storagePath,
-        `${storagePath}.preview-v1.webp`,
-      ]);
+      assert.equal((await connection`select count(*)::int as count from media_uploads`)[0]?.count, 0);
     } finally {
       await connection.unsafe(`drop schema if exists ${namespace} cascade`);
       await connection.end({ timeout: 5 });

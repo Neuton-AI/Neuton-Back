@@ -87,6 +87,9 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
     if (receipt.status === 'verified') {
       throw conflict('Receipt is already verified');
     }
+    if (receipt.status !== 'unverified') {
+      throw conflict('Receipt must finish extraction before verification');
+    }
 
     const storedRows = await tx
       .select()

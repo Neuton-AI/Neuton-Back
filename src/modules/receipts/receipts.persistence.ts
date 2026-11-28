@@ -4,8 +4,6 @@ import { db, type Database } from '../../db/client.js';
 import { receipts, receiptItems, mediaUploads } from '../../db/schema/index.js';
 import type { Receipt, ReceiptItem } from '../../db/schema/receipts.js';
 import { conflict, notFound } from '../../lib/errors.js';
-import { scheduleObjectDeletions } from '../../lib/storageCleanup.js';
-import { sourceStoragePaths } from '../../lib/documentPreviews.js';
 import { verifyReceipt } from '../../lib/verifyReceipt.js';
 import type {
   ReceiptDto,
@@ -142,7 +140,7 @@ export class ReceiptsPersistence {
       .select({ sources: mediaUploads.sources })
       .from(mediaUploads)
       .where(
-        and(eq(mediaUploads.receiptId, id), eq(mediaUploads.shopId, shopId)),
+        and(eq(mediaUploads.receiptId, id), eq(mediaUploads.shopId, shopId), eq(mediaUploads.kind, 'receipt')),
       )
       .limit(1);
     return {
@@ -176,8 +174,9 @@ export class ReceiptsPersistence {
         .from(receipts).where(and(eq(receipts.id, id), eq(receipts.shopId, shopId)))
         .limit(1).for('update');
       if (!existing) throw notFound('Receipt not found');
-      if (existing.status !== 'unverified' && existing.status !== 'verified')
-        throw conflict('Receipt must finish extraction before editing');
+      if (existing.status !== 'unverified') {
+        throw conflict('Only an unverified receipt can be edited');
+      }
       const [row] = await tx.update(receipts)
         .set({ merchantName: input.merchantName, updatedAt: new Date() })
         .where(and(eq(receipts.id, id), eq(receipts.shopId, shopId))).returning();
@@ -196,40 +195,6 @@ export class ReceiptsPersistence {
       userId,
       receiptId: id,
       items: input.items,
-    });
-  }
-  delete(shopId: string, id: string, traceId: string) {
-    return this.database.transaction(async (tx) => {
-      const [receipt] = await tx
-        .select({ status: receipts.status, storagePath: receipts.storagePath })
-        .from(receipts)
-        .where(and(eq(receipts.id, id), eq(receipts.shopId, shopId)))
-        .limit(1)
-        .for('update');
-      if (!receipt) throw notFound('Receipt not found');
-      if (receipt.status === 'verified')
-        throw conflict(
-          'A verified receipt already moved stock and counted as spend; it cannot be deleted',
-        );
-      const uploads = await tx
-        .select({ sources: mediaUploads.sources })
-        .from(mediaUploads)
-        .where(
-          and(eq(mediaUploads.receiptId, id), eq(mediaUploads.shopId, shopId)),
-        );
-      await scheduleObjectDeletions(tx, {
-        shopId,
-        traceId,
-        paths: [
-          receipt.storagePath,
-          ...uploads.flatMap((upload) =>
-            upload.sources.flatMap(sourceStoragePaths),
-          ),
-        ],
-      });
-      await tx
-        .delete(receipts)
-        .where(and(eq(receipts.id, id), eq(receipts.shopId, shopId)));
     });
   }
 }

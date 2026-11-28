@@ -65,7 +65,7 @@ export class ReceiptsController {
     const id = receiptIdSchema.parse(params).id;
     const input = receiptPatchSchema.parse(body);
     const result = await this.sync.mutate(
-      actor, syncMutation(request, 'receipt', id, 200),
+      actor, { ...syncMutation(request, 'receipt', id), action: { permission: 'receipts.edit_draft' } },
       async (tx, afterCommit) => {
         const service = tx && afterCommit
           ? this.receipts.inTransaction(tx, afterCommit) : this.receipts;
@@ -84,7 +84,7 @@ export class ReceiptsController {
     const id = receiptIdSchema.parse(params).id;
     const result = await this.sync.mutate(
       actor,
-      syncMutation(request, 'receipt', id, 200),
+      { ...syncMutation(request, 'receipt', id), action: { permission: 'receipts.verify' } },
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
@@ -95,24 +95,7 @@ export class ReceiptsController {
     );
     return sendMutation(response, result);
   }
-  @Delete(':id') async delete(
-    @CurrentActor() actor: ActorContext,
-    @Param() params: unknown,
-    @Req() request: HttpRequest,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    const id = receiptIdSchema.parse(params).id;
-    const result = await this.sync.mutate(
-      actor,
-      syncMutation(request, 'receipt', id, 200),
-      async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.receipts.inTransaction(tx, afterCommit)
-            : this.receipts;
-        return service.delete(actor, id);
-      },
-    );
-    return sendMutation(response, result);
+  @Delete(':id') delete() {
+    return this.receipts.delete();
   }
 }
