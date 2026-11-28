@@ -13,6 +13,8 @@ import type { RecordRefundInput } from './contracts.js';
 import { cancelProcessingOrder } from './order-cancellation.persistence.js';
 import { reviewOrder, type OrderReviewState } from './order-review.js';
 import { minorUnits, summarizeOrderPayments } from './order-payment-summary.js';
+import { projectOrderResponse } from './order-response.js';
+import type { PublicOrderResponse } from './contracts.js';
 
 function isDeliveryBeforeOrder(deliveryDate: string, orderDate: Date, timeZone: string): boolean {
   const options: Intl.DateTimeFormatOptions = {
@@ -53,20 +55,23 @@ export class OrdersService {
     else
       await effect();
   }
-  async list(actor: ActorContext, query: ListOrdersInput): Promise<ListOrdersOutput> {
+  async list(actor: ActorContext, query: ListOrdersInput): Promise<PublicOrderResponse<ListOrdersOutput>> {
     requireActorRole(actor, ['owner', 'admin', 'member']);
     const { rows, total } = await this.persistence.list(actor.shop.id, query);
     const history = await this.persistence.paymentHistory(actor.shop.id, rows.map(order => order.id));
-    return {
+    return projectOrderResponse(actor, {
       orders: rows.map(order => ({
         ...mapOrder(order),
         netProfit: readOrderProfit(order),
         paymentSummary: summarizeOrderPayments(order.status, order.totalAmount, history.get(order.id) ?? []),
       })),
       total,
-    };
+    });
   }
-  async detail(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
+  async detail(actor: ActorContext, id: string): Promise<PublicOrderResponse<OrderDetailOutput>> {
+    return projectOrderResponse(actor, await this.readDetail(actor, id));
+  }
+  private async readDetail(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
     requireActorRole(actor, ['owner', 'admin', 'member']);
     const order = await this.persistence.find(actor.shop.id, id);
     const [{ items, sources }, history, stock] = await Promise.all([
@@ -252,7 +257,7 @@ export class OrdersService {
         metadata: { totalAmount: totals.totalAmount, items: retained.length + added.length },
       });
     });
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
 
   async verify(actor: ActorContext, id: string): Promise<OrderMutationOutput> {
@@ -288,7 +293,7 @@ export class OrdersService {
       ipAddress: actor.ipAddress,
       metadata: { from: 'delivered', to: 'processing' },
     }, this.transaction);
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
   async recordPayment(actor: ActorContext, id: string, input: RecordPaymentInput): Promise<OrderDetailOutput> {
     requireActorRole(actor, ['owner', 'admin']);
@@ -301,7 +306,7 @@ export class OrdersService {
       throw conflict('The payment exceeds the current balance due.');
     }
     await this.persistence.insertPayment(order, { ...input, recordedByUserId: actor.user.id });
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
   async recordRefund(actor: ActorContext, id: string, input: RecordRefundInput): Promise<OrderDetailOutput> {
     requireActorRole(actor, ['owner', 'admin']);
@@ -317,7 +322,7 @@ export class OrdersService {
       occurredAt: input.occurredAt,
       recordedByUserId: actor.user.id,
     });
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
   async cancel(actor: ActorContext, id: string, decision: CancellationDecision): Promise<CancelOrderOutput> {
     requireActorRole(actor, ['owner', 'admin']);
@@ -325,7 +330,7 @@ export class OrdersService {
     const outcome = await cancelProcessingOrder(this.transaction, { shopId: actor.shop.id, orderId: id,
       userId: actor.user.id, ipAddress: actor.ipAddress, traceId: actor.traceId }, decision);
     if (outcome === 'deleted') return { outcome, orderId: id };
-    const { order } = await this.detail(actor, id);
+    const { order } = await this.readDetail(actor, id);
     return { outcome, order, stockAdded: order.stockAdded };
   }
 }

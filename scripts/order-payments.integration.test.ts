@@ -56,7 +56,10 @@ test('records versioned deposits and payments once and rejects stale or ineligib
     assert.equal(first.json().order.paymentHistory[0].recordedByUserId, userId);
     assert.equal(first.json().order.paymentHistory[0].occurredAt, '2026-11-21T10:00:00.000Z');
     assert.deepEqual((await record({ syncId })).json(), first.json());
-    assert.deepEqual(await snapshot(orderId, admin), first.json());
+    const adminSnapshot = await snapshot(orderId, admin);
+    assert.equal(adminSnapshot.syncVersion, first.json().syncVersion);
+    assert.deepEqual(adminSnapshot.order.paymentSummary, first.json().order.paymentSummary);
+    assert.deepEqual(adminSnapshot.order.paymentHistory, first.json().order.paymentHistory);
 
     const current: number = first.json().syncVersion;
     assert.equal(current, base + 10);

@@ -52,13 +52,16 @@ test('Nest orders preserves list/detail strings, dates, snapshot names and expli
     assert.equal(list.body.total, 2);
     assert.equal(fake.callsTo('select', 'orderPayments').length, 1);
     assert.equal(list.body.orders[1].paymentSummary.status, 'unpaid');
-    assert.equal(list.body.orders[0].netProfit, 6);
+    assert.equal('netProfit' in list.body.orders[0], false);
+    assert.equal('totalCost' in list.body.orders[0], false);
     assert.equal(list.body.orders[0].totalAmount, '15.00');
     assert.equal(list.body.orders[0].orderDate, '2026-01-01T00:00:00.000Z');
     assert.equal('privateColumn' in list.body.orders[0], false);
     const detail = await request(h.app.getHttpServer()).get(`/api/v1/orders/${ORDER_ID}`).set(auth);
     assert.equal(detail.status, 200);
     assert.equal(detail.body.order.items[0].name, 'Frozen name');
+    assert.equal('unitCost' in detail.body.order.items[0], false);
+    assert.equal(detail.body.order.items[0].unitPrice, '5.00');
   }
   finally {
     await h.close();
