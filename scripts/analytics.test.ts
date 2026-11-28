@@ -13,12 +13,17 @@ import {orderRow} from './support/orderFixture.js';
  * the query order; `pins the dashboard query count` asserts that order so a
  * change in query shape fails loudly instead of silently re-labelling fixtures.
  */
-import './support/testEnv.js';
+import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { drizzle } from 'drizzle-orm/postgres-js';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import postgres from 'postgres';
+import * as schema from '../src/db/schema/index.js';
 import { FakeDb, type FakeResponses } from './support/fakeDb.js';
-import { buildAnalyticsApp, NOW, SHOP_ID } from './support/testApp.js';
+import { buildAnalyticsApp, NOW, SHOP_ID, TEST_SHOP } from './support/testApp.js';
+import { buildSyncApplication } from './support/syncApp.js';
 import {
   PERIOD_DAYS,
   countedAsSale,
@@ -585,5 +590,88 @@ test('analytics reads the shop from the resolved context', async () => {
     assert.equal(h.db.callsTo('select', 'orders').length, 4);
   } finally {
     await h.close();
+  }
+});
+
+test('only Owner receives financial dashboard data while staff can read low stock and recent orders', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 20000,
+}, async () => {
+  const connection = postgres(testDatabaseUrl!);
+  const database = drizzle(connection, { schema });
+  const shopId = randomUUID();
+  const foreignShopId = randomUUID();
+  const userId = randomUUID();
+  const orderId = randomUUID();
+  const recipeId = randomUUID();
+  const stockId = randomUUID();
+  const shop = { ...TEST_SHOP, id: shopId, slug: shopId };
+  const [owner, admin, member] = await Promise.all([
+    buildSyncApplication(database, shop, userId, 'owner'),
+    buildSyncApplication(database, shop, userId, 'admin'),
+    buildSyncApplication(database, shop, userId, 'member'),
+  ]);
+  const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
+  const get = (client: typeof owner, resource: string) =>
+    client.inject({ method: 'GET', url: `/api/v1/analytics/${resource}`, headers });
+  try {
+    await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
+    await database.insert(schema.shops).values([shop, { id: foreignShopId, name: 'Foreign shop', slug: foreignShopId }]);
+    const order = { status: 'processing' as const, orderNumber: 1, orderDate: new Date(),
+      totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00', appliedProfitMargin: '35.00' };
+    await database.insert(schema.orders).values([
+      { ...order, id: orderId, shopId, customerName: 'Customer' },
+      { ...order, shopId: foreignShopId, customerName: 'Foreign customer' },
+    ]);
+    await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Cake' });
+    await database.insert(schema.orderItems).values({ orderId, shopId, recipeId, recipeName: 'Cake',
+      quantity: '2', unitPrice: '95.00', unitCost: '40.00', costComplete: true });
+    const stock = { unit: 'g' as const, baseUnit: 'g', baseUnitAmount: '1', baseUnitCost: '7.00',
+      currentQuantity: '2', reorderLevel: '4', averageUnitCost: '7.00' };
+    await database.insert(schema.inventoryItems).values([
+      { ...stock, id: stockId, shopId, name: 'Flour', rawMaterialName: 'Flour' },
+      { ...stock, shopId: foreignShopId, name: 'Foreign flour', rawMaterialName: 'Foreign flour' },
+    ]);
+
+    for (const resource of ['dashboard?period=7d', 'dashboard?period=12m', 'inventory-value']) {
+      for (const client of [admin, member]) {
+        const response = await get(client, resource);
+        assert.equal(response.statusCode, 403, response.body);
+        assert.equal(response.json().error.code, 'FORBIDDEN');
+        assert.deepEqual(Object.keys(response.json()), ['error']);
+      }
+    }
+    for (const client of [owner, admin, member]) {
+      const response = await get(client, 'low-stock');
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(response.json(), { lowStock: [
+        { id: stockId, name: 'Flour', unit: 'g', currentQuantity: 2, reorderLevel: 4 },
+      ] });
+    }
+    for (const client of [admin, member]) {
+      const recent = await get(client, 'recent-orders?limit=1');
+      assert.equal(recent.statusCode, 200, recent.body);
+      assert.doesNotMatch(recent.body, /"(?:netProfit|totalCost|appliedProfitMargin|profitMarginPercent|revenue|expenses|trend|graph|topItem|orderProfitability|inventoryValue)"\s*:/);
+      assert.equal(recent.json().orders[0].id, orderId);
+      assert.equal(recent.json().orders[0].totalAmount, '200.00');
+    }
+    const dashboard = await get(owner, 'dashboard?period=7d');
+    assert.equal(dashboard.statusCode, 200, dashboard.body);
+    assert.equal(dashboard.headers['cache-control'], 'no-store');
+    const financials = dashboard.json();
+    assert.equal(financials.summary.revenue, 200);
+    assert.equal(financials.summary.netProfit, 110);
+    assert.equal(financials.graph[0].netProfit, 110);
+    assert.equal(financials.topItem.name, 'Cake');
+    assert.equal(financials.topItem.netProfit, 110);
+    assert.equal(financials.orderProfitability.median, 110);
+    assert.equal((await get(owner, 'recent-orders')).json().orders[0].netProfit, 110);
+    assert.deepEqual((await get(owner, 'inventory-value')).json(), { inventoryValue: 14, trackedItems: 1 });
+  } finally {
+    await Promise.all([owner.close(), admin.close(), member.close()]);
+    await connection`DELETE FROM order_items WHERE order_id = ${orderId}`;
+    await connection`DELETE FROM shops WHERE id IN (${shopId}, ${foreignShopId})`;
+    await connection`DELETE FROM users WHERE id = ${userId}`;
+    await connection.end();
   }
 });
