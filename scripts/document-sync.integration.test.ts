@@ -2,6 +2,11 @@ import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import type { ActorContext } from '../src/modules/identity/contracts.js';
+import type { SyncMutation } from '../src/modules/sync/contracts.js';
+import { apiLogger } from '../src/lib/logger/index.js';
+import { SyncPersistence } from '../src/modules/sync/sync.persistence.js';
+import { SyncService } from '../src/modules/sync/sync.service.js';
 
 // Explicit opt-in prevents this suite from applying fixtures to a configured production database.
 test(
@@ -40,6 +45,43 @@ test(
       const first = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId);
       assert.equal(first.id, recipeId);
       const version = first.updatedAt + 100;
+      const sync = new SyncService(new SyncPersistence(db));
+      const actor: ActorContext = {
+        role: 'owner', user: { id: userId, email: null, fullName: null, avatarUrl: null },
+        shop: { id: shopId, name: 'Sync fixture', slug: shopId, currency: 'USD', timezone: 'UTC',
+          storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5', deliveryRatePerKm: '1' },
+        requestId: randomUUID(), traceId: randomUUID(), log: apiLogger,
+      };
+      const guarded: SyncMutation = {
+        action: { permission: 'recipes.edit' },
+        projectResponse: (current, body) => ({ currentRole: current.role, body }),
+        mutationId: randomUUID(), version: first.updatedAt + 10, kind: 'recipe', documentId: recipeId,
+        requireExistingDocument: true, method: 'PATCH', path: `/recipes/${recipeId}`, body: { name: 'Projection test' }, status: 200,
+      };
+      let writes = 0;
+      let effects = 0;
+      const operation: Parameters<SyncService['mutate']>[2] = async (_tx, afterCommit) => {
+        writes++;
+        afterCommit?.(async () => { effects++; });
+        return { saved: true };
+      };
+      const denied = { ...actor, role: 'member' as const };
+      assert.deepEqual((await sync.mutate(actor, guarded, operation)).body, { currentRole: 'owner', body: { saved: true } });
+      assert.deepEqual((await sync.mutate({ ...actor, role: 'admin' }, guarded, operation)).body,
+        { currentRole: 'admin', body: { saved: true } });
+      await assert.rejects(sync.mutate(denied, guarded, operation), { statusCode: 403 });
+      await assert.rejects(sync.mutate(denied, { ...guarded, mutationId: undefined }, operation), { statusCode: 403 });
+      await assert.rejects(sync.mutate({ ...actor, user: { ...actor.user, id: randomUUID() } }, guarded, operation), { statusCode: 409 });
+      await assert.rejects(sync.mutate({ ...actor, shop: { ...actor.shop, id: randomUUID() } }, guarded, operation), { statusCode: 404 });
+      await assert.rejects(sync.mutate(actor, { ...guarded, body: {} }, operation), { statusCode: 409 });
+      assert.deepEqual((await sync.mutate(actor, {
+        ...guarded, mutationId: randomUUID(), version: first.updatedAt,
+      }, operation)).body, { currentRole: 'owner', body: { syncConflict: true } });
+      assert.equal(writes, 1);
+      assert.equal(effects, 1);
+      assert.deepEqual((await sync.mutate(actor, { ...guarded, mutationId: undefined }, operation)).body,
+        { currentRole: 'owner', body: { saved: true } });
+      assert.equal(writes, 2);
       const mutationId = randomUUID();
       const patch = (name: string, updatedAt: number, id = randomUUID()) =>
         app.inject({

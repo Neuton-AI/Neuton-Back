@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { compareDocuments, type DocumentMeta } from '../../lib/documentSync.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { requireActorRole, requireShopPermission } from '../identity/authorization.js';
 import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
 import { syncVersionSchema, type SyncMutation } from './contracts.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
@@ -35,7 +35,30 @@ export class SyncService {
     input: SyncMutation,
     operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
   ): Promise<{ status: number; body: unknown }> {
-    requireActorRole(actor, input.allowedRoles ?? ['owner', 'admin']);
+    if (input.action) {
+      requireShopPermission(actor, input.action.permission);
+    } else {
+      requireActorRole(actor, input.allowedRoles ?? ['owner', 'admin']);
+    }
+    const { projectResponse } = input;
+    let result;
+    try {
+      result = await this.commitMutation(actor, input, operation);
+    } catch (error) {
+      if (projectResponse && error instanceof AppError && error.details !== undefined) {
+        throw new AppError(error.statusCode, error.code, error.message, projectResponse(actor, error.details));
+      }
+      throw error;
+    }
+    if (!projectResponse) return result;
+    return { ...result, body: projectResponse(actor, result.body) };
+  }
+
+  private async commitMutation<T>(
+    actor: ActorContext,
+    input: SyncMutation,
+    operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
+  ): Promise<{ status: number; body: unknown }> {
     if (input.mutationId === undefined)
       return { status: input.status, body: await operation() };
     const id = z.string().uuid().parse(input.mutationId),

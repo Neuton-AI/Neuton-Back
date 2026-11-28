@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { ShopPermission } from '../identity/authorization.js';
+import type { ActorContext, ShopRole } from '../identity/contracts.js';
 export const metaSchema = z.object({
   kind: z.enum(['receipt', 'recipe', 'order']),
   id: z.string().uuid(),
@@ -15,7 +17,11 @@ export const syncVersionSchema = z.coerce
   .positive()
   .max(Number.MAX_SAFE_INTEGER);
 export interface SyncMutation {
-  allowedRoles?: readonly import('../identity/contracts.js').ShopRole[];
+  action?: { permission: ShopPermission };
+  /** Transitional role restriction for callers without an action. */
+  allowedRoles?: readonly ShopRole[];
+  /** Project the outgoing body or error details using the current actor. */
+  projectResponse?: (actor: ActorContext, body: unknown) => unknown;
   mutationId: unknown;
   version: unknown;
   baseVersion?: unknown;
