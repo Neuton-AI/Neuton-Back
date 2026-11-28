@@ -3,13 +3,14 @@ import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
 import { shopInvitations, shopMembers, shops, users } from '../../db/schema/index.js';
 import { INVITABLE_SHOP_ROLES } from '../../db/schema/shop-invitations.js';
+import { SHOP_ROLES } from '../../db/schema/enums.js';
 import { recordAudit } from '../../lib/audit.js';
 import { conflict, forbidden, notFound } from '../../lib/errors.js';
-import { requireActorRole, requireShopPermission } from '../identity/authorization.js';
+import { hasShopPermission, requireActorRole, requireShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
 import { SyncEvents } from '../sync/sync-events.js';
-import type { OutgoingShopInvitation, SearchShopAccounts, SendShopInvitation, ShopAccountMatch, ShopTeamRole } from './shop-team.contracts.js';
+import type { OutgoingShopInvitation, SearchShopAccounts, SendShopInvitation, ShopAccountMatch, ShopTeamMember, ShopTeamRole } from './shop-team.contracts.js';
 import { SHOPS_DATABASE } from './shops.persistence.js';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -81,14 +82,14 @@ export class ShopTeamService {
     @Inject(SyncEvents) private readonly events: SyncEvents,
   ) {}
 
-  async roster(actor: ActorContext) {
+  async roster(actor: ActorContext): Promise<{ members: ShopTeamMember[] }> {
     requireShopPermission(actor, 'team.view');
     const members = await this.database.select({
       id: shopMembers.id, fullName: users.fullName, email: users.email, role: shopMembers.role,
     }).from(shopMembers)
       .innerJoin(users, eq(users.id, shopMembers.userId))
-      .where(and(eq(shopMembers.shopId, actor.shop.id), inArray(shopMembers.role, [...INVITABLE_SHOP_ROLES])))
-      .orderBy(shopMembers.role, users.email);
+      .where(and(eq(shopMembers.shopId, actor.shop.id), inArray(shopMembers.role, [...SHOP_ROLES])))
+      .orderBy(desc(eq(shopMembers.role, 'owner')), shopMembers.role, users.email);
     return { members };
   }
 
@@ -129,7 +130,9 @@ export class ShopTeamService {
   }
 
   async searchAccounts(actor: ActorContext, { query, page }: SearchShopAccounts) {
-    requireActorRole(actor, ['owner']);
+    if (!hasShopPermission(actor.role, 'team.invite_member') && !hasShopPermission(actor.role, 'team.invite_admin')) {
+      throw forbidden();
+    }
     const shopId = actor.shop.id;
     const rows = await this.database.select({
       id: users.id,
@@ -161,7 +164,7 @@ export class ShopTeamService {
   }
 
   async outgoing(actor: ActorContext) {
-    requireActorRole(actor, ['owner']);
+    requireShopPermission(actor, 'team.view_invitations');
     const rows = await this.database.select({ ...invitationColumns, fullName: users.fullName, email: users.email })
       .from(shopInvitations)
       .innerJoin(users, eq(users.id, shopInvitations.recipientId))

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { INVITABLE_SHOP_ROLES } from '../../db/schema/shop-invitations.js';
+import type { ShopRole } from '../../db/schema/enums.js';
 
 export const sendShopInvitationSchema = z.object({
   recipientId: z.string().uuid(),
@@ -30,6 +31,8 @@ export interface ShopAccountMatch {
   email: string;
   eligibility: 'eligible' | 'member' | 'pending';
 }
+
+export type ShopTeamMember = Pick<ShopAccountMatch, 'id' | 'fullName' | 'email'> & { role: ShopRole };
 
 export interface OutgoingShopInvitation {
   id: string;

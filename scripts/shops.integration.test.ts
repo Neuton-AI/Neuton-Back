@@ -160,7 +160,7 @@ test('shop settings require independent read and edit grants while personal prof
         method: 'GET', url: '/api/v1/shop/team/members', headers: headers(account),
       });
       assert.equal(roster.statusCode, 200, roster.body);
-      assert.deepEqual(roster.json().members.map(({ role }: { role: string }) => role).sort(), ['admin', 'member']);
+      assert.deepEqual(roster.json().members.map(({ role }: { role: string }) => role).sort(), ['admin', 'member', 'owner']);
     }
   } finally {
     await app.close();

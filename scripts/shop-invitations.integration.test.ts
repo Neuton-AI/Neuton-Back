@@ -109,7 +109,7 @@ test('the invitation migration preserves memberships and enforces the new storag
   }
 });
 
-test('all roles can see the active shop Admin and Member roster', {
+test('all roles can see the active shop roster including the Owner', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
@@ -139,6 +139,7 @@ test('all roles can see the active shop Admin and Member roster', {
       SELECT id, user_id FROM shop_members WHERE shop_id = ${shopId}
     `;
     assert.deepEqual(response.body, { members: [
+      { id: memberships.find((row) => row.user_id === owner.id)?.id, fullName: 'Roster Owner', email: owner.email, role: 'owner' },
       { id: memberships.find((row) => row.user_id === admin.id)?.id, fullName: 'Alex Admin', email: admin.email, role: 'admin' },
       { id: memberships.find((row) => row.user_id === member.id)?.id, fullName: 'Maya Member', email: member.email, role: 'member' },
     ] });
@@ -228,7 +229,7 @@ test('owner removal revokes existing access only in the selected shop and allows
     const firstInvite = (await send()).body.invitation.id as string;
     await api.post(`${inboxPath}/${firstInvite}/accept`).set(teammate.headers).expect(200);
     const roster = await api.get(rosterPath).set(ownerHeaders).expect(200);
-    const membershipId = roster.body.members[0].id as string;
+    const membershipId = roster.body.members.find(({ role }: { role: string }) => role === 'admin').id as string;
     const endpoint = `${rosterPath}/${membershipId}`;
     const [ownerMembership] = await connection<{ id: string }[]>`
       SELECT id FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${owner.id}
@@ -260,7 +261,7 @@ test('owner removal revokes existing access only in the selected shop and allows
   }
 });
 
-test('shop owners can search literal name or email fragments with scoped eligibility and pagination', {
+test('actors with an invitation grant can search literal account fragments with scoped eligibility and pagination', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
@@ -270,6 +271,7 @@ test('shop owners can search literal name or email fragments with scoped eligibi
   try {
     const owner = await account('Search Owner');
     const admin = await account('Search Admin');
+    const member = await account('Search Member');
     const outsider = await account('Other Search Owner');
     const shopId = await shop(owner, 'Search Shop');
     const otherShopId = await shop(outsider, 'Other Search Shop');
@@ -285,17 +287,20 @@ test('shop owners can search literal name or email fragments with scoped eligibi
     const [knownMember, pending] = rows;
     assert.ok(knownMember && pending);
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES
-      (${shopId}, ${knownMember.id}, 'member'), (${shopId}, ${admin.id}, 'admin')`;
+      (${shopId}, ${knownMember.id}, 'member'), (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${member.id}, 'member')`;
     await connection`INSERT INTO shop_invitations (shop_id, recipient_id, offered_role) VALUES
       (${shopId}, ${pending.id}, 'member')`;
     const search = (actor: typeof owner, query: string, page = 1, scope = shopId) =>
       api.post(searchPath).set({ ...actor.headers, 'X-Shop-Id': scope }).send({ query, page });
 
-    await search(admin, prefix).expect(403);
+    await search(member, prefix).expect(403);
+    await search(admin, prefix, 1, otherShopId).expect(403);
     await search(owner, prefix, 1, otherShopId).expect(403);
     await search(owner, '   ').expect(400);
     await search(owner, prefix, 0).expect(400);
     const first = await search(owner, ` ${prefix.toUpperCase()} `).expect('Cache-Control', 'no-store').expect(200);
+    const adminResults = await search(admin, prefix).expect(200);
+    assert.deepEqual(adminResults.body, first.body);
     assert.deepEqual(first.body, {
       accounts: rows.slice(0, 4).map((row, index) => ({
         id: row.id, email: row.email, fullName: names[index], eligibility: ['member', 'pending', 'eligible', 'eligible'][index],
@@ -322,7 +327,7 @@ test('shop owners can search literal name or email fragments with scoped eligibi
   }
 });
 
-test('owner can send and list pending invites only in the selected shop', {
+test('Admin and Owner can list both pending invitation roles only in their active shop', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
@@ -333,6 +338,7 @@ test('owner can send and list pending invites only in the selected shop', {
     const admin = await account('Existing Admin');
     const member = await account('Existing Member');
     const recipient = await account('Invite Recipient');
+    const memberRecipient = await account('Member Invite Recipient');
     const foreignOwner = await account('Foreign Owner');
     const shopId = await shop(owner, 'Inviting Shop');
     const otherShopId = await shop(foreignOwner, 'Other Inviting Shop');
@@ -349,9 +355,11 @@ test('owner can send and list pending invites only in the selected shop', {
       .send({ recipientId: recipient.id, offeredRole: 'admin' }).expect(403);
     for (const nonOwner of [admin, member, foreignOwner]) {
       await send(nonOwner, recipient.id, 'member').expect(403);
-      await list(nonOwner).expect(403);
     }
+    await list(member).expect(403);
+    await list(foreignOwner).expect(403);
     await list(owner, otherShopId).expect(403);
+    await list(admin, otherShopId).expect(403);
     await send(owner, recipient.id, 'admin', otherShopId).expect(403);
     await send(owner, member.id, 'admin').expect(409);
     await send(owner, recipient.id, 'owner').expect(400);
@@ -371,6 +379,11 @@ test('owner can send and list pending invites only in the selected shop', {
       email: recipient.email,
       createdAt: created?.body.invitation.createdAt,
     });
+    await send(owner, memberRecipient.id, 'member').expect(201);
+    const ownerList = await list(owner).expect(200);
+    const adminList = await list(admin).expect(200);
+    assert.deepEqual(adminList.body, ownerList.body);
+    assert.deepEqual(adminList.body.invitations.map(({ offeredRole }: { offeredRole: string }) => offeredRole).sort(), ['admin', 'member']);
     await send(foreignOwner, recipient.id, 'member', otherShopId).expect(201);
     const otherList = await list(foreignOwner, otherShopId).expect(200);
     assert.deepEqual(otherList.body.invitations.map((row: { offeredRole: string }) => row.offeredRole), ['member']);
