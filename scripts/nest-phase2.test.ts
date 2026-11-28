@@ -213,6 +213,28 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
     await h.close();
   }
 });
+test('a Member can complete a receipt but cannot submit a recipe or override the saved kind', async () => {
+  const receiptUpload = {
+    id: UPLOAD, shopId: SHOP_ID, uploadedBy: USER_ID, kind: 'receipt',
+    receiptId: ID, recipeId: null, orderId: null, sources: [source], queuedAt: null,
+  };
+  const recipeUpload = { ...receiptUpload, kind: 'recipe', receiptId: null, recipeId: ID };
+  const db = new FakeDb({ 'select:mediaUploads': [[recipeUpload], [recipeUpload], [receiptUpload]] });
+  const member = await buildNestPhase2App(db as unknown as Database, 'member');
+  try {
+    const post = (action: string, body: object) => request(member.app.getHttpServer())
+      .post(`/api/v1/uploads/${action}`).set(headers).send(body);
+    assert.equal((await post('presign', { kind: 'recipe', sources: [source] })).status, 403);
+    assert.equal((await post('presign', { uploadId: UPLOAD })).status, 403);
+    assert.equal((await post('complete', { uploadId: UPLOAD, kind: 'receipt' })).status, 400);
+    assert.equal((await post('complete', { uploadId: UPLOAD })).status, 403);
+    assert.equal(member.dispatched.length, 0);
+    assert.equal((await post('complete', { uploadId: UPLOAD })).status, 202);
+    assert.equal(member.dispatched.length, 1);
+  } finally {
+    await member.close();
+  }
+});
 test('Nest receipt deletion rejects verified documents and member writes before cleanup intent', async () => {
   const db = new FakeDb({
     'select:receipts': [[{ ...receipt, status: 'verified' }]],

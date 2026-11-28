@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { forbidden } from '../../lib/errors.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole } from '../identity/authorization.js';
 import { UploadsPersistence } from './uploads.persistence.js';
 import type {
   PresignedDocumentDto,
@@ -17,9 +16,9 @@ export class UploadsService {
     actor: ActorContext,
     body: unknown,
   ): Promise<PresignedDocumentDto> {
-    requireActorRole(actor, ['owner', 'admin']);
     const result = await this.persistence.presign({
       body,
+      role: actor.role,
       shopId: actor.shop.id,
       userId: actor.user.id,
       currency: actor.shop.currency,
@@ -44,9 +43,9 @@ export class UploadsService {
     actor: ActorContext,
     body: unknown,
   ): Promise<CompletedDocumentDto> {
-    requireActorRole(actor, ['owner', 'admin']);
     const result = await this.persistence.complete({
       body,
+      role: actor.role,
       shopId: actor.shop.id,
       traceId: actor.traceId,
     });
@@ -71,11 +70,11 @@ export class UploadsService {
     actor: ActorContext,
     path: string,
   ): Promise<{ url: string; expiresIn: number }> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
-    if (!path.startsWith(`${actor.shop.id}/`))
+    if (!path.startsWith(`${actor.shop.id}/`)) {
       throw forbidden('That file does not belong to this shop');
+    }
     return {
-      url: await this.persistence.download(actor.shop.id, path),
+      url: await this.persistence.download(actor, path),
       expiresIn: 3600,
     };
   }

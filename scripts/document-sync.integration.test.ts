@@ -367,6 +367,7 @@ test(
         shopId,
         userId,
         currency: 'USD',
+        role: 'owner' as const,
       };
       const upload = await presignDocument(services, uploadInput);
       assert.equal(upload.receiptId, uploadId);
@@ -374,7 +375,7 @@ test(
         (await presignDocument(services, uploadInput)).receiptId,
         uploadId,
       );
-      const completion = { body: { uploadId }, shopId };
+      const completion = { body: { uploadId }, shopId, role: uploadInput.role };
       assert.equal((await completeDocument(services, completion)).queued, true);
       assert.equal((await completeDocument(services, completion)).queued, true);
       const count = await db.execute(

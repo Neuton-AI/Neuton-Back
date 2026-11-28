@@ -8,6 +8,13 @@ import { documentParts, MULTI_SOURCE_INSTRUCTION } from '../src/lib/gemini.js';
 import { loadDocumentInput, runJob, type WorkerDeps } from '../src/worker.js';
 import type { MediaJobData } from '../src/lib/queue.js';
 import { enqueueMediaJobOn } from '../src/lib/queue.js';
+import { skipWithoutDisposableDatabase } from './support/testEnv.js';
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import request from 'supertest';
+import { db } from '../src/db/client.js';
+import { mediaUploads, receipts, recipes, shops, users } from '../src/db/schema/index.js';
+import { buildNestPhase2App, SHOP_ID, USER_ID } from './support/nestPhase2App.js';
 
 const SHOP = '11111111-1111-1111-1111-111111111111';
 const UPLOAD = '22222222-2222-2222-2222-222222222222';
@@ -33,6 +40,65 @@ function harness(row = upload()) {
   return { db, deps, enqueued };
 }
 
+test('Member receipt and Admin recipe capture preserve the associated shop and review state', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
+  const otherShopId = randomUUID();
+  await db.insert(shops).values([
+    { id: SHOP_ID, name: 'Capture permissions', slug: SHOP_ID },
+    { id: otherShopId, name: 'Other capture shop', slug: otherShopId },
+  ]);
+  await db.insert(users).values({ id: USER_ID, email: `${USER_ID}@example.test` });
+  const apps = await Promise.all([
+    buildNestPhase2App(db, 'member'), buildNestPhase2App(db, 'admin'), buildNestPhase2App(db, 'owner'),
+  ]);
+  const [member, admin] = apps;
+  const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
+  const post = (app: typeof member, path: string, body: object) => request(app.app.getHttpServer())
+    .post(`/api/v1/uploads/${path}`).set(headers).send(body);
+  const source = { contentType: 'image/jpeg', byteSize: 8, originalFilename: 'capture.jpg' };
+  try {
+    await post(member, 'presign', { kind: 'invalid', sources: [source] }).expect(400);
+    await post(member, 'presign', { kind: 'recipe', sources: [source] }).expect(403);
+    assert.equal((await db.select().from(mediaUploads).where(eq(mediaUploads.shopId, SHOP_ID))).length, 0);
+    const receipt = (await post(member, 'presign', { kind: 'receipt', sources: [source] }).expect(201)).body;
+    const recipe = (await post(admin, 'presign', { kind: 'recipe', sources: [source] }).expect(201)).body;
+    await post(member, 'complete', { uploadId: recipe.uploadId }).expect(403);
+    await post(member, 'complete', { uploadId: receipt.uploadId }).expect(202);
+    await post(admin, 'complete', { uploadId: recipe.uploadId }).expect(202);
+    assert.deepEqual([...member.dispatched, ...admin.dispatched].map((job) => {
+      const { kind, shopId } = job as MediaJobData;
+      return { kind, shopId };
+    }), [{ kind: 'receipt', shopId: SHOP_ID }, { kind: 'recipe', shopId: SHOP_ID }]);
+    for (const app of apps) {
+      await post(app, 'download-url', { path: receipt.sources[0].storagePath }).expect(200);
+      await post(app, 'download-url', { path: recipe.sources[0].storagePath }).expect(200);
+    }
+    const [receiptRow] = await db.select().from(receipts).where(eq(receipts.id, receipt.receiptId));
+    const [recipeRow] = await db.select().from(recipes).where(eq(recipes.id, recipe.recipeId));
+    assert.equal(receiptRow?.status, 'pending');
+    assert.equal(recipeRow?.status, 'pending');
+
+    const [foreignReceipt] = await db.insert(receipts).values({
+      shopId: otherShopId, storagePath: `${otherShopId}/receipts/foreign.jpg`,
+    }).returning();
+    const unboundPath = `${SHOP_ID}/receipts/unbound.jpg`;
+    const [unbound] = await db.insert(mediaUploads).values({
+      shopId: SHOP_ID, receiptId: foreignReceipt!.id, kind: 'receipt',
+      sources: [{ ...source, sourceId: randomUUID(), storagePath: unboundPath }],
+    }).returning();
+    await post(member, 'complete', { uploadId: unbound!.id }).expect(404);
+    await post(member, 'presign', { uploadId: unbound!.id }).expect(404);
+    await post(member, 'download-url', { path: unboundPath }).expect(404);
+    assert.equal(member.dispatched.length, 1);
+  } finally {
+    await Promise.all(apps.map((app) => app.close()));
+    await db.delete(shops).where(eq(shops.id, SHOP_ID));
+    await db.delete(shops).where(eq(shops.id, otherShopId));
+    await db.delete(users).where(eq(users.id, USER_ID));
+  }
+});
+
 test('document limits allow four sources and reject a fifth, invalid type, or oversized file', () => {
   validateSourceLimits(sources.map((source) => ({ ...source, byteSize: MAX_SOURCE_BYTES })));
   assert.throws(() => validateSourceLimits([...sources, sources[0]!]), /between 1 and 4/);
@@ -42,7 +108,7 @@ test('document limits allow four sources and reject a fifth, invalid type, or ov
 
 test('completion verifies every source then enqueues one ordered document', async () => {
   const h = harness();
-  const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP });
+  const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
   assert.equal(result.receiptId, 'receipt-id');
   assert.equal(h.enqueued.length, 1);
   assert.deepEqual(h.enqueued[0]?.sources, sources);
@@ -55,7 +121,7 @@ test('missing later source prevents extraction and names the failed source', asy
     if (path === sources[2]!.storagePath) throw new Error('NotFound');
     return { byteSize: 2, contentType: 'image/jpeg' };
   };
-  await assert.rejects(completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP }),
+  await assert.rejects(completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' }),
     (error: any) => error.details.sourceId === sources[2]!.sourceId);
   assert.equal(h.enqueued.length, 0);
   assert.equal(h.db.callsTo('update', 'mediaUploads').length, 0);
@@ -64,13 +130,13 @@ test('missing later source prevents extraction and names the failed source', asy
 test('completion rejects actual metadata tampering before enqueue', async () => {
   const h = harness();
   h.deps.getObjectMetadata = async () => ({ byteSize: MAX_SOURCE_BYTES + 1, contentType: 'image/jpeg' });
-  await assert.rejects(completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP }), /declared size or type/);
+  await assert.rejects(completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' }), /declared size or type/);
   assert.equal(h.enqueued.length, 0);
 });
 
 test('repeated completion safely redispatches the same durable job identity', async () => {
   const h = harness(upload({ queuedAt: new Date() }));
-  const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP });
+  const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
   assert.equal(result.jobId, `upload-${UPLOAD}`);
   assert.equal(h.enqueued.length, 1);
 });
@@ -78,7 +144,7 @@ test('repeated completion safely redispatches the same durable job identity', as
 test('renewing a failed source preserves document, source IDs and successful keys', async () => {
   const h = harness();
   const result = await presignDocument(h.deps, {
-    body: { uploadId: UPLOAD, sourceIds: [sources[2]!.sourceId] }, shopId: SHOP, userId: USER, currency: 'USD',
+    body: { uploadId: UPLOAD, sourceIds: [sources[2]!.sourceId] }, shopId: SHOP, role: 'owner', userId: USER, currency: 'USD',
   });
   assert.equal(result.uploadId, UPLOAD);
   assert.equal(result.receiptId, 'receipt-id');
@@ -91,7 +157,7 @@ test('renewing a failed source preserves document, source IDs and successful key
 test('initial request replay reuses its existing group before creating a business record', async () => {
   const h = harness();
   const result = await presignDocument(h.deps, {
-    body: { clientRequestId: UPLOAD, kind: 'receipt', sources }, shopId: SHOP, userId: USER, currency: 'USD',
+    body: { clientRequestId: UPLOAD, kind: 'receipt', sources }, shopId: SHOP, role: 'owner', userId: USER, currency: 'USD',
   });
   assert.equal(result.uploadId, UPLOAD);
   assert.deepEqual(result.sources.map((source) => source.storagePath), sources.map((source) => source.storagePath));
@@ -101,28 +167,28 @@ test('initial request replay reuses its existing group before creating a busines
 test('initial request replay cannot renew PUT URLs after completion', async () => {
   const h = harness(upload({ queuedAt: new Date() }));
   await assert.rejects(presignDocument(h.deps, {
-    body: { clientRequestId: UPLOAD, kind: 'receipt', sources }, shopId: SHOP, userId: USER, currency: 'USD',
+    body: { clientRequestId: UPLOAD, kind: 'receipt', sources }, shopId: SHOP, role: 'owner', userId: USER, currency: 'USD',
   }), /already been submitted/);
 });
 
 test('source association tampering cannot sign a foreign shop object', async () => {
   const h = harness(upload({ sources: [{ ...sources[0]!, storagePath: 'foreign-shop/receipts/private.jpg' }] }));
   await assert.rejects(presignDocument(h.deps, {
-    body: { uploadId: UPLOAD }, shopId: SHOP, userId: USER, currency: 'USD',
+    body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner', userId: USER, currency: 'USD',
   }), /Upload source not found/);
 });
 
 test('dispatch failure leaves a durable readiness intent for a safe completion retry', async () => {
   const h = harness();
   h.deps.enqueueMediaJob = async () => { throw new Error('Redis temporarily unavailable'); };
-  await assert.rejects(completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP }), /Redis/);
+  await assert.rejects(completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' }), /Redis/);
   assert.ok(h.db.onlyCallTo('update', 'mediaUploads').set?.queuedAt instanceof Date);
 });
 
 test('order documents require an explicit target before creating any rows', async () => {
   const h = harness();
   await assert.rejects(presignDocument(h.deps, {
-    body: { kind: 'order', sources }, shopId: SHOP, userId: USER, currency: 'USD',
+    body: { kind: 'order', sources }, shopId: SHOP, role: 'owner', userId: USER, currency: 'USD',
   }), /Select an order/);
   assert.equal(h.db.calls.length, 0);
 });
@@ -133,7 +199,7 @@ test('long recipe filenames preserve their unique upload suffix', async () => {
   h.db.push('insert', 'recipes', [{ id: 'recipe-id' }]);
   await presignDocument(h.deps, {
     body: { clientRequestId: UPLOAD, kind: 'recipe', sources: [{ ...sources[0]!, originalFilename: 'a'.repeat(250) }] },
-    shopId: SHOP, userId: USER, currency: 'USD',
+    shopId: SHOP, role: 'owner', userId: USER, currency: 'USD',
   });
   const inserted = h.db.onlyCallTo('insert', 'recipes').values as { name: string; id: string };
   assert.equal(inserted.id, UPLOAD);
@@ -144,8 +210,8 @@ test('long recipe filenames preserve their unique upload suffix', async () => {
 test('unknown or cross-shop group cannot complete or renew', async () => {
   const h = harness();
   h.db.push('select', 'mediaUploads', []);
-  await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP });
-  await assert.rejects(presignDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, userId: USER, currency: 'USD' }), /Upload not found/);
+  await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
+  await assert.rejects(presignDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner', userId: USER, currency: 'USD' }), /Upload not found/);
 });
 
 test('multi-image/PDF input preserves source order and PDF bytes', async () => {
