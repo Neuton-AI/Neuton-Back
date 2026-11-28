@@ -51,6 +51,26 @@ test('stock batches rollback, serialize retries, reject payload reuse and foreig
     assert.equal((await send([{ inventoryItemId: first, deltaQuantity: 1 }, { inventoryItemId: other, deltaQuantity: 1 }])).statusCode, 403);
     assert.equal((await amounts())[first], 12, 'foreign item rejects entire batch');
     assert.equal((await send([...batch, ...batch])).statusCode, 400, 'duplicate IDs are ambiguous');
+
+    const admin = await buildCatalogApp('admin');
+    const member = await buildCatalogApp('member');
+    try {
+      admin.use({ db: database as never });
+      member.use({ db: database as never });
+      const request = {
+        method: 'POST', url: '/api/v1/inventory/adjust',
+        payload: { adjustments: [{ inventoryItemId: second, deltaQuantity: -2 }] },
+        headers: { 'idempotency-key': randomUUID() },
+      } as const;
+      const applied = await admin.app.inject(request);
+      assert.equal(applied.statusCode, 200, applied.body);
+      assert.deepEqual((await admin.app.inject(request)).json(), applied.json());
+      assert.equal((await member.app.inject(request)).statusCode, 403);
+      assert.equal((await amounts())[second], 8, 'admin replay applies once, member replay applies nothing');
+    } finally {
+      await admin.close();
+      await member.close();
+    }
   } finally {
     await h.close();
     await connection.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);

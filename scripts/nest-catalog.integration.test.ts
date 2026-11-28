@@ -167,6 +167,8 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       const editor = await buildNestCatalogApp(database, role);
       try {
         const api = request(editor.app.getHttpServer());
+        const roleInventory = await api.get('/api/v1/inventory').set(headers).expect(200);
+        assert.deepEqual(roleInventory.body, inventory.body);
         const created = await api.post('/api/v1/recipes').set(headers)
           .send({ ...recipeInput, name: `${role} manual recipe` }).expect(201);
         const path = `/api/v1/recipes/${created.body.recipe.id}`;
