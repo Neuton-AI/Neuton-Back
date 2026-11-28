@@ -33,17 +33,19 @@ function lockShop(tx: Transaction, shopId: string) {
   return tx.select({ id: shops.id }).from(shops).where(eq(shops.id, shopId)).for('no key update');
 }
 
-async function lockOwnedShop(tx: Transaction, actor: ActorContext) {
+async function lockActingMembership(tx: Transaction, actor: ActorContext) {
   const [shop] = await lockShop(tx, actor.shop.id);
   if (!shop) throw notFound('Shop not found');
-  const [owner] = await tx.select({ id: shopMembers.id }).from(shopMembers)
-    .where(and(eq(shopMembers.shopId, shop.id), eq(shopMembers.userId, actor.user.id), eq(shopMembers.role, 'owner')))
+  const [membership] = await tx.select({ role: shopMembers.role }).from(shopMembers)
+    .where(and(eq(shopMembers.shopId, shop.id), eq(shopMembers.userId, actor.user.id)))
     .for('share');
-  if (!owner) throw forbidden('Only the shop owner can manage the team');
+  if (!membership) throw forbidden();
+  return membership;
 }
 
 async function lockManagedMember(tx: Transaction, actor: ActorContext, membershipId: string) {
-  await lockOwnedShop(tx, actor);
+  const actingMembership = await lockActingMembership(tx, actor);
+  if (actingMembership.role !== 'owner') throw forbidden();
   const [member] = await tx.select({ id: shopMembers.id, userId: shopMembers.userId, role: shopMembers.role })
     .from(shopMembers)
     .where(and(
@@ -174,10 +176,10 @@ export class ShopTeamService {
   }
 
   async send(actor: ActorContext, input: SendShopInvitation) {
-    requireActorRole(actor, ['owner']);
     const shopId = actor.shop.id;
     return this.database.transaction(async (tx) => {
-      await lockOwnedShop(tx, actor);
+      const actingMembership = await lockActingMembership(tx, actor);
+      requireShopPermission(actingMembership, input.offeredRole === 'admin' ? 'team.invite_admin' : 'team.invite_member');
 
       const [recipient] = await tx.select({ fullName: users.fullName, email: users.email })
         .from(users).where(eq(users.id, input.recipientId)).for('key share');
@@ -217,10 +219,19 @@ export class ShopTeamService {
   }
 
   async cancel(actor: ActorContext, invitationId: string) {
-    requireActorRole(actor, ['owner']);
     await this.database.transaction(async (tx) => {
-      await lockOwnedShop(tx, actor);
-      await resolvePending(tx, { invitationId, shopId: actor.shop.id }, 'canceled');
+      const actingMembership = await lockActingMembership(tx, actor);
+      if (!hasShopPermission(actingMembership.role, 'team.cancel_member_invitation') &&
+          !hasShopPermission(actingMembership.role, 'team.cancel_admin_invitation')) {
+        throw forbidden();
+      }
+      const shopId = actor.shop.id;
+      const [invitation] = await tx.select({ offeredRole: shopInvitations.offeredRole })
+        .from(shopInvitations)
+        .where(and(eq(shopInvitations.id, invitationId), eq(shopInvitations.shopId, shopId)));
+      if (!invitation) throw notFound('Invitation not found');
+      requireShopPermission(actingMembership, invitation.offeredRole === 'admin' ? 'team.cancel_admin_invitation' : 'team.cancel_member_invitation');
+      await resolvePending(tx, { invitationId, shopId }, 'canceled');
     });
   }
 
