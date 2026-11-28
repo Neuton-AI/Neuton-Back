@@ -165,9 +165,10 @@ export const ownerOrderFinancialFields = [
   'netProfit', 'profit', 'profitSnapshot', 'profitCorrection', 'appliedProfitMargin',
   'profitMargin', 'profitMarginPercent', 'totalCost', 'unitCost',
 ] as const;
-type OwnerOrderFinancialField = (typeof ownerOrderFinancialFields)[number];
-type PublicOrderRecord<T> = { [K in keyof T as Exclude<K, OwnerOrderFinancialField>]: PublicOrderResponse<T[K]> }
-  & { [K in keyof T as Extract<K, OwnerOrderFinancialField>]?: T[K] };
+export const orderPaymentFields = ['paymentSummary', 'paymentHistory'] as const;
+type RestrictedOrderField = (typeof ownerOrderFinancialFields)[number] | (typeof orderPaymentFields)[number];
+type PublicOrderRecord<T> = { [K in keyof T as Exclude<K, RestrictedOrderField>]: PublicOrderResponse<T[K]> }
+  & { [K in keyof T as Extract<K, RestrictedOrderField>]?: T[K] };
 type PublicOrderObject<T> = T extends readonly unknown[]
   ? { [K in keyof T]: PublicOrderResponse<T[K]> }
   : PublicOrderRecord<T>;

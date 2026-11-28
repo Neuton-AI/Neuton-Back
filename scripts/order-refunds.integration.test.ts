@@ -90,6 +90,9 @@ test('records the full refund once from received money and publishes the updated
     assert.equal(completed.occurredAt, '2026-11-21T10:00:00.000Z');
     assert.deepEqual(await snapshot(orderId, admin), result);
     assert.deepEqual((await refund(base, { syncId })).json(), result);
+    assert.equal((await refund(base, { app: member, syncId })).statusCode, 403);
+    const memberSnapshot = await snapshot(orderId, member);
+    assert.deepEqual(memberSnapshot.order.paymentHistory, result.order.paymentHistory);
     assert.equal((await refund(base, { syncId, payload: { occurredAt: '2026-11-22T12:00:00+02:00' } })).statusCode, 409);
     assert.equal((await refund(result.syncVersion)).statusCode, 409);
     const stored = await database.select().from(schema.orderPayments).where(eq(schema.orderPayments.orderId, orderId));

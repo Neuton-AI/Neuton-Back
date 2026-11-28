@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole, requireShopPermission } from '../identity/authorization.js';
+import { requireShopPermission } from '../identity/authorization.js';
 import { OrdersPersistence, mapOrder, type OrdersTransaction } from './orders.persistence.js';
 import { OrdersAudit } from './orders.audit.js';
 import { AppError, badRequest, conflict } from '../../lib/errors.js';
@@ -296,7 +296,7 @@ export class OrdersService {
     return this.readDetail(actor, id);
   }
   async recordPayment(actor: ActorContext, id: string, input: RecordPaymentInput): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'payments.record');
     if (!this.transaction) throw new Error('Recording a payment requires a transaction');
     const order = await this.persistence.find(actor.shop.id, id);
     if (order.status !== 'processing') throw conflict('Only Processing orders can receive payments.');

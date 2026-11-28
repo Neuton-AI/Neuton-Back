@@ -50,12 +50,17 @@ test('records versioned deposits and payments once and rejects stale or ineligib
         'x-sync-version': String(expected + 10) },
     });
     const syncId = randomUUID();
-    const first = await record({ syncId });
+    const first = await record({ app: member, syncId });
     assert.equal(first.statusCode, 200, first.body);
     assert.equal(first.json().order.paymentSummary.balanceDue, '150.00');
     assert.equal(first.json().order.paymentHistory[0].recordedByUserId, userId);
     assert.equal(first.json().order.paymentHistory[0].occurredAt, '2026-11-21T10:00:00.000Z');
-    assert.deepEqual((await record({ syncId })).json(), first.json());
+    const replay = await record({ app: member, syncId });
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.deepEqual(replay.json(), first.json());
+    const memberSnapshot = await snapshot(orderId, member);
+    assert.equal(memberSnapshot.order.paymentSummary.balanceDue, '150.00');
+    assert.equal(memberSnapshot.order.paymentHistory.length, 1);
     const adminSnapshot = await snapshot(orderId, admin);
     assert.equal(adminSnapshot.syncVersion, first.json().syncVersion);
     assert.deepEqual(adminSnapshot.order.paymentSummary, first.json().order.paymentSummary);
@@ -65,7 +70,6 @@ test('records versioned deposits and payments once and rejects stale or ineligib
     assert.equal(current, base + 10);
     assert.equal((await record()).statusCode, 409);
     assert.equal((await record({ syncId, payload: { ...deposit, amount: '49.00' } })).statusCode, 409);
-    assert.equal((await record({ app: member, expected: current })).statusCode, 403);
     assert.equal((await record({ id: foreignId })).statusCode, 404);
     const delivered = await snapshot(deliveredId);
     assert.equal((await record({ id: deliveredId, expected: delivered.syncVersion })).statusCode, 409);

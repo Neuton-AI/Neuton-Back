@@ -196,7 +196,8 @@ export class OrdersController {
     const input = recordPaymentSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true },
+      { ...mutation, mutationId, version, baseVersion, requireExistingDocument: true,
+        action: { permission: 'payments.record' } },
       async (tx, afterCommit) => {
         if (!tx || !afterCommit) throw new Error('Recording a payment requires a sync transaction');
         const detail = await this.orders.inTransaction(tx, afterCommit).recordPayment(actor, id, input);
