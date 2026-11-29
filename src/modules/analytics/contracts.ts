@@ -48,3 +48,5 @@ export type DashboardSummary = {
     reorderLevel: number;
   }[];
 };
+
+export type LowStockResponse = Pick<DashboardSummary, 'lowStock'>;

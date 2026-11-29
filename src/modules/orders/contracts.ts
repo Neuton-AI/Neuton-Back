@@ -159,6 +159,20 @@ export interface OrderTotals {
   netProfit: number;
   profitMarginPercent: number;
 }
+
+// Stored cost fields expose the operands of the exact profit calculation.
+export const ownerOrderFinancialFields = [
+  'netProfit', 'profit', 'profitSnapshot', 'profitCorrection', 'appliedProfitMargin',
+  'profitMargin', 'profitMarginPercent', 'totalCost', 'unitCost',
+] as const;
+export const orderPaymentFields = ['paymentSummary', 'paymentHistory'] as const;
+type RestrictedOrderField = (typeof ownerOrderFinancialFields)[number] | (typeof orderPaymentFields)[number];
+type PublicOrderRecord<T> = { [K in keyof T as Exclude<K, RestrictedOrderField>]: PublicOrderResponse<T[K]> }
+  & { [K in keyof T as Extract<K, RestrictedOrderField>]?: T[K] };
+type PublicOrderObject<T> = T extends readonly unknown[]
+  ? { [K in keyof T]: PublicOrderResponse<T[K]> }
+  : PublicOrderRecord<T>;
+export type PublicOrderResponse<T> = T extends object ? PublicOrderObject<T> : T;
 export interface CreateOrderOutput {
   order: OrderDto;
   totals: OrderTotals;

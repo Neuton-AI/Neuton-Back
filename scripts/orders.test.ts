@@ -142,8 +142,8 @@ test('GET /orders rejects an unknown status with 400', async () => {
   }
 });
 
-test('POST /orders/:id/verify moves processing -> delivered for any shop member', async () => {
-  for (const role of ['owner', 'admin', 'member']) {
+test('POST /orders/:id/verify moves processing -> delivered for Owner and Admin', async () => {
+  for (const role of ['owner', 'admin']) {
     const h = await harness(role, {
       'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing', deletedAt: null }]],
       'update:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered' }]],
@@ -161,7 +161,7 @@ test('POST /orders/:id/verify moves processing -> delivered for any shop member'
 });
 
 test('POST /orders/:id/verify rejects an already-delivered order with 400', async () => {
-  const h = await harness('member', {
+  const h = await harness('admin', {
     'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered', deletedAt: null }]],
   });
   try {
@@ -179,7 +179,7 @@ test('POST /orders/:id/verify rejects an already-delivered order with 400', asyn
 });
 
 test('POST /orders/:id/verify reports a concurrent transition as 409', async () => {
-  const h = await harness('member', {
+  const h = await harness('admin', {
     'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing', deletedAt: null }]],
     // Cancellation or another verification wins after the initial read.
     'update:orders': [[]],
@@ -415,7 +415,7 @@ test('DELETE /orders/:id directs old clients to the new flow without touching th
 });
 
 test('POST /orders/:id/verify cannot revive a cancelled order', async () => {
-  const h = await harness('member', {
+  const h = await harness('admin', {
     'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'cancelled', deletedAt: null }]],
   });
   try {

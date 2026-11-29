@@ -1,17 +1,21 @@
-import './support/testEnv.js';
+import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { EventEmitter } from 'node:events';
+import { sql } from 'drizzle-orm';
 import type { Request, Response } from 'express';
 import type { ActorContext } from '../src/modules/identity/contracts.js';
 import { Module } from '@nestjs/common';
 import { IdentityService } from '../src/modules/identity/identity.service.js';
+import { DrizzleIdentityRepository } from '../src/modules/identity/identity.repository.js';
 import { ShopGuard } from '../src/modules/identity/shop.guard.js';
 import {
   SyncEvents,
   SyncEventSource,
 } from '../src/modules/sync/sync-events.js';
 import { SyncEventsController } from '../src/modules/sync/sync-events.controller.js';
+import { PostgresSyncEvents } from '../src/modules/sync/postgres-sync-events.js';
 import { testApplication } from './support/httpClient.js';
 import { forbidden } from '../src/lib/errors.js';
 
@@ -88,6 +92,7 @@ test(
       allowed = false;
       events.changed('shop-a');
       assert.equal((await reader.read()).done, true);
+      assert.equal((await fetch(url, { headers })).status, 403, 'revoked membership cannot reconnect');
       allowed = true;
       const second = await fetch(url, { headers, signal: abort.signal });
       const other = second.body!.getReader();
@@ -100,6 +105,55 @@ test(
     }
   },
 );
+
+test('the PostgreSQL stream stops after a shop membership is removed', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 15000,
+}, async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const { db, sql: connection } = await import('../src/db/client.js');
+  const shopId = randomUUID();
+  const userId = randomUUID();
+  const email = `${userId}@example.com`;
+  const events = new SyncEvents();
+  const source = new PostgresSyncEvents(testDatabaseUrl!, events);
+  const identity = new IdentityService(
+    { verify: async (secret) => secret === 'fixture' ? { id: userId, email } : null },
+    new DrizzleIdentityRepository(db),
+  );
+  const app = await testApplication(StreamFixture, [
+    [IdentityService, identity], [SyncEvents, events], [SyncEventSource, source],
+  ]);
+  const abort = new AbortController();
+  try {
+    await db.execute(sql`insert into users(id,email,password_hash) values (${userId}::uuid,${email},'unused-fixture-hash')`);
+    await db.execute(sql`insert into shops(id,name,slug) values (${shopId}::uuid,'Stream fixture',${shopId})`);
+    await db.execute(sql`insert into shop_members(shop_id,user_id,role) values (${shopId}::uuid,${userId}::uuid,'member')`);
+    await app.listen(0, '127.0.0.1');
+    const { port } = app.getHttpServer().address() as { port: number };
+    const url = `http://127.0.0.1:${port}/api/v1/sync/events`;
+    const headers = { cookie: '__Host-neuton-session=fixture', 'x-shop-id': shopId };
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]);
+    const stream = await fetch(url, { headers, signal });
+    assert.equal(stream.status, 200);
+    const reader = stream.body!.getReader();
+    const hint = 'event: reconcile\ndata: {}\n\n';
+    assert.equal(new TextDecoder().decode((await reader.read()).value), hint);
+    const recipeId = randomUUID();
+    await db.execute(sql`insert into recipes(id,shop_id,name) values (${recipeId}::uuid,${shopId}::uuid,'First stream change')`);
+    assert.equal(new TextDecoder().decode((await reader.read()).value), hint);
+    await db.execute(sql`delete from shop_members where shop_id=${shopId}::uuid and user_id=${userId}::uuid`);
+    await db.execute(sql`update recipes set name='Second stream change' where id=${recipeId}::uuid`);
+    assert.equal((await reader.read()).done, true);
+    assert.equal((await fetch(url, { headers, signal })).status, 403);
+  } finally {
+    abort.abort();
+    await app.close();
+    await db.execute(sql`delete from shops where id=${shopId}::uuid`);
+    await db.execute(sql`delete from users where id=${userId}::uuid`);
+    await connection.end({ timeout: 5 });
+  }
+});
 
 // Exercise connection timing without waiting for real heartbeats or using a database.
 async function streamHarness(t: TestContext, enableTimers = true) {
@@ -114,7 +168,8 @@ async function streamHarness(t: TestContext, enableTimers = true) {
     },
     end: t.mock.fn(),
   });
-  const resolve = t.mock.fn(async () => ({}));
+  const actor = { shop: { id: 'shop-a' }, role: 'owner' } as ActorContext;
+  const resolve = t.mock.fn(async () => actor);
   const events = new SyncEvents();
   const controller = new SyncEventsController(
     events,
@@ -122,7 +177,7 @@ async function streamHarness(t: TestContext, enableTimers = true) {
     { resolve } as unknown as IdentityService,
   );
   await controller.stream(
-    { shop: { id: 'shop-a' } } as ActorContext,
+    actor,
     { headers: { cookie: '__Host-neuton-session=fixture' } } as Request,
     response as unknown as Response,
   );
@@ -132,14 +187,17 @@ async function streamHarness(t: TestContext, enableTimers = true) {
     await Promise.resolve();
     await Promise.resolve();
   };
-  return { frames, response, resolve, events, tick };
+  return { actor, frames, response, resolve, events, tick };
 }
 
 test('idle heartbeats reauthorize and cannot flush a jittered hint early', async (t) => {
   t.mock.method(Math, 'random', () => 0.999999);
   const h = await streamHarness(t);
   assert.equal(h.resolve.mock.callCount(), 1);
-  await h.tick(14000);
+  h.events.changed('shop-b');
+  await h.tick(5000);
+  assert.equal(h.frames.length, 1);
+  await h.tick(9000);
   h.events.changed('shop-a');
   await h.tick(1000); // Heartbeat during the 4.249 second change window.
   assert.deepEqual(h.frames, ['event: reconcile\ndata: {}\n\n', ': heartbeat\n\n']);
@@ -160,7 +218,7 @@ test('minimum batching is 250 ms and a hint during authorization gets a trailing
   const h = await streamHarness(t);
   let release!: () => void;
   h.resolve.mock.mockImplementationOnce(() => new Promise((resolve) => {
-    release = () => resolve({});
+    release = () => resolve(h.actor);
   }));
   h.events.changed('shop-a');
   await h.tick(249);

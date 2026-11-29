@@ -1,10 +1,9 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Inject, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { z } from 'zod';
-import { inventoryAdjustmentSchema } from '../../lib/inventoryAdjustments.js';
-import { inventorySchema, inventoryPatchSchema, inventoryQuerySchema, inventoryIdSchema } from './contracts.js';
+import { forbidden } from '../../lib/errors.js';
+import { inventoryQuerySchema } from './contracts.js';
 import { InventoryService } from './inventory.service.js';
 @Controller('api/v1')
 @UseGuards(ShopGuard)
@@ -12,8 +11,8 @@ export class InventoryController {
   constructor(@Inject(InventoryService) private readonly inventoryService: InventoryService) {}
 
   @Post('inventory')
-  createInventory(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
-    return this.inventoryService.createInventory(actor, inventorySchema.parse(body));
+  createInventory() {
+    throw forbidden('Standalone inventory creation is unavailable');
   }
   @Post('inventory/adjust')
   @HttpCode(200)
@@ -22,33 +21,15 @@ export class InventoryController {
     @Body() body: unknown,
     @Headers('idempotency-key') key: unknown,
   ) {
-    return this.inventoryService.adjustInventory(
-      actor,
-      inventoryAdjustmentSchema.parse(body),
-      z.string().uuid().parse(key),
-    );
+    return this.inventoryService.adjustInventory(actor, body, key);
   }
   @Patch('inventory/:id')
-  editInventory(
-    @CurrentActor() actor: ActorContext,
-    @Param() params: unknown,
-    @Body() body: unknown,
-  ) {
-    return this.inventoryService.editInventory(
-      actor,
-      inventoryIdSchema.parse(params).id,
-      inventoryPatchSchema.parse(body),
-    );
+  editInventory() {
+    throw forbidden('Standalone inventory editing is unavailable');
   }
   @Delete('inventory/:id')
-  deactivateInventory(
-    @CurrentActor() actor: ActorContext,
-    @Param() params: unknown,
-  ) {
-    return this.inventoryService.deactivateInventory(
-      actor,
-      inventoryIdSchema.parse(params).id,
-    );
+  deactivateInventory() {
+    throw forbidden('Standalone inventory deactivation is unavailable');
   }
 
   @Get('inventory')

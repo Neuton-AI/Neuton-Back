@@ -1,34 +1,39 @@
 /** Application events contain no database/provider types or document payloads. */
 export type SyncEvent = 'document-change' | 'reconcile' | 'unavailable' | 'removed';
+export const invitationEventChannel = 'neuton_invitation_changes';
+
+export function invitationEventScope(userId: string) {
+  return `invitations:${userId}`;
+}
 export abstract class SyncEventSource {
   abstract ready(): Promise<void>;
   abstract close(): Promise<void>;
 }
 
 export class SyncEvents {
-  private readonly shops = new Map<string, Set<(event: SyncEvent) => void>>();
-  subscribe(shop: string, receive: (event: SyncEvent) => void) {
-    const listeners = this.shops.get(shop) ?? new Set();
-    this.shops.set(shop, listeners);
+  private readonly subscriptions = new Map<string, Set<(event: SyncEvent) => void>>();
+  subscribe(scope: string, receive: (event: SyncEvent) => void) {
+    const listeners = this.subscriptions.get(scope) ?? new Set();
+    this.subscriptions.set(scope, listeners);
     listeners.add(receive);
     return () => {
       listeners.delete(receive);
-      if (!listeners.size) this.shops.delete(shop);
+      if (!listeners.size) this.subscriptions.delete(scope);
     };
   }
-  changed(shop: string) {
-    for (const receive of this.shops.get(shop) ?? [])
+  changed(scope: string) {
+    for (const receive of this.subscriptions.get(scope) ?? [])
       receive('document-change');
   }
   recovered() {
-    for (const listeners of this.shops.values())
+    for (const listeners of this.subscriptions.values())
       for (const receive of listeners) receive('reconcile');
   }
   unavailable() {
-    for (const listeners of [...this.shops.values()])
+    for (const listeners of [...this.subscriptions.values()])
       for (const receive of [...listeners]) receive('unavailable');
   }
   removed(shop: string) {
-    for (const receive of [...(this.shops.get(shop) ?? [])]) receive('removed');
+    for (const receive of [...(this.subscriptions.get(shop) ?? [])]) receive('removed');
   }
 }

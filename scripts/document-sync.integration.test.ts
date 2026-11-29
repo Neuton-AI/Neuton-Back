@@ -2,6 +2,13 @@ import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import type { ActorContext } from '../src/modules/identity/contracts.js';
+import type { SyncMutation } from '../src/modules/sync/contracts.js';
+import { AppError } from '../src/lib/errors.js';
+import { apiLogger } from '../src/lib/logger/index.js';
+import { projectOrderResponse } from '../src/modules/orders/order-response.js';
+import { SyncPersistence } from '../src/modules/sync/sync.persistence.js';
+import { SyncService } from '../src/modules/sync/sync.service.js';
 
 // Explicit opt-in prevents this suite from applying fixtures to a configured production database.
 test(
@@ -13,6 +20,12 @@ test(
   async () => {
     const [{db,sql:connection},{sql},{buildSyncApplication}]=await Promise.all([import('../src/db/client.js'),import('drizzle-orm'),import('./support/syncApp.js')]);
     const shopId = randomUUID();
+    const foreignShopId = randomUUID();
+    const foreignDocuments = [
+      { kind: 'order', id: randomUUID(), endpoint: 'orders' },
+      { kind: 'receipt', id: randomUUID(), endpoint: 'receipts' },
+      { kind: 'recipe', id: randomUUID(), endpoint: 'recipes' },
+    ] as const;
     const userId = randomUUID();
     const recipeId = randomUUID();
     const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5',deliveryRatePerKm:'1'},userId);
@@ -37,9 +50,62 @@ test(
           headers,
           payload: { documents: [] },
         });
+      await db.execute(sql`insert into shops(id,name,slug) values (${foreignShopId}::uuid,'Foreign shop',${foreignShopId})`);
+      await db.execute(sql`insert into orders(id,shop_id,order_number) values (${foreignDocuments[0].id}::uuid,${foreignShopId}::uuid,1)`);
+      await db.execute(sql`insert into receipts(id,shop_id,storage_path) values
+        (${foreignDocuments[1].id}::uuid,${foreignShopId}::uuid,${`${foreignShopId}/fixture.jpg`})`);
+      await db.execute(sql`insert into recipes(id,shop_id,name) values (${foreignDocuments[2].id}::uuid,${foreignShopId}::uuid,'Foreign recipe')`);
+      const compared = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
+        payload: { documents: foreignDocuments.map(({ kind, id }) => ({ kind, id, updatedAt: 1 })) } });
+      assert.equal(compared.statusCode, 200, compared.body);
+      assert.deepEqual(compared.json().toPush, []);
+      assert.deepEqual(compared.json().toPull.map(({ id }: { id: string }) => id), [recipeId]);
+      for (const { endpoint, id } of foreignDocuments) {
+        const snapshot = await app.inject({ method: 'GET', url: `/api/v1/${endpoint}/${id}`,
+          headers: { ...headers, 'x-sync-snapshot': 'true' } });
+        assert.equal(snapshot.statusCode, 404, snapshot.body);
+        assert.equal(snapshot.json().error.message, 'Document not found');
+      }
       const first = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId);
       assert.equal(first.id, recipeId);
       const version = first.updatedAt + 100;
+      const sync = new SyncService(new SyncPersistence(db));
+      const actor: ActorContext = {
+        role: 'owner', user: { id: userId, email: null, fullName: null, avatarUrl: null },
+        shop: { id: shopId, name: 'Sync fixture', slug: shopId, currency: 'USD', timezone: 'UTC',
+          storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5', deliveryRatePerKm: '1' },
+        requestId: randomUUID(), traceId: randomUUID(), log: apiLogger,
+      };
+      const guarded: SyncMutation = {
+        action: { permission: 'recipes.edit' },
+        projectResponse: (current, body) => ({ currentRole: current.role, body }),
+        mutationId: randomUUID(), version: first.updatedAt + 10, kind: 'recipe', documentId: recipeId,
+        requireExistingDocument: true, method: 'PATCH', path: `/recipes/${recipeId}`, body: { name: 'Projection test' }, status: 200,
+      };
+      let writes = 0;
+      let effects = 0;
+      const operation: Parameters<SyncService['mutate']>[2] = async (_tx, afterCommit) => {
+        writes++;
+        afterCommit?.(async () => { effects++; });
+        return { saved: true };
+      };
+      const denied = { ...actor, role: 'member' as const };
+      assert.deepEqual((await sync.mutate(actor, guarded, operation)).body, { currentRole: 'owner', body: { saved: true } });
+      assert.deepEqual((await sync.mutate({ ...actor, role: 'admin' }, guarded, operation)).body,
+        { currentRole: 'admin', body: { saved: true } });
+      await assert.rejects(sync.mutate(denied, guarded, operation), { statusCode: 403 });
+      await assert.rejects(sync.mutate(denied, { ...guarded, mutationId: undefined }, operation), { statusCode: 403 });
+      await assert.rejects(sync.mutate({ ...actor, user: { ...actor.user, id: randomUUID() } }, guarded, operation), { statusCode: 409 });
+      await assert.rejects(sync.mutate({ ...actor, shop: { ...actor.shop, id: randomUUID() } }, guarded, operation), { statusCode: 404 });
+      await assert.rejects(sync.mutate(actor, { ...guarded, body: {} }, operation), { statusCode: 409 });
+      assert.deepEqual((await sync.mutate(actor, {
+        ...guarded, mutationId: randomUUID(), version: first.updatedAt,
+      }, operation)).body, { currentRole: 'owner', body: { syncConflict: true } });
+      assert.equal(writes, 1);
+      assert.equal(effects, 1);
+      assert.deepEqual((await sync.mutate(actor, { ...guarded, mutationId: undefined }, operation)).body,
+        { currentRole: 'owner', body: { saved: true } });
+      assert.equal(writes, 2);
       const mutationId = randomUUID();
       const patch = (name: string, updatedAt: number, id = randomUUID()) =>
         app.inject({
@@ -130,7 +196,7 @@ test(
       );
       const beforeCostChange = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
       await db.execute(
-        sql`update inventory_items set base_unit_cost=0.003 where id=${inventoryId}::uuid`,
+        sql`update inventory_items set base_unit_cost=0.003, base_unit_average_cost=0.003 where id=${inventoryId}::uuid`,
       );
       assert.ok((await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt > beforeCostChange);
       const beforeShopChange = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
@@ -143,7 +209,7 @@ test(
       await db.execute(sql`insert into recipes(id,shop_id,name,status)
         values (${orderRecipeId}::uuid,${shopId}::uuid,'Order fixture','verified')`);
       await db.execute(sql`insert into recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
-        values (${shopId}::uuid,${orderRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'g','g',1)`);
+        values (${shopId}::uuid,${orderRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1000,'g','g',1000)`);
       const rejectedMutation = randomUUID();
       const constraintName = `sync_order_rollback_${shopId.replaceAll('-', '')}`;
       const orderPayload = { customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2024-02-29T12:00:00Z', deliveryFee: '0.00', deliveryDistanceKm: 123, deliveryDate: '2024-02-29', items: [{ recipeId: orderRecipeId, quantity: 1 }] };
@@ -192,6 +258,36 @@ test(
       const createMutation = randomUUID();
       const created = await mutateOrder('', createMutation, orderVersion, orderPayload);
       assert.equal(created.statusCode, 201, created.body);
+      const createdTotals = created.json().totals;
+      assert.ok(createdTotals.netProfit > 0);
+      assert.ok(createdTotals.profitMarginPercent > 0);
+      const admin = await buildSyncApplication(db, actor.shop, userId, 'admin');
+      try {
+        const replay = await admin.inject({ method: 'POST', url: '/api/v1/orders', payload: orderPayload,
+          headers: { ...headers, 'x-sync-id': createMutation, 'x-sync-version': String(orderVersion) } });
+        assert.equal(replay.statusCode, 201, replay.body);
+        assert.doesNotMatch(replay.body, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        assert.equal(replay.json().totals.totalAmount, createdTotals.totalAmount);
+        assert.equal(replay.json().order.id, created.json().order.id);
+      } finally {
+        await admin.close();
+      }
+      const conflictSnapshot = { order: created.json().order, totals: createdTotals };
+      await assert.rejects(sync.mutate({ ...actor, role: 'admin' }, {
+        action: { permission: 'orders.edit' },
+        kind: 'order', documentId: conflictSnapshot.order.id, status: 200,
+        method: 'PATCH', path: `/orders/${conflictSnapshot.order.id}`, body: undefined,
+        mutationId: undefined, version: undefined, projectResponse: projectOrderResponse,
+      }, async () => {
+        throw new AppError(409, 'CONFLICT', 'Order changed', { snapshot: conflictSnapshot });
+      }), (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.statusCode, 409);
+        const details = JSON.stringify(error.details);
+        assert.doesNotMatch(details, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        assert.equal(JSON.parse(details).snapshot.totals.totalAmount, createdTotals.totalAmount);
+        return true;
+      });
       const createdOrderId = created.json().order.id;
       assert.equal(created.json().order.deliveryDate, '2024-02-29');
       assert.equal(created.json().order.deliveryFee, '0.00');
@@ -202,9 +298,33 @@ test(
       assert.equal(downloaded.json().order.deliveryDate, '2024-02-29');
       assert.equal(downloaded.json().order.items[0].costComplete, true);
       assert.equal(typeof downloaded.json().syncVersion, 'number');
+      assert.ok(downloaded.json().order.netProfit > 0);
+      for (const role of ['admin', 'member'] as const) {
+        const restricted = await buildSyncApplication(db, actor.shop, userId, role);
+        try {
+          const snapshot = await restricted.inject({ method: 'GET', url: `/api/v1/orders/${createdOrderId}`,
+            headers: { ...headers, 'x-sync-snapshot': 'true' } });
+          assert.equal(snapshot.statusCode, 200, snapshot.body);
+          assert.equal(snapshot.json().syncVersion, downloaded.json().syncVersion);
+          assert.equal(snapshot.json().order.totalAmount, downloaded.json().order.totalAmount);
+          assert.deepEqual(snapshot.json().order.paymentSummary, downloaded.json().order.paymentSummary);
+          assert.doesNotMatch(snapshot.body, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        } finally {
+          await restricted.close();
+        }
+      }
       assert.deepEqual((await mutateOrder('', createMutation, orderVersion, orderPayload)).json(), created.json());
       assert.deepEqual((await audits()).map(row => row.event_type), ['ORDER_CREATED']);
       const orderState = () => db.execute(sql`select status from orders where id=${createdOrderId}::uuid`);
+
+      const archiveReferenced = await app.inject({ method: 'DELETE', url: `/api/v1/recipes/${orderRecipeId}`, headers });
+      assert.equal(archiveReferenced.statusCode, 200, archiveReferenced.body);
+      const retainedOrder = await app.inject({ method: 'GET', url: `/api/v1/orders/${createdOrderId}`, headers });
+      assert.equal(retainedOrder.statusCode, 200, retainedOrder.body);
+      assert.deepEqual(retainedOrder.json().order.items, downloaded.json().order.items);
+      const unavailable = await mutateOrder('', randomUUID(), orderVersion + 10, orderPayload);
+      assert.equal(unavailable.statusCode, 409, unavailable.body);
+      assert.equal(unavailable.json().error.code, 'NO_AVAILABLE_ITEMS');
 
       const verify = (id: string) => mutateOrder(`/${createdOrderId}/verify`, id, orderVersion + 100);
       await rejectReceipt(() => verify(rejectedMutation));
@@ -214,6 +334,20 @@ test(
       const verified = await verify(verifyMutation);
       assert.equal(verified.statusCode, 200, verified.body);
       assert.deepEqual((await verify(verifyMutation)).json(), verified.json());
+      const member = await buildSyncApplication(db, actor.shop, userId, 'member');
+      try {
+        const replay = await member.inject({ method: 'POST', url: `/api/v1/orders/${createdOrderId}/verify`,
+          headers: { ...headers, 'x-sync-id': verifyMutation, 'x-sync-version': String(orderVersion + 100) } });
+        assert.equal(replay.statusCode, 403, replay.body);
+        assert.doesNotMatch(replay.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        const createReplay = await member.inject({ method: 'POST', url: '/api/v1/orders', payload: orderPayload,
+          headers: { ...headers, 'x-sync-id': createMutation, 'x-sync-version': String(orderVersion) } });
+        assert.equal(createReplay.statusCode, 201, createReplay.body);
+        assert.doesNotMatch(createReplay.body, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+        assert.equal(createReplay.json().order.id, createdOrderId);
+      } finally {
+        await member.close();
+      }
       assert.deepEqual((await audits()).map(row => row.event_type), ['ORDER_CREATED', 'ORDER_DELIVERED']);
 
       const undo = await mutateOrder(`/${createdOrderId}/undo-delivery`, randomUUID(), orderVersion + 200,
@@ -235,19 +369,35 @@ test(
 
       const beforeDelete = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
       assert.ok(beforeDelete > beforeShopChange);
-      const removed = await app.inject({
+      const archiveRecipe = (id: string, base: number, revision: number) => app.inject({
         method: 'DELETE',
         url: `/api/v1/recipes/${recipeId}`,
         headers: {
           ...headers,
-          'x-sync-id': randomUUID(),
-          'x-sync-version': String(beforeDelete + 100),
+          'x-sync-id': id,
+          'x-sync-version': String(revision),
+          'x-sync-base-version': String(base),
         },
       });
-      assert.equal(removed.statusCode, 200, removed.body);
-      assert.equal((await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).deleted, true);
+      const archiveId = randomUUID();
+      const archivedVersion = beforeDelete + 100;
+      const archived = await archiveRecipe(archiveId, beforeDelete, archivedVersion);
+      assert.equal(archived.statusCode, 200, archived.body);
+      assert.deepEqual(archived.json(), { ok: true, mode: 'soft' });
+      assert.deepEqual((await archiveRecipe(archiveId, beforeDelete, archivedVersion)).json(), archived.json());
+      const legacyCache = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
+        payload: { documents: [{ kind: 'recipe', id: recipeId, updatedAt: archivedVersion, deleted: true }] } });
+      assert.deepEqual(legacyCache.json().toPull.find((document: { id: string }) => document.id === recipeId),
+        { kind: 'recipe', id: recipeId, updatedAt: archivedVersion, deleted: false });
+      assert.deepEqual((await archiveRecipe(randomUUID(), archivedVersion, archivedVersion + 100)).json(), archived.json());
+      const snapshot = await app.inject({ method: 'GET', url: `/api/v1/recipes/${recipeId}`,
+        headers: { ...headers, 'x-sync-snapshot': 'true' } });
+      assert.equal(snapshot.statusCode, 200, snapshot.body);
+      assert.equal(snapshot.json().syncVersion, archivedVersion + 100);
+      assert.equal(snapshot.json().recipe.isActive, false);
+      assert.equal(snapshot.json().recipe.costing.ingredients[0].rawName, 'Flour');
       assert.equal(
-        (await patch('Resurrection', version + 400)).json().syncConflict,
+        (await patch('Stale edit', archivedVersion - 50)).json().syncConflict,
         true,
       );
       const { presignDocument, completeDocument } =
@@ -280,6 +430,7 @@ test(
         shopId,
         userId,
         currency: 'USD',
+        role: 'owner' as const,
       };
       const upload = await presignDocument(services, uploadInput);
       assert.equal(upload.receiptId, uploadId);
@@ -287,7 +438,7 @@ test(
         (await presignDocument(services, uploadInput)).receiptId,
         uploadId,
       );
-      const completion = { body: { uploadId }, shopId };
+      const completion = { body: { uploadId }, shopId, role: uploadInput.role };
       assert.equal((await completeDocument(services, completion)).queued, true);
       assert.equal((await completeDocument(services, completion)).queued, true);
       const count = await db.execute(
@@ -297,25 +448,15 @@ test(
       const receiptVersion = (await check()).json().toPull.find((document: {id:string}) => document.id === uploadId).updatedAt;
       const cleanupCount = () => db.execute(sql`select count(*)::int as count from storage_object_deletions where shop_id=${shopId}::uuid`);
       const beforeCleanup = (await cleanupCount())[0]?.count;
-      const beforePaths = await db.execute(sql`select storage_path from storage_object_deletions where shop_id=${shopId}::uuid`);
-      await rejectReceipt(() => app.inject({method:'DELETE',url:`/api/v1/receipts/${uploadId}`,headers:{
-        ...headers,'x-sync-id':rejectedMutation,'x-sync-version':String(receiptVersion+100),
-      }}));
-      assert.equal((await db.execute(sql`select count(*)::int as count from receipts where id=${uploadId}::uuid`))[0]?.count,1);
-      assert.equal((await db.execute(sql`select count(*)::int as count from media_uploads where id=${uploadId}::uuid`))[0]?.count,1);
-      assert.equal((await cleanupCount())[0]?.count,beforeCleanup,'outer rollback leaves no cleanup intent');
       const deleteId=randomUUID();
       const removeReceipt=()=>app.inject({method:'DELETE',url:`/api/v1/receipts/${uploadId}`,headers:{
         ...headers,'x-sync-id':deleteId,'x-sync-version':String(receiptVersion+100),
       }});
-      assert.equal((await removeReceipt()).statusCode,200);
-      assert.equal((await removeReceipt()).statusCode,200,'deletion replay returns its committed receipt');
-      // Source deletion also schedules its deterministic preview key, even if rendering never completed.
-      const sourcePath = upload.sources[0]!.storagePath;
-      const afterPaths = await db.execute(sql`select storage_path from storage_object_deletions where shop_id=${shopId}::uuid`);
-      assert.deepEqual(afterPaths.map(row => row.storage_path).sort(),
-        [...beforePaths.map(row => row.storage_path), sourcePath, `${sourcePath}.preview-v1.webp`].sort());
-      assert.equal((await cleanupCount())[0]?.count,Number(beforeCleanup)+2);
+      assert.equal((await removeReceipt()).statusCode,403);
+      assert.equal((await removeReceipt()).statusCode,403);
+      assert.equal((await db.execute(sql`select count(*)::int as count from receipts where id=${uploadId}::uuid`))[0]?.count,1);
+      assert.equal((await db.execute(sql`select count(*)::int as count from media_uploads where id=${uploadId}::uuid`))[0]?.count,1);
+      assert.equal((await cleanupCount())[0]?.count,beforeCleanup);
       // Shop deletion cascades without trying to recreate a tombstone for a removed shop.
       await db.execute(
         sql`insert into receipts(shop_id,storage_path) values (${shopId}::uuid,${`${shopId}/fixture.jpg`})`,
@@ -323,7 +464,7 @@ test(
     } finally {
       await app.close();
       await db.execute(sql`delete from storage_object_deletions where shop_id=${shopId}::uuid`);
-      await db.execute(sql`delete from shops where id=${shopId}::uuid`);
+      await db.execute(sql`delete from shops where id in (${shopId}::uuid, ${foreignShopId}::uuid)`);
       await db.execute(sql`delete from public.users where id=${userId}::uuid`);
       await connection.end({ timeout: 5 });
     }

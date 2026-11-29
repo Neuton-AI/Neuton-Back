@@ -2,7 +2,7 @@ import type { Response } from 'express';
 import type { HttpRequest } from '../../http/request-context.js';
 import { syncMutation, sendMutation } from '../../http/sync-mutation.js';
 import { SyncService } from '../sync/sync.service.js';
-import { syncVersionSchema } from '../sync/contracts.js';
+import { syncVersionSchema, type SyncMutation } from '../sync/contracts.js';
 import { conflict } from '../../lib/errors.js';
 import { z } from 'zod';
 import {
@@ -22,9 +22,10 @@ import {
 } from '@nestjs/common';
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { requireShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { OrdersService } from './orders.service.js';
+import { projectOrderResponse } from './order-response.js';
 import {
   cancelOrderSchema,
   createOrderSchema,
@@ -35,6 +36,11 @@ import {
   undoDeliverySchema,
   updateOrderSchema,
 } from './contracts.js';
+
+function orderMutation(request: HttpRequest, id: string | null, permission: SyncMutation['action']['permission'], status = 200) {
+  return { ...syncMutation(request, 'order', id, permission, status), projectResponse: projectOrderResponse };
+}
+
 @Controller('api/v1/orders')
 @UseGuards(ShopGuard)
 export class OrdersController {
@@ -64,10 +70,9 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     let reportedLegacyContract = false;
-    const id = null;
     const result = await this.sync.mutate(
       actor,
-      { ...syncMutation(request, 'order', id, 201), transactionIsolation: 'serializable' },
+      { ...orderMutation(request, null, 'orders.create', 201), transactionIsolation: 'serializable' },
       async (tx, afterCommit) => {
         const input = createOrderSchema.parse(body);
         if (!reportedLegacyContract && (
@@ -96,7 +101,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id, 'orders.edit');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -127,10 +132,7 @@ export class OrdersController {
     const id = orderIdSchema.parse(params).id;
     const result = await this.sync.mutate(
       actor,
-      {
-        ...syncMutation(request, 'order', id, 200),
-        allowedRoles: ['owner', 'admin', 'member'],
-      },
+      orderMutation(request, id, 'orders.mark_delivered'),
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
@@ -152,7 +154,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id, 'orders.undo_delivery');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -182,7 +184,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id, 'payments.record');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -212,7 +214,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id, 'payments.record_refund');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -242,7 +244,7 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = orderIdSchema.parse(params).id;
-    const mutation = syncMutation(request, 'order', id);
+    const mutation = orderMutation(request, id, 'orders.cancel');
     const mutationId = z.string().uuid().parse(mutation.mutationId);
     const version = syncVersionSchema.parse(mutation.version);
     const baseVersion = syncVersionSchema.parse(mutation.baseVersion);
@@ -266,7 +268,7 @@ export class OrdersController {
   @Delete(':id')
   legacyCancel(@CurrentActor() actor: ActorContext, @Param() params: unknown) {
     orderIdSchema.parse(params);
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.cancel');
     throw conflict('Reload the app and use Cancel from the order details.');
   }
 }

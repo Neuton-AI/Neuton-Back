@@ -240,7 +240,7 @@ export class AnalyticsPersistence {
     const [topItem, orderStats, lowStock, graph] = await Promise.all([
       topPerformingItem(deps, shop.id, start),
       orderProfitStats(deps, shop.id, start),
-      lowStockItems(deps, shop.id),
+      this.lowStock(shop.id),
       profitGraph(deps, shop.id, period, now),
     ]);
 
@@ -293,6 +293,9 @@ export class AnalyticsPersistence {
         netProfit: readOrderProfit(order),
       })),
     };
+  }
+  lowStock(shopId: string) {
+    return lowStockItems(this.deps, shopId);
   }
   async inventoryValue(shopId: string) {
     const deps = this.deps,

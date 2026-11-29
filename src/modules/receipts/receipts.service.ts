@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { requireShopPermission } from '../identity/authorization.js';
+import { forbidden } from '../../lib/errors.js';
 import { recordAudit, type AuditInput } from '../../lib/audit.js';
 import {
   ReceiptsPersistence,
@@ -57,29 +58,29 @@ export class ReceiptsService {
     else await effect();
   }
   async list(actor: ActorContext, query: ReceiptQuery) {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'receipts.view');
     return { receipts: await this.persistence.list(actor.shop.id, query) };
   }
   async detail(actor: ActorContext, id: string) {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'receipts.view');
     return { receipt: await this.persistence.detail(actor.shop.id, id) };
   }
   async status(actor: ActorContext, id: string): Promise<ReceiptStatusDto> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'receipts.view');
     return this.persistence.status(actor.shop.id, id);
   }
   async pending(actor: ActorContext) {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'receipts.view');
     return { pending: await this.persistence.pending(actor.shop.id) };
   }
   async edit(actor: ActorContext, id: string, input: ReceiptPatchInput) {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'receipts.edit_draft');
     const receipt = await this.persistence.edit(actor.shop.id, id, input);
     await this.audit(actor, { eventType: 'RECEIPT_UPDATED', resourceId: id });
     return { receipt };
   }
   async verify(actor: ActorContext, id: string, input: VerifyReceiptInput) {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'receipts.verify');
     const outcome = await this.persistence.verify(
       actor.shop.id,
       actor.user.id,
@@ -93,10 +94,7 @@ export class ReceiptsService {
     });
     return outcome;
   }
-  async delete(actor: ActorContext, id: string): Promise<{ ok: true }> {
-    requireActorRole(actor, ['owner', 'admin']);
-    await this.persistence.delete(actor.shop.id, id, actor.traceId);
-    await this.audit(actor, { eventType: 'RECEIPT_DELETED', resourceId: id });
-    return { ok: true };
+  delete(): never {
+    throw forbidden('Receipt deletion is unavailable');
   }
 }

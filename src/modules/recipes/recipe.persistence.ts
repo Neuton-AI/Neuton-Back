@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { db } from '../../db/client.js';
 import type { TransactionalDatabase, ReadDatabase } from '../../db/types.js';
@@ -104,7 +104,7 @@ export class RecipePersistence {
   async verifyRecipe(shopId: string, id: string, input: VerifyRecipeInput): Promise<RecipeDto> {
     const recipe = await this.database.transaction(async (tx) => {
       const rows = await tx
-        .select({ id: recipes.id, status: recipes.status })
+        .select({ id: recipes.id, status: recipes.status, storagePath: recipes.storagePath })
         .from(recipes)
         .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId)))
         .for('update')
@@ -112,6 +112,9 @@ export class RecipePersistence {
       const existing = rows[0];
       if (!existing) throw notFound('Recipe not found');
       if (existing.status === 'verified') throw conflict('Recipe is already verified');
+      if (existing.storagePath && existing.status !== 'unverified') {
+        throw conflict('Recipe must finish extraction before verification');
+      }
       await assertCatalogLinks(tx, shopId, input);
 
       const patch: Partial<typeof recipes.$inferInsert> = {
@@ -150,6 +153,29 @@ export class RecipePersistence {
     return rows.map(mapRecipe);
   }
 
+  async archiveRecipe(shopId: string, id: string, versioned: boolean): Promise<boolean> {
+    const scope = and(eq(recipes.id, id), eq(recipes.shopId, shopId));
+    const [updated] = await this.database.update(recipes)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(and(scope, eq(recipes.isActive, true)))
+      .returning({ id: recipes.id });
+    if (updated) return true;
+
+    if (versioned) {
+      // A distinct sync mutation must advance the document version even when
+      // the recipe was already archived, so clients can acknowledge its revision.
+      const [archived] = await this.database.update(recipes)
+        .set({ updatedAt: new Date() })
+        .where(and(scope, eq(recipes.isActive, false)))
+        .returning({ id: recipes.id });
+      if (!archived) throw notFound('Recipe not found');
+      return false;
+    }
+    const [existing] = await this.database.select({ id: recipes.id }).from(recipes).where(scope).limit(1);
+    if (!existing) throw notFound('Recipe not found');
+    return false;
+  }
+
   async recipe(shopId: string, id: string): Promise<RecipeDto> {
     const [recipe] = await this.database.select().from(recipes)
       .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId))).limit(1);
@@ -159,7 +185,11 @@ export class RecipePersistence {
 
   async recipeSources(shopId: string, id: string): Promise<RecipeSourceDto[]> {
     const [upload] = await this.database.select({ sources: mediaUploads.sources }).from(mediaUploads)
-      .where(and(eq(mediaUploads.recipeId, id), eq(mediaUploads.shopId, shopId))).limit(1);
+      .where(and(
+        eq(mediaUploads.recipeId, id),
+        eq(mediaUploads.shopId, shopId),
+        inArray(mediaUploads.kind, ['recipe', 'product']),
+      )).limit(1);
     return (upload?.sources ?? []).map(source => ({
       sourceId: source.sourceId, storagePath: source.storagePath, contentType: source.contentType,
       originalFilename: source.originalFilename, byteSize: source.byteSize,

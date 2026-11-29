@@ -10,6 +10,8 @@ import { CategoriesModule } from '../../src/modules/categories/categories.module
 import { ReceiptsModule } from '../../src/modules/receipts/receipts.module.js';
 import { OrdersModule } from '../../src/modules/orders/orders.module.js';
 import { SyncModule } from '../../src/modules/sync/sync.module.js';
+import { AnalyticsModule } from '../../src/modules/analytics/analytics.module.js';
+import { ANALYTICS_DEPS } from '../../src/modules/analytics/analytics.persistence.js';
 import { INVENTORY_DATABASE } from '../../src/modules/inventory/inventory.persistence.js';
 import { RECIPE_DATABASE } from '../../src/modules/recipes/recipe.persistence.js';
 import { CATEGORIES_DATABASE } from '../../src/modules/categories/categories.persistence.js';
@@ -21,7 +23,7 @@ import {
   SessionVerifier,
 } from '../../src/modules/identity/identity.ports.js';
 import { httpClient, testApplication } from './httpClient.js';
-@Module({ imports: [InventoryModule, RecipeModule, CategoriesModule, ReceiptsModule, OrdersModule, SyncModule] })
+@Module({ imports: [InventoryModule, RecipeModule, CategoriesModule, ReceiptsModule, OrdersModule, SyncModule, AnalyticsModule] })
 class Root {}
 export async function buildSyncApplication(
   database: Database,
@@ -36,6 +38,7 @@ export async function buildSyncApplication(
     [RECEIPTS_DATABASE, database],
     [ORDERS_DATABASE, database],
     [SYNC_DATABASE, database],
+    [ANALYTICS_DEPS, { db: database, now: () => new Date() }],
     [
       SessionVerifier,
       {

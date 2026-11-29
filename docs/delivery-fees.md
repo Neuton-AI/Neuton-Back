@@ -4,22 +4,11 @@
 It is not a minimum fee. Existing stored defaults retain their values, including
 an explicit zero. New shop creation keeps its existing default of 3.
 
-`GET /api/v1/shop/delivery-preview` returns that default, rounded with the existing
-money policy. The deprecated `distanceKm` query remains accepted for old callers
-and defaults to zero when omitted. Negative/nonfinite distances and unknown query
-keys still fail validation. Distance does not change the fee.
+The selected shop's session membership includes `deliveryBaseFee` for all
+three roles. Full shop settings require `settings.view`, and changing the default
+requires `settings.edit`. The former delivery preview route is retired.
+[Session and settings contract](shop-team-api.md)
 
-The compatibility response retains `distanceKm` and `baseFee`; `ratePerKm` is zero
-and `deliveryFee` equals the default. Stored legacy rate fields remain readable and
-are not multiplied into the preview. Existing owner/admin settings permissions and
-member read permissions are unchanged.
-
-This is T03 of [New Order #268](https://github.com/Neuton-AI/Neuton-Back/issues/268).
-Per-order final-fee input and order quote/create migration are T06. The
-[New Order API rollout](new-order-api-rollout.md) records the cached-client
-compatibility window. Existing distance/rate columns and historical
-financial snapshots are retained.
-
-Reverting this provider restores the previous preview calculation; no migration
-or data rewrite needs reversing. Coordinate rollback with settings and order
-callers after they adopt the default-fee contract.
+Each order saves its final delivery fee. Historical distance and rate columns
+remain available for interpreting older records alongside saved financial
+snapshots. [New Order API rollout](new-order-api-rollout.md)

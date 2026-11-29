@@ -2,6 +2,7 @@ import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEn
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import postgres from 'postgres';
 import request from 'supertest';
@@ -51,6 +52,47 @@ async function invitationFixture(observe?: (event: Record<string, unknown>) => v
   }
   return { app, api, account, shop };
 }
+
+test('a committed invitation reaches only the connected recipient, without an active shop', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 30_000,
+}, async (t) => {
+  const { app, api, account, shop } = await invitationFixture();
+  const abort = new AbortController();
+  try {
+    const [owner, recipient, other] = await Promise.all([
+      account('Live invite owner'), account('Live invite recipient'), account('Other account'),
+    ]);
+    const shopId = await shop(owner, 'Live invitations');
+    const { port } = app.getHttpServer().address() as { port: number };
+    const url = `http://127.0.0.1:${port}${inboxPath}/events`;
+    assert.equal((await fetch(url)).status, 401);
+    const openStream = async (Cookie: string) => {
+      const response = await fetch(url, { headers: { Cookie }, signal: abort.signal });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
+      const reader = response.body!.getReader();
+      const read = async () => new TextDecoder().decode((await reader.read()).value);
+      assert.equal(await read(), 'event: invitations-changed\ndata: {}\n\n');
+      return read;
+    };
+    const [readRecipient, readOther] = await Promise.all([
+      openStream(recipient.headers.Cookie), openStream(other.headers.Cookie),
+    ]);
+    t.mock.method(Math, 'random', () => 0);
+    const otherEvent = readOther().catch(() => undefined);
+    await api.post(outgoingPath).set({ ...owner.headers, 'x-shop-id': shopId })
+      .send({ recipientId: recipient.id, offeredRole: 'member' }).expect(201);
+    assert.equal(await readRecipient(), 'event: invitations-changed\ndata: {}\n\n');
+    const inbox = await api.get(inboxPath).set(recipient.headers).expect(200);
+    assert.equal(inbox.body.invitations[0].shopId, shopId);
+    assert.equal(inbox.body.invitations[0].readAt, null);
+    assert.equal(await Promise.race([otherEvent, delay(400, 'no event')]), 'no event');
+  } finally {
+    abort.abort();
+    await app.close();
+  }
+});
 
 test('the invitation migration preserves memberships and enforces the new storage rules', {
   skip: skipWithoutDisposableDatabase,
@@ -109,7 +151,7 @@ test('the invitation migration preserves memberships and enforces the new storag
   }
 });
 
-test('only the active shop owner can see its Admin and Member roster', {
+test('all roles can see the active shop roster including the Owner', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
@@ -129,14 +171,17 @@ test('only the active shop owner can see its Admin and Member roster', {
     const roster = (actor: typeof owner, scope = shopId) =>
       api.get(rosterPath).set({ ...actor.headers, 'X-Shop-Id': scope });
     await api.get(rosterPath).set('X-Shop-Id', shopId).expect(401);
-    await roster(admin).expect(403);
-    await roster(member).expect(403);
+    const adminRoster = await roster(admin).expect(200);
+    const memberRoster = await roster(member).expect(200);
     await roster(owner, otherShopId).expect(403);
     const response = await roster(owner).expect('Cache-Control', 'no-store').expect(200);
+    assert.deepEqual(adminRoster.body, response.body);
+    assert.deepEqual(memberRoster.body, response.body);
     const memberships = await connection<{ id: string; user_id: string }[]>`
       SELECT id, user_id FROM shop_members WHERE shop_id = ${shopId}
     `;
     assert.deepEqual(response.body, { members: [
+      { id: memberships.find((row) => row.user_id === owner.id)?.id, fullName: 'Roster Owner', email: owner.email, role: 'owner' },
       { id: memberships.find((row) => row.user_id === admin.id)?.id, fullName: 'Alex Admin', email: admin.email, role: 'admin' },
       { id: memberships.find((row) => row.user_id === member.id)?.id, fullName: 'Maya Member', email: member.email, role: 'member' },
     ] });
@@ -173,6 +218,8 @@ test('only the selected shop owner can change teammate roles, and existing sessi
       api.patch(endpoint(id)).set({ ...actor.headers, 'X-Shop-Id': scope }).send({ role });
     const editSettings = (scope = shopId) => api.patch('/api/v1/shop')
       .set({ ...member.headers, 'X-Shop-Id': scope }).send({ targetProfitMargin: 42 });
+    const readSettings = (scope = shopId) => api.get('/api/v1/shop')
+      .set({ ...member.headers, 'X-Shop-Id': scope });
 
     await api.patch(endpoint()).set('X-Shop-Id', shopId).send({ role: 'admin' }).expect(401);
     await api.patch(endpoint()).set({ Origin: origin, Cookie: owner.headers.Cookie, 'X-Shop-Id': shopId })
@@ -183,13 +230,16 @@ test('only the selected shop owner can change teammate roles, and existing sessi
     await change(owner, 'admin', shopId, ownerMembership!.id).expect(404);
     await change(owner, 'admin', otherShopId).expect(404);
     await editSettings().expect(403);
+    await readSettings().expect(403);
 
     await change(owner, 'admin').expect(204);
     await change(owner, 'admin').expect(204);
-    await editSettings().expect(200);
-    await editSettings(otherShopId).expect(403);
-    await change(owner, 'member').expect(204);
+    await readSettings().expect(200);
     await editSettings().expect(403);
+    await editSettings(otherShopId).expect(403);
+    await readSettings(otherShopId).expect(403);
+    await change(owner, 'member').expect(204);
+    await readSettings().expect(403);
     await api.get('/api/v1/orders').set({ ...member.headers, 'X-Shop-Id': shopId }).expect(200);
     const roleEvents = await connection<{ metadata: { previousRole: string; role: string } }[]>`
       SELECT metadata FROM audit_logs WHERE shop_id = ${shopId} AND resource_id = ${target.id}
@@ -221,7 +271,7 @@ test('owner removal revokes existing access only in the selected shop and allows
     const firstInvite = (await send()).body.invitation.id as string;
     await api.post(`${inboxPath}/${firstInvite}/accept`).set(teammate.headers).expect(200);
     const roster = await api.get(rosterPath).set(ownerHeaders).expect(200);
-    const membershipId = roster.body.members[0].id as string;
+    const membershipId = roster.body.members.find(({ role }: { role: string }) => role === 'admin').id as string;
     const endpoint = `${rosterPath}/${membershipId}`;
     const [ownerMembership] = await connection<{ id: string }[]>`
       SELECT id FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${owner.id}
@@ -253,7 +303,80 @@ test('owner removal revokes existing access only in the selected shop and allows
   }
 });
 
-test('shop owners can search literal name or email fragments with scoped eligibility and pagination', {
+test('Admin removal follows the locked target role during concurrent Owner promotion', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 45000,
+}, async () => {
+  const { app, api, account, shop } = await invitationFixture();
+  const connection = postgres(testDatabaseUrl!);
+  try {
+    const owner = await account('Promotion Owner');
+    const admin = await account('Removal Admin');
+    const member = await account('Removal Member');
+    const firstTarget = await account('Promotion First');
+    const secondTarget = await account('Removal First');
+    const shopId = await shop(owner, 'Promotion Race Shop');
+    const memberships = await connection<{ id: string; user_id: string }[]>`
+      INSERT INTO shop_members (shop_id, user_id, role) VALUES
+        (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${firstTarget.id}, 'member'), (${shopId}, ${secondTarget.id}, 'member')
+      RETURNING id, user_id
+    `;
+    const adminMembership = memberships.find(({ user_id }) => user_id === admin.id);
+    const firstMembership = memberships.find(({ user_id }) => user_id === firstTarget.id);
+    const secondMembership = memberships.find(({ user_id }) => user_id === secondTarget.id);
+    assert.ok(adminMembership && firstMembership && secondMembership);
+    await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${shopId}, ${member.id}, 'member')`;
+    const remove = (actor: typeof owner, id: string) =>
+      api.delete(`${rosterPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId });
+    const change = (actor: typeof owner, id: string, role: 'admin' | 'member') =>
+      api.patch(`${rosterPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId }).send({ role });
+    await change(admin, adminMembership.id, 'member').expect(403);
+    await change(admin, firstMembership.id, 'member').expect(403);
+    await remove(member, firstMembership.id).expect(403);
+    await remove(admin, adminMembership.id).expect(403);
+
+    for (const [promoteFirst, { id }] of [[true, firstMembership], [false, secondMembership]] as const) {
+      const promote = () => change(owner, id, 'admin');
+      const removeTarget = () => remove(admin, id);
+      const first = promoteFirst ? promote : removeTarget;
+      const second = promoteFirst ? removeTarget : promote;
+      const queued = await connection.begin(async (tx) => {
+        const [blocker] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
+        assert.ok(blocker);
+        const winner = first().then((response) => response.status);
+        await waitForBlockedTransactions(connection, blocker.pid, 1);
+        const loser = second().then((response) => response.status);
+        await waitForBlockedTransactions(connection, blocker.pid, 2);
+        return { winner, loser };
+      });
+      assert.deepEqual(await Promise.all([queued.winner, queued.loser]), [204, promoteFirst ? 403 : 404]);
+      const rows = await connection<{ role: string }[]>`SELECT role FROM shop_members WHERE id = ${id}`;
+      assert.deepEqual(rows.map(({ role }) => role), promoteFirst ? ['admin'] : []);
+      const audit = await connection<{ event_type: string; user_id: string; metadata: { previousRole: string; role?: string } }[]>`
+        SELECT event_type, user_id, metadata FROM audit_logs WHERE shop_id = ${shopId} AND resource_id = ${id}
+      `;
+      if (promoteFirst) {
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0]?.event_type, 'SHOP_MEMBER_ROLE_CHANGED');
+        assert.equal(audit[0]?.user_id, owner.id);
+        assert.equal(audit[0]?.metadata.previousRole, 'member');
+        assert.equal(audit[0]?.metadata.role, 'admin');
+      } else {
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0]?.event_type, 'SHOP_MEMBER_REMOVED');
+        assert.equal(audit[0]?.user_id, admin.id);
+        assert.equal(audit[0]?.metadata.previousRole, 'member');
+      }
+    }
+    await remove(admin, firstMembership.id).expect(403);
+    await remove(owner, firstMembership.id).expect(204);
+  } finally {
+    await app.close();
+    await connection.end();
+  }
+});
+
+test('actors with an invitation grant can search literal account fragments with scoped eligibility and pagination', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
@@ -263,6 +386,7 @@ test('shop owners can search literal name or email fragments with scoped eligibi
   try {
     const owner = await account('Search Owner');
     const admin = await account('Search Admin');
+    const member = await account('Search Member');
     const outsider = await account('Other Search Owner');
     const shopId = await shop(owner, 'Search Shop');
     const otherShopId = await shop(outsider, 'Other Search Shop');
@@ -278,17 +402,20 @@ test('shop owners can search literal name or email fragments with scoped eligibi
     const [knownMember, pending] = rows;
     assert.ok(knownMember && pending);
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES
-      (${shopId}, ${knownMember.id}, 'member'), (${shopId}, ${admin.id}, 'admin')`;
+      (${shopId}, ${knownMember.id}, 'member'), (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${member.id}, 'member')`;
     await connection`INSERT INTO shop_invitations (shop_id, recipient_id, offered_role) VALUES
       (${shopId}, ${pending.id}, 'member')`;
     const search = (actor: typeof owner, query: string, page = 1, scope = shopId) =>
       api.post(searchPath).set({ ...actor.headers, 'X-Shop-Id': scope }).send({ query, page });
 
-    await search(admin, prefix).expect(403);
+    await search(member, prefix).expect(403);
+    await search(admin, prefix, 1, otherShopId).expect(403);
     await search(owner, prefix, 1, otherShopId).expect(403);
     await search(owner, '   ').expect(400);
     await search(owner, prefix, 0).expect(400);
     const first = await search(owner, ` ${prefix.toUpperCase()} `).expect('Cache-Control', 'no-store').expect(200);
+    const adminResults = await search(admin, prefix).expect(200);
+    assert.deepEqual(adminResults.body, first.body);
     assert.deepEqual(first.body, {
       accounts: rows.slice(0, 4).map((row, index) => ({
         id: row.id, email: row.email, fullName: names[index], eligibility: ['member', 'pending', 'eligible', 'eligible'][index],
@@ -315,7 +442,7 @@ test('shop owners can search literal name or email fragments with scoped eligibi
   }
 });
 
-test('owner can send and list pending invites only in the selected shop', {
+test('Admin and Owner can list both pending invitation roles only in their active shop', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
@@ -326,6 +453,7 @@ test('owner can send and list pending invites only in the selected shop', {
     const admin = await account('Existing Admin');
     const member = await account('Existing Member');
     const recipient = await account('Invite Recipient');
+    const memberRecipient = await account('Member Invite Recipient');
     const foreignOwner = await account('Foreign Owner');
     const shopId = await shop(owner, 'Inviting Shop');
     const otherShopId = await shop(foreignOwner, 'Other Inviting Shop');
@@ -340,11 +468,14 @@ test('owner can send and list pending invites only in the selected shop', {
     await api.get(outgoingPath).set('X-Shop-Id', shopId).expect(401);
     await api.post(outgoingPath).set({ Origin: origin, Cookie: owner.headers.Cookie, 'X-Shop-Id': shopId })
       .send({ recipientId: recipient.id, offeredRole: 'admin' }).expect(403);
-    for (const nonOwner of [admin, member, foreignOwner]) {
+    for (const nonOwner of [member, foreignOwner]) {
       await send(nonOwner, recipient.id, 'member').expect(403);
-      await list(nonOwner).expect(403);
     }
+    await send(admin, recipient.id, 'admin').expect(403);
+    await list(member).expect(403);
+    await list(foreignOwner).expect(403);
     await list(owner, otherShopId).expect(403);
+    await list(admin, otherShopId).expect(403);
     await send(owner, recipient.id, 'admin', otherShopId).expect(403);
     await send(owner, member.id, 'admin').expect(409);
     await send(owner, recipient.id, 'owner').expect(400);
@@ -364,6 +495,34 @@ test('owner can send and list pending invites only in the selected shop', {
       email: recipient.email,
       createdAt: created?.body.invitation.createdAt,
     });
+    await send(owner, memberRecipient.id, 'member').expect(201);
+    const ownerList = await list(owner).expect(200);
+    const adminList = await list(admin).expect(200);
+    assert.deepEqual(adminList.body, ownerList.body);
+    assert.deepEqual(adminList.body.invitations.map(({ offeredRole }: { offeredRole: string }) => offeredRole).sort(), ['admin', 'member']);
+    const cancel = (actor: typeof owner, id: string) =>
+      api.delete(`${outgoingPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId });
+    const memberOffer = ownerList.body.invitations.find(({ offeredRole }: { offeredRole: string }) => offeredRole === 'member');
+    await cancel(member, memberOffer.id).expect(403);
+    await cancel(admin, invite.id).expect(403);
+    await cancel(admin, memberOffer.id).expect(204);
+    await cancel(admin, memberOffer.id).expect(409);
+    const delegated = await send(admin, memberRecipient.id, 'member').expect(201);
+    assert.equal(delegated.body.invitation.offeredRole, 'member');
+    await cancel(owner, delegated.body.invitation.id).expect(204);
+    const afterCancellation = await list(owner).expect(200);
+    assert.deepEqual(afterCancellation.body.invitations, [invite]);
+
+    const queued = await connection.begin(async (tx) => {
+      const [blocker] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
+      assert.ok(blocker);
+      const attempt = send(admin, memberRecipient.id, 'member').then((response) => response.status);
+      await waitForBlockedTransactions(connection, blocker.pid, 1);
+      await tx`UPDATE shop_members SET role = 'member' WHERE shop_id = ${shopId} AND user_id = ${admin.id}`;
+      return { attempt };
+    });
+    assert.equal(await queued.attempt, 403);
+    assert.deepEqual((await list(owner).expect(200)).body.invitations, [invite]);
     await send(foreignOwner, recipient.id, 'member', otherShopId).expect(201);
     const otherList = await list(foreignOwner, otherShopId).expect(200);
     assert.deepEqual(otherList.body.invitations.map((row: { offeredRole: string }) => row.offeredRole), ['member']);
@@ -430,7 +589,7 @@ test('reading displayed invitations affects only the signed-in recipient and pre
   }
 });
 
-test('invitations resolve once through the owner and zero-shop recipient routes', {
+test('invitations resolve once across shop management and zero-shop recipient routes', {
   skip: skipWithoutDisposableDatabase,
   timeout: 45000,
 }, async () => {
@@ -439,18 +598,21 @@ test('invitations resolve once through the owner and zero-shop recipient routes'
   try {
     const owner = await account('Inviting Owner');
     const recipient = await account('Zero Shop Recipient');
+    const admin = await account('Invitation Race Admin');
     const outsider = await account('Unrelated Owner');
     const shopId = await shop(owner, 'Invitation Race Shop');
     const otherShopId = await shop(outsider, 'Unrelated Shop');
     const ownerHeaders = { ...owner.headers, 'X-Shop-Id': shopId };
+    const adminHeaders = { ...admin.headers, 'X-Shop-Id': shopId };
+    await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${shopId}, ${admin.id}, 'admin')`;
     const inbox = (actor: typeof owner) => api.get(inboxPath).set(actor.headers);
     const respond = (actor: typeof owner, id: string, response: 'accept' | 'decline') =>
       api.post(`${inboxPath}/${id}/${response}`).set(actor.headers);
     const cancel = (id: string, headers = ownerHeaders) => api.delete(`${outgoingPath}/${id}`).set(headers);
     const shopAccess = () => api.get('/api/v1/shop').set({ ...recipient.headers, 'X-Shop-Id': shopId });
-    const send = async () => {
+    const send = async (offeredRole = 'admin') => {
       const response = await api.post(outgoingPath).set(ownerHeaders)
-        .send({ recipientId: recipient.id, offeredRole: 'admin' }).expect(201);
+        .send({ recipientId: recipient.id, offeredRole }).expect(201);
       return response.body.invitation.id as string;
     };
     const memberships = () => connection<{ role: string }[]>`
@@ -490,9 +652,10 @@ test('invitations resolve once through the owner and zero-shop recipient routes'
 
     for (const competitor of ['decline', 'cancel'] as const) {
       for (const acceptFirst of [true, false]) {
-        const id = await send();
+        const offeredRole = competitor === 'cancel' ? 'member' : 'admin';
+        const id = await send(offeredRole);
         const accept = () => respond(recipient, id, 'accept');
-        const close = () => competitor === 'cancel' ? cancel(id) : respond(recipient, id, 'decline');
+        const close = () => competitor === 'cancel' ? cancel(id, adminHeaders) : respond(recipient, id, 'decline');
         const first = acceptFirst ? accept : close;
         const second = acceptFirst ? close : accept;
         const queued = await connection.begin(async (tx) => {
@@ -509,7 +672,13 @@ test('invitations resolve once through the owner and zero-shop recipient routes'
         let expectedStatus = 'accepted';
         if (!acceptFirst) expectedStatus = competitor === 'cancel' ? 'canceled' : 'declined';
         assert.equal(stored?.status, expectedStatus);
-        assert.deepEqual((await memberships()).map((row) => row.role), acceptFirst ? ['admin'] : []);
+        assert.deepEqual((await memberships()).map((row) => row.role), acceptFirst ? [offeredRole] : []);
+        const audits = await connection<{ metadata: { invitationId: string; role: string } }[]>`
+          SELECT metadata FROM audit_logs
+          WHERE shop_id = ${shopId} AND event_type = 'SHOP_INVITATION_ACCEPTED'
+            AND metadata->>'invitationId' = ${id}
+        `;
+        assert.deepEqual(audits.map(({ metadata }) => metadata.role), acceptFirst ? [offeredRole] : []);
         assert.deepEqual((await inbox(recipient).expect(200)).body.invitations, []);
         await connection`DELETE FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${recipient.id}`;
       }

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { existingPasswordSchema, newPasswordSchema } from '../identity/password-policy.js';
 import { htmlFree } from '../../lib/safeText.js';
+import type { ShopPermission } from '../identity/authorization.js';
+import type { ShopRole } from '../identity/contracts.js';
 export const shopSettingsSchema = z.object({
   name: htmlFree(z.string().trim().min(2).max(120)).optional(),
   slug: z
@@ -71,4 +73,13 @@ export interface ProfileDto {
   avatarUrl: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ShopOperatingDefaults = Pick<ShopDto, 'id' | 'name' | 'currency' | 'timezone' | 'deliveryBaseFee'>;
+
+export interface SessionMembershipDto {
+  shop: ShopDto | ShopOperatingDefaults;
+  role: ShopRole;
+  /** Effective grants for this membership, derived by the server. */
+  permissions: ShopPermission[];
 }

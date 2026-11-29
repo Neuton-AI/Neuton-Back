@@ -2,7 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { z } from 'zod';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { getShopPermissions, requireShopPermission } from '../identity/authorization.js';
 import { ShopsPersistence } from './shops.persistence.js';
 import { AuthService } from '../identity/auth.service.js';
 import type {
@@ -11,6 +11,7 @@ import type {
   shopSettingsSchema,
   updateProfileSchema,
   passwordSchema,
+  SessionMembershipDto,
 } from './contracts.js';
 import { recordAudit, type AuditEvent } from '../../lib/audit.js';
 import { conflict, forbidden, notFound, unauthorized } from '../../lib/errors.js';
@@ -34,9 +35,18 @@ export class ShopsService {
       this.persistence.memberships(actor.user.id),
       this.auth.signInMethods(actor.user.id),
     ]);
+    const sessionMemberships: SessionMembershipDto[] = memberships.map(({ shop, role }) => {
+      const permissions = getShopPermissions(role);
+      const { id, name, currency, timezone, deliveryBaseFee } = shop;
+      return {
+        role,
+        permissions,
+        shop: permissions.includes('settings.view') ? shop : { id, name, currency, timezone, deliveryBaseFee },
+      };
+    });
     return {
       user: actor.user,
-      memberships,
+      memberships: sessionMemberships,
       session: actor.session && sessionMetadata(actor.session),
       ...methods,
     };
@@ -95,11 +105,11 @@ export class ShopsService {
     return { shop };
   }
   async find(actor: ActorContext) {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'settings.view');
     return { shop: await this.persistence.find(actor.shop.id) };
   }
   async update(actor: ActorContext, body: z.infer<typeof shopSettingsSchema>) {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'settings.edit');
     const shop = await this.persistence.update(actor.shop, body);
     await this.audit(actor, shop.id, 'SHOP_UPDATED', {
       fields: Object.keys(body),

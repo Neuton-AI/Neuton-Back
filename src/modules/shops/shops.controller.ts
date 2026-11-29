@@ -54,10 +54,10 @@ export class ShopsController {
   ) {
     return this.shops.create(actor, createShopSchema.parse(body));
   }
-  @Get('shop') @UseGuards(ShopGuard) find(@CurrentActor() actor: ActorContext) {
+  @Get('shop') @Header('Cache-Control', 'no-store') @UseGuards(ShopGuard) find(@CurrentActor() actor: ActorContext) {
     return this.shops.find(actor);
   }
-  @Patch('shop') @UseGuards(ShopGuard) update(
+  @Patch('shop') @Header('Cache-Control', 'no-store') @UseGuards(ShopGuard) update(
     @CurrentActor() actor: ActorContext,
     @Body() body: unknown,
   ) {

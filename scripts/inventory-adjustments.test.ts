@@ -6,6 +6,49 @@ import { FakeDb } from './support/fakeDb.js';
 
 const ID = '66666666-6666-4666-8666-666666666666';
 const KEY = '77777777-7777-4777-8777-777777777777';
+
+test('standalone stock writes are forbidden for every shop role before database work', async () => {
+  for (const role of ['member', 'admin', 'owner']) {
+    const h = await buildCatalogApp(role);
+    const db = new FakeDb();
+    h.use({ db: db as never });
+    try {
+      for (const request of [
+        { method: 'POST', url: '/api/v1/inventory', payload: {
+          name: 'New stock', rawMaterialName: 'Flour', unit: 'g', baseUnit: 'g',
+          baseUnitAmount: 1, baseUnitCost: 1, currentQuantity: 1,
+        } },
+        { method: 'PATCH', url: `/api/v1/inventory/${ID}`, payload: { currentQuantity: 99 } },
+        { method: 'DELETE', url: `/api/v1/inventory/${ID}` },
+      ] as const) {
+        const response = await h.app.inject(request);
+        assert.equal(response.statusCode, 403, `${role}: ${request.method} ${response.body}`);
+      }
+      assert.deepEqual(db.calls, []);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test('Member cannot submit or replay stock adjustments', async () => {
+  const h = await buildCatalogApp('member');
+  const db = new FakeDb();
+  h.use({ db: db as never });
+  try {
+    for (const retryKey of [KEY, undefined]) {
+      const response = await h.app.inject({
+        method: 'POST', url: '/api/v1/inventory/adjust',
+        headers: retryKey ? { 'idempotency-key': retryKey } : undefined,
+        payload: { adjustments: [{ inventoryItemId: ID, deltaQuantity: 2 }] },
+      });
+      assert.equal(response.statusCode, 403, response.body);
+    }
+    assert.deepEqual(db.calls, []);
+  } finally {
+    await h.close();
+  }
+});
 test('stock adjustment uses one transaction and a durable claim before applying stock', async () => {
   const h = await buildCatalogApp();
   const db = new FakeDb({

@@ -3,13 +3,14 @@ import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
 import { shopInvitations, shopMembers, shops, users } from '../../db/schema/index.js';
 import { INVITABLE_SHOP_ROLES } from '../../db/schema/shop-invitations.js';
+import { SHOP_ROLES } from '../../db/schema/enums.js';
 import { recordAudit } from '../../lib/audit.js';
 import { conflict, forbidden, notFound } from '../../lib/errors.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { hasShopPermission, requireShopPermission, type ShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
-import { SyncEvents } from '../sync/sync-events.js';
-import type { OutgoingShopInvitation, SearchShopAccounts, SendShopInvitation, ShopAccountMatch, ShopTeamRole } from './shop-team.contracts.js';
+import { invitationEventChannel, SyncEvents } from '../sync/sync-events.js';
+import type { OutgoingShopInvitation, SearchShopAccounts, SendShopInvitation, ShopAccountMatch, ShopTeamMember, ShopTeamRole } from './shop-team.contracts.js';
 import { SHOPS_DATABASE } from './shops.persistence.js';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -32,22 +33,26 @@ function lockShop(tx: Transaction, shopId: string) {
   return tx.select({ id: shops.id }).from(shops).where(eq(shops.id, shopId)).for('no key update');
 }
 
-async function lockOwnedShop(tx: Transaction, actor: ActorContext) {
+async function lockActingMembership(tx: Transaction, actor: ActorContext) {
   const [shop] = await lockShop(tx, actor.shop.id);
   if (!shop) throw notFound('Shop not found');
-  const [owner] = await tx.select({ id: shopMembers.id }).from(shopMembers)
-    .where(and(eq(shopMembers.shopId, shop.id), eq(shopMembers.userId, actor.user.id), eq(shopMembers.role, 'owner')))
+  const [membership] = await tx.select({ role: shopMembers.role }).from(shopMembers)
+    .where(and(eq(shopMembers.shopId, shop.id), eq(shopMembers.userId, actor.user.id)))
     .for('share');
-  if (!owner) throw forbidden('Only the shop owner can manage the team');
+  if (!membership) throw forbidden();
+  return membership;
 }
 
-async function lockManagedMember(tx: Transaction, actor: ActorContext, membershipId: string) {
-  await lockOwnedShop(tx, actor);
+function requireAnyTeamPermission(role: ActorContext['role'], ...permissions: ShopPermission[]) {
+  if (!permissions.some((permission) => hasShopPermission(role, permission))) throw forbidden();
+}
+
+async function lockManagedMember(tx: Transaction, shopId: string, membershipId: string) {
   const [member] = await tx.select({ id: shopMembers.id, userId: shopMembers.userId, role: shopMembers.role })
     .from(shopMembers)
     .where(and(
       eq(shopMembers.id, membershipId),
-      eq(shopMembers.shopId, actor.shop.id),
+      eq(shopMembers.shopId, shopId),
       inArray(shopMembers.role, [...INVITABLE_SHOP_ROLES]),
     ))
     .for('update');
@@ -81,21 +86,23 @@ export class ShopTeamService {
     @Inject(SyncEvents) private readonly events: SyncEvents,
   ) {}
 
-  async roster(actor: ActorContext) {
-    requireActorRole(actor, ['owner']);
+  async roster(actor: ActorContext): Promise<{ members: ShopTeamMember[] }> {
+    requireShopPermission(actor, 'team.view');
     const members = await this.database.select({
       id: shopMembers.id, fullName: users.fullName, email: users.email, role: shopMembers.role,
     }).from(shopMembers)
       .innerJoin(users, eq(users.id, shopMembers.userId))
-      .where(and(eq(shopMembers.shopId, actor.shop.id), inArray(shopMembers.role, [...INVITABLE_SHOP_ROLES])))
-      .orderBy(shopMembers.role, users.email);
+      .where(and(eq(shopMembers.shopId, actor.shop.id), inArray(shopMembers.role, [...SHOP_ROLES])))
+      .orderBy(desc(eq(shopMembers.role, 'owner')), shopMembers.role, users.email);
     return { members };
   }
 
   async changeRole(actor: ActorContext, membershipId: string, role: ShopTeamRole) {
-    requireActorRole(actor, ['owner']);
     await this.database.transaction(async (tx) => {
-      const member = await lockManagedMember(tx, actor, membershipId);
+      const actingMembership = await lockActingMembership(tx, actor);
+      requireAnyTeamPermission(actingMembership.role, 'team.promote_member', 'team.demote_admin');
+      const member = await lockManagedMember(tx, actor.shop.id, membershipId);
+      requireShopPermission(actingMembership, member.role === 'member' ? 'team.promote_member' : 'team.demote_admin');
       if (member.role === role) return;
 
       await tx.update(shopMembers).set({ role }).where(eq(shopMembers.id, member.id));
@@ -111,9 +118,11 @@ export class ShopTeamService {
   }
 
   async removeMember(actor: ActorContext, membershipId: string) {
-    requireActorRole(actor, ['owner']);
     await this.database.transaction(async (tx) => {
-      const member = await lockManagedMember(tx, actor, membershipId);
+      const actingMembership = await lockActingMembership(tx, actor);
+      requireAnyTeamPermission(actingMembership.role, 'team.remove_member', 'team.remove_admin');
+      const member = await lockManagedMember(tx, actor.shop.id, membershipId);
+      requireShopPermission(actingMembership, member.role === 'member' ? 'team.remove_member' : 'team.remove_admin');
       await tx.delete(shopMembers).where(eq(shopMembers.id, member.id));
       await recordAudit({
         shopId: actor.shop.id,
@@ -129,7 +138,7 @@ export class ShopTeamService {
   }
 
   async searchAccounts(actor: ActorContext, { query, page }: SearchShopAccounts) {
-    requireActorRole(actor, ['owner']);
+    requireAnyTeamPermission(actor.role, 'team.invite_member', 'team.invite_admin');
     const shopId = actor.shop.id;
     const rows = await this.database.select({
       id: users.id,
@@ -161,7 +170,7 @@ export class ShopTeamService {
   }
 
   async outgoing(actor: ActorContext) {
-    requireActorRole(actor, ['owner']);
+    requireShopPermission(actor, 'team.view_invitations');
     const rows = await this.database.select({ ...invitationColumns, fullName: users.fullName, email: users.email })
       .from(shopInvitations)
       .innerJoin(users, eq(users.id, shopInvitations.recipientId))
@@ -171,10 +180,10 @@ export class ShopTeamService {
   }
 
   async send(actor: ActorContext, input: SendShopInvitation) {
-    requireActorRole(actor, ['owner']);
     const shopId = actor.shop.id;
     return this.database.transaction(async (tx) => {
-      await lockOwnedShop(tx, actor);
+      const actingMembership = await lockActingMembership(tx, actor);
+      requireShopPermission(actingMembership, input.offeredRole === 'admin' ? 'team.invite_admin' : 'team.invite_member');
 
       const [recipient] = await tx.select({ fullName: users.fullName, email: users.email })
         .from(users).where(eq(users.id, input.recipientId)).for('key share');
@@ -192,6 +201,7 @@ export class ShopTeamService {
         where: sql`status = 'pending'`,
       }).returning(invitationColumns);
       if (!invite) throw conflict('This account already has a pending invitation');
+      await tx.execute(sql`select pg_notify(${invitationEventChannel}, ${input.recipientId})`);
       return { invitation: mapOutgoing({ ...invite, ...recipient }) };
     });
   }
@@ -214,10 +224,16 @@ export class ShopTeamService {
   }
 
   async cancel(actor: ActorContext, invitationId: string) {
-    requireActorRole(actor, ['owner']);
     await this.database.transaction(async (tx) => {
-      await lockOwnedShop(tx, actor);
-      await resolvePending(tx, { invitationId, shopId: actor.shop.id }, 'canceled');
+      const actingMembership = await lockActingMembership(tx, actor);
+      requireAnyTeamPermission(actingMembership.role, 'team.cancel_member_invitation', 'team.cancel_admin_invitation');
+      const shopId = actor.shop.id;
+      const [invitation] = await tx.select({ offeredRole: shopInvitations.offeredRole })
+        .from(shopInvitations)
+        .where(and(eq(shopInvitations.id, invitationId), eq(shopInvitations.shopId, shopId)));
+      if (!invitation) throw notFound('Invitation not found');
+      requireShopPermission(actingMembership, invitation.offeredRole === 'admin' ? 'team.cancel_admin_invitation' : 'team.cancel_member_invitation');
+      await resolvePending(tx, { invitationId, shopId }, 'canceled');
     });
   }
 

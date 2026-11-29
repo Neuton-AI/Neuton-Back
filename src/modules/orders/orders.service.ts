@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole } from '../identity/authorization.js';
+import { requireShopPermission } from '../identity/authorization.js';
 import { OrdersPersistence, mapOrder, type OrdersTransaction } from './orders.persistence.js';
 import { OrdersAudit } from './orders.audit.js';
 import { AppError, badRequest, conflict } from '../../lib/errors.js';
@@ -13,6 +13,8 @@ import type { RecordRefundInput } from './contracts.js';
 import { cancelProcessingOrder } from './order-cancellation.persistence.js';
 import { reviewOrder, type OrderReviewState } from './order-review.js';
 import { minorUnits, summarizeOrderPayments } from './order-payment-summary.js';
+import { projectOrderResponse } from './order-response.js';
+import type { PublicOrderResponse } from './contracts.js';
 
 function isDeliveryBeforeOrder(deliveryDate: string, orderDate: Date, timeZone: string): boolean {
   const options: Intl.DateTimeFormatOptions = {
@@ -53,21 +55,24 @@ export class OrdersService {
     else
       await effect();
   }
-  async list(actor: ActorContext, query: ListOrdersInput): Promise<ListOrdersOutput> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+  async list(actor: ActorContext, query: ListOrdersInput): Promise<PublicOrderResponse<ListOrdersOutput>> {
+    requireShopPermission(actor, 'orders.view');
     const { rows, total } = await this.persistence.list(actor.shop.id, query);
     const history = await this.persistence.paymentHistory(actor.shop.id, rows.map(order => order.id));
-    return {
+    return projectOrderResponse(actor, {
       orders: rows.map(order => ({
         ...mapOrder(order),
         netProfit: readOrderProfit(order),
         paymentSummary: summarizeOrderPayments(order.status, order.totalAmount, history.get(order.id) ?? []),
       })),
       total,
-    };
+    });
   }
-  async detail(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+  async detail(actor: ActorContext, id: string): Promise<PublicOrderResponse<OrderDetailOutput>> {
+    requireShopPermission(actor, 'orders.view');
+    return projectOrderResponse(actor, await this.readDetail(actor, id));
+  }
+  private async readDetail(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
     const order = await this.persistence.find(actor.shop.id, id);
     const [{ items, sources }, history, stock] = await Promise.all([
       this.persistence.detailLines(actor.shop.id, id),
@@ -106,7 +111,7 @@ export class OrdersService {
     };
   }
   async create(actor: ActorContext, body: CreateOrderInput): Promise<CreateOrderOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.create');
     if (!this.transaction) {
       const effects: Array<() => Promise<void>> = [];
       let attempts = 0;
@@ -198,7 +203,7 @@ export class OrdersService {
   }
 
   async edit(actor: ActorContext, id: string, body: UpdateOrderInput): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.edit');
     const order = await this.persistence.find(actor.shop.id, id);
     if (order.status !== 'processing') throw conflict('Only processing orders can be edited.');
     const shop = await this.persistence.currentShop(actor.shop.id);
@@ -252,11 +257,11 @@ export class OrdersService {
         metadata: { totalAmount: totals.totalAmount, items: retained.length + added.length },
       });
     });
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
 
   async verify(actor: ActorContext, id: string): Promise<OrderMutationOutput> {
-    requireActorRole(actor, ['owner', 'admin', 'member']);
+    requireShopPermission(actor, 'orders.mark_delivered');
     const order = await this.persistence.find(actor.shop.id, id);
     if (order.status !== 'processing')
       throw badRequest(`Order is already ${order.status}`);
@@ -277,7 +282,7 @@ export class OrdersService {
     return { order: mapOrder(next) };
   }
   async undoDelivery(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.undo_delivery');
     if (!this.transaction) throw new Error('Undo delivery requires a transaction');
     await this.persistence.undoDelivery(actor.shop.id, id);
     await recordAudit({
@@ -288,10 +293,10 @@ export class OrdersService {
       ipAddress: actor.ipAddress,
       metadata: { from: 'delivered', to: 'processing' },
     }, this.transaction);
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
   async recordPayment(actor: ActorContext, id: string, input: RecordPaymentInput): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'payments.record');
     if (!this.transaction) throw new Error('Recording a payment requires a transaction');
     const order = await this.persistence.find(actor.shop.id, id);
     if (order.status !== 'processing') throw conflict('Only Processing orders can receive payments.');
@@ -301,10 +306,10 @@ export class OrdersService {
       throw conflict('The payment exceeds the current balance due.');
     }
     await this.persistence.insertPayment(order, { ...input, recordedByUserId: actor.user.id });
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
   async recordRefund(actor: ActorContext, id: string, input: RecordRefundInput): Promise<OrderDetailOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'payments.record_refund');
     if (!this.transaction) throw new Error('Recording a refund requires a transaction');
     const order = await this.persistence.find(actor.shop.id, id);
     if (order.status !== 'cancelled') throw conflict('Only Canceled orders can have a refund recorded.');
@@ -317,15 +322,15 @@ export class OrdersService {
       occurredAt: input.occurredAt,
       recordedByUserId: actor.user.id,
     });
-    return this.detail(actor, id);
+    return this.readDetail(actor, id);
   }
   async cancel(actor: ActorContext, id: string, decision: CancellationDecision): Promise<CancelOrderOutput> {
-    requireActorRole(actor, ['owner', 'admin']);
+    requireShopPermission(actor, 'orders.cancel');
     if (!this.transaction) throw new Error('Order cancellation requires a transaction');
     const outcome = await cancelProcessingOrder(this.transaction, { shopId: actor.shop.id, orderId: id,
       userId: actor.user.id, ipAddress: actor.ipAddress, traceId: actor.traceId }, decision);
     if (outcome === 'deleted') return { outcome, orderId: id };
-    const { order } = await this.detail(actor, id);
+    const { order } = await this.readDetail(actor, id);
     return { outcome, order, stockAdded: order.stockAdded };
   }
 }

@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Inject, Query, UseGuards } from '@nestjs/common';
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
@@ -10,19 +10,30 @@ export class AnalyticsController {
   constructor(
     @Inject(AnalyticsService) private readonly analytics: AnalyticsService,
   ) {}
-  @Get('dashboard') dashboard(
+  @Get('dashboard')
+  @Header('Cache-Control', 'no-store')
+  dashboard(
     @CurrentActor() actor: ActorContext,
     @Query() query: unknown,
   ) {
     return this.analytics.dashboard(actor, dashboardSchema.parse(query).period);
   }
-  @Get('recent-orders') recent(
+  @Get('recent-orders')
+  @Header('Cache-Control', 'no-store')
+  recent(
     @CurrentActor() actor: ActorContext,
     @Query() query: unknown,
   ) {
     return this.analytics.recent(actor, recentSchema.parse(query).limit);
   }
-  @Get('inventory-value') inventory(@CurrentActor() actor: ActorContext) {
+  @Get('low-stock')
+  @Header('Cache-Control', 'no-store')
+  lowStock(@CurrentActor() actor: ActorContext) {
+    return this.analytics.lowStock(actor);
+  }
+  @Get('inventory-value')
+  @Header('Cache-Control', 'no-store')
+  inventory(@CurrentActor() actor: ActorContext) {
     return this.analytics.inventoryValue(actor);
   }
 }

@@ -11,12 +11,12 @@ test('create input rejects fractional quantity and strips caller supplied lifecy
   const body = createOrderSchema.parse({ customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', items: [{ recipeId: '44444444-4444-4444-4444-444444444444', quantity: 1 }] });
   assert.equal('status' in body, false);
 });
-test('business service refuses member mutations before touching persistence', async () => {
+test('business service refuses member fulfillment before touching persistence', async () => {
   const repository = new OrdersPersistence({} as never);
   const service = new OrdersService(repository, new OrdersAudit());
   await assert.rejects(service.cancel(actorFor('member'), '44444444-4444-4444-4444-444444444444',
     { madeItems: false, stockItems: [] }), { statusCode: 403 });
-  await assert.rejects(service.create(actorFor('member'), { customerName: 'Dana', destinationAddress: 'Market Street', items: [] }), { statusCode: 403 });
+  await assert.rejects(service.verify(actorFor('member'), '44444444-4444-4444-4444-444444444444'), { statusCode: 403 });
 });
 import request from 'supertest';
 import { FakeDb } from './support/fakeDb.js';
@@ -52,23 +52,26 @@ test('Nest orders preserves list/detail strings, dates, snapshot names and expli
     assert.equal(list.body.total, 2);
     assert.equal(fake.callsTo('select', 'orderPayments').length, 1);
     assert.equal(list.body.orders[1].paymentSummary.status, 'unpaid');
-    assert.equal(list.body.orders[0].netProfit, 6);
+    assert.equal('netProfit' in list.body.orders[0], false);
+    assert.equal('totalCost' in list.body.orders[0], false);
     assert.equal(list.body.orders[0].totalAmount, '15.00');
     assert.equal(list.body.orders[0].orderDate, '2026-01-01T00:00:00.000Z');
     assert.equal('privateColumn' in list.body.orders[0], false);
     const detail = await request(h.app.getHttpServer()).get(`/api/v1/orders/${ORDER_ID}`).set(auth);
     assert.equal(detail.status, 200);
     assert.equal(detail.body.order.items[0].name, 'Frozen name');
+    assert.equal('unitCost' in detail.body.order.items[0], false);
+    assert.equal(detail.body.order.items[0].unitPrice, '5.00');
   }
   finally {
     await h.close();
   }
 });
-test('Nest create uses transactional invoice numbering and the old quote path is unavailable', async () => {
+test('Nest create uses transactional invoice numbering, projects Admin totals and rejects the old quote path', async () => {
   const fake = new FakeDb({
     ...pricingResponses(), 'update:shops': [[{ lastOrderNumber: 1 }]], 'insert:orders': [[storedOrder]], 'insert:orderItems': [[]]
   });
-  const h = await buildNestOrdersApp('owner', fake as never);
+  const h = await buildNestOrdersApp('admin', fake as never);
   try {
     const created = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', items: [{
           recipeId: RECIPE_ID, quantity: 2, unitPrice: 5
@@ -76,6 +79,7 @@ test('Nest create uses transactional invoice numbering and the old quote path is
     assert.equal(created.status, 201);
     assert.equal(created.body.order.status, 'processing');
     assert.equal(created.body.totals.totalAmount, 15);
+    assert.doesNotMatch(created.text, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
     assert.equal(h.audits.length, 1);
     assert.equal((fake.onlyCallTo('insert', 'orders').values as {
       status: string;
@@ -118,7 +122,7 @@ test('Nest order authorization, missing resources and input validation have stab
     assert.equal((await request(server).get('/api/v1/orders/not-id').set(auth)).status, 400);
     assert.equal((await request(server).get(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 404);
     assert.equal((await request(server).delete(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 403);
-    assert.equal((await request(server).post('/api/v1/orders').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', items: [{ recipeId: RECIPE_ID, quantity: 1 }] })).status, 403);
+    assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 403);
   }
   finally {
     await h.close();

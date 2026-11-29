@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database } from '../db/client.js';
 import { mediaUploads, orders, receipts, recipes, type UploadSource } from '../db/schema/index.js';
@@ -8,11 +8,16 @@ import { htmlFree } from './safeText.js';
 import { assertContentType, buildStoragePath, createPresignedUploadUrl, getObjectMetadata } from './storage.js';
 import { enqueueMediaJob } from './queue.js';
 import { env } from '../env.js';
+import { requireShopPermission, type ShopPermission } from '../modules/identity/authorization.js';
+import type { ShopRole } from '../modules/identity/contracts.js';
 
 export const MAX_DOCUMENT_SOURCES = 4;
 export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
 const kinds = z.enum(['receipt', 'recipe', 'product', 'order']);
+const uploadPermissions = {
+  receipt: 'receipts.upload', recipe: 'recipes.create', product: 'recipes.create', order: 'orders.edit',
+} as const satisfies Record<z.infer<typeof kinds>, ShopPermission>;
 export const sourceSchema = z.object({
   originalFilename: htmlFree(z.string().trim().max(255)).nullable().optional(),
   contentType: z.string().min(1),
@@ -27,8 +32,8 @@ export const groupedPresignSchema = z.object({
 const renewSchema = z.object({
   uploadId: z.string().uuid(),
   sourceIds: z.array(z.string().uuid()).min(1).max(MAX_DOCUMENT_SOURCES).optional(),
-});
-const completeSchema = z.object({ uploadId: z.string().uuid() });
+}).strict();
+const completeSchema = z.object({ uploadId: z.string().uuid() }).strict();
 
 export interface MediaUploadDeps {
   db: Database;
@@ -50,9 +55,22 @@ export function validateSourceLimits(sources: z.infer<typeof sourceSchema>[]) {
 }
 
 type Upload = typeof mediaUploads.$inferSelect;
+export const uploadDocumentBinding = {
+  receipt: sql`${mediaUploads.kind} = 'receipt' AND ${mediaUploads.recipeId} IS NULL
+    AND EXISTS (SELECT 1 FROM ${receipts} WHERE ${receipts.id} = ${mediaUploads.receiptId}
+      AND ${receipts.shopId} = ${mediaUploads.shopId})`,
+  recipe: sql`${mediaUploads.kind} IN ('recipe', 'product') AND ${mediaUploads.receiptId} IS NULL
+    AND EXISTS (SELECT 1 FROM ${recipes} WHERE ${recipes.id} = ${mediaUploads.recipeId}
+      AND ${recipes.shopId} = ${mediaUploads.shopId})`,
+  order: sql`${mediaUploads.kind} = 'order' AND ${mediaUploads.receiptId} IS NULL AND ${mediaUploads.recipeId} IS NULL
+    AND EXISTS (SELECT 1 FROM ${orders} WHERE ${orders.id} = ${mediaUploads.orderId}
+      AND ${orders.shopId} = ${mediaUploads.shopId} AND ${orders.deletedAt} IS NULL)`,
+};
+const boundDocument = sql`(${uploadDocumentBinding.receipt} OR ${uploadDocumentBinding.recipe} OR ${uploadDocumentBinding.order})`;
+
 export async function findUpload(db: Database, shopId: string, uploadId: string): Promise<Upload> {
   const [upload] = await db.select().from(mediaUploads)
-    .where(and(eq(mediaUploads.id, uploadId), eq(mediaUploads.shopId, shopId))).limit(1);
+    .where(and(eq(mediaUploads.id, uploadId), eq(mediaUploads.shopId, shopId), boundDocument)).limit(1);
   if (!upload) throw notFound('Upload not found');
   return upload;
 }
@@ -77,16 +95,23 @@ function assertSourceOwnership(upload: Upload) {
   }
 }
 
+function authorizeUpload(role: ShopRole, kind: unknown) {
+  const parsed = kinds.safeParse(kind);
+  if (!parsed.success) throw badRequest('Unsupported document kind');
+  requireShopPermission({ role }, uploadPermissions[parsed.data]);
+}
+
 export async function presignDocument(deps: MediaUploadDeps, input: {
-  body: unknown; shopId: string; userId: string; currency: string;
+  body: unknown; shopId: string; userId: string; currency: string; role: ShopRole;
 }) {
   if (typeof input.body === 'object' && input.body && 'uploadId' in input.body) {
     const body = renewSchema.parse(input.body);
     const upload = await findUpload(deps.db, input.shopId, body.uploadId);
-    if (upload.queuedAt) throw conflict('This document has already been submitted');
+    authorizeUpload(input.role, upload.kind);
     return signedUpload(deps, upload, body.sourceIds);
   }
   const body = groupedPresignSchema.parse(input.body);
+  authorizeUpload(input.role, body.kind);
   validateSourceLimits(body.sources);
   if (body.kind === 'order' && !body.orderId) throw badRequest('Select an order before uploading its document');
   if (body.orderId) {
@@ -146,12 +171,15 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
   return signedUpload(deps, upload);
 }
 
-export async function completeDocument(deps: MediaUploadDeps, input: { body: unknown; shopId: string; traceId?: string }) {
+export async function completeDocument(deps: MediaUploadDeps, input: {
+  body: unknown; shopId: string; role: ShopRole; traceId?: string;
+}) {
   const body = completeSchema.parse(input.body);
   const upload = await deps.db.transaction(async (tx) => {
     const [upload] = await tx.select().from(mediaUploads)
-      .where(and(eq(mediaUploads.id, body.uploadId), eq(mediaUploads.shopId, input.shopId))).limit(1).for('update');
+      .where(and(eq(mediaUploads.id, body.uploadId), eq(mediaUploads.shopId, input.shopId), boundDocument)).limit(1).for('update');
     if (!upload) throw notFound('Upload not found');
+    authorizeUpload(input.role, upload.kind);
     assertSourceOwnership(upload);
     if (upload.queuedAt) return upload;
     validateSourceLimits(upload.sources);
@@ -172,7 +200,7 @@ export async function completeDocument(deps: MediaUploadDeps, input: { body: unk
   if (upload.processedAt) return { ...identity, queued: true, jobId: `upload-${upload.id}` };
   const first = upload.sources[0]!;
   const enqueued = await deps.enqueueMediaJob({
-    uploadId: upload.id, shopId: input.shopId, uploadedBy: upload.uploadedBy,
+    uploadId: upload.id, shopId: upload.shopId, uploadedBy: upload.uploadedBy,
     kind: upload.kind, sources: upload.sources, storagePath: first.storagePath,
     contentType: first.contentType, originalFilename: first.originalFilename,
     ...(upload.orderId ? { orderId: upload.orderId } : {}), traceId: input.traceId,

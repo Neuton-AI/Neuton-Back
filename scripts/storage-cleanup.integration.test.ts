@@ -9,12 +9,11 @@ import {
   scheduleObjectDeletions,
   StorageCleanupDispatcher,
 } from "../src/lib/storageCleanup.js";
-import { RecipeDeletionPersistence } from "../src/modules/recipes/recipe-deletion.persistence.js";
 import { LoggerImpl } from "../src/lib/logger/index.js";
 
 const url = testDatabaseUrl;
 test(
-  "durable cleanup rolls back with deletion, leases competing workers, retries and recovers crashes",
+  "durable cleanup rolls back with its transaction, leases competing workers, retries and recovers crashes",
   {
     skip: skipWithoutDisposableDatabase,
     timeout: 30000,
@@ -40,11 +39,7 @@ test(
     );
     try {
       await connection.unsafe(`create schema ${namespace};
-      create table ${namespace}.storage_object_deletions (like public.storage_object_deletions including all);
-      create table ${namespace}.recipes (like public.recipes including all);
-      create table ${namespace}.media_uploads (like public.media_uploads including all);
-      alter table ${namespace}.media_uploads add foreign key(recipe_id) references ${namespace}.recipes(id) on delete cascade;
-      create table ${namespace}.recipe_refs(recipe_id uuid references ${namespace}.recipes(id));`);
+      create table ${namespace}.storage_object_deletions (like public.storage_object_deletions including all);`);
       const db = drizzle(connection, { schema });
       let now = Date.now() + 1000;
       const clock = () => new Date(now);
@@ -80,39 +75,7 @@ test(
       );
       assert.equal(await count(), 0);
 
-      // FK refusal must be recovered with a savepoint inside the owning transaction.
-      const recipeId = randomUUID();
-      await connection`insert into recipes(id,shop_id,name,storage_path) values (${recipeId},${shopId},'Referenced',${path})`;
-      await connection`insert into recipe_refs values (${recipeId})`;
-      const deletion = new RecipeDeletionPersistence(db);
-      await assert.rejects(
-        db.transaction(async (tx) => {
-          await new RecipeDeletionPersistence(tx).delete(
-            shopId,
-            recipeId,
-            "rollback-delete",
-          );
-          throw new Error("rollback delete");
-        }),
-        /rollback delete/,
-      );
-      assert.equal(
-        (
-          await connection`select is_active from recipes where id=${recipeId}`
-        )[0]?.is_active,
-        true,
-      );
-      assert.equal(await count(), 0);
-      assert.deepEqual(await deletion.delete(shopId, recipeId, "delete"), {
-        ok: true,
-        mode: "soft",
-      });
-      assert.equal(
-        (
-          await connection`select storage_path from recipes where id=${recipeId}`
-        )[0]?.storage_path,
-        null,
-      );
+      await schedule();
       assert.equal(await count(), 1);
 
       let started!: () => void;
