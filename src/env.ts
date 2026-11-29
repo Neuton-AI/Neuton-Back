@@ -20,6 +20,14 @@ const emptyToUndefined = (schema: z.ZodString) =>
     schema.optional(),
   );
 
+const paddlePriceId = emptyToUndefined(z.string().regex(/^pri_[a-z0-9]{26}$/, 'Expected a Paddle price ID'));
+const paddlePriceKeys = [
+  'PADDLE_SANDBOX_SOLO_PRICE_ID',
+  'PADDLE_SANDBOX_TEAM_PRICE_ID',
+  'PADDLE_LIVE_SOLO_PRICE_ID',
+  'PADDLE_LIVE_TEAM_PRICE_ID',
+] as const;
+
 function windowMs(value: string): number {
   const match =
     /^\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|seconds?|m|minutes?|h|hours?)?\s*$/i.exec(
@@ -162,9 +170,20 @@ const envSchema = z.object({
   /** Allow the queue to be used when Redis is unreachable (dev convenience). */
   QUEUE_OPTIONAL: boolish.default(false),
   BILLING_QUOTAS_ENABLED: boolish.default(false),
+  PADDLE_SANDBOX_SOLO_PRICE_ID: paddlePriceId,
+  PADDLE_SANDBOX_TEAM_PRICE_ID: paddlePriceId,
+  PADDLE_LIVE_SOLO_PRICE_ID: paddlePriceId,
+  PADDLE_LIVE_TEAM_PRICE_ID: paddlePriceId,
 });
 
 const parsed = envSchema.superRefine((settings, context) => {
+  const seenPrices = new Set<string>();
+  for (const key of paddlePriceKeys) {
+    const id = settings[key];
+    if (!id) continue;
+    if (seenPrices.has(id)) context.addIssue({ code: 'custom', path: [key], message: 'Paddle price IDs must be distinct' });
+    seenPrices.add(id);
+  }
   const origin = settings.APP_ORIGIN;
   if (!origin && settings.NODE_ENV !== 'production') return;
   const url = origin && URL.canParse(origin) ? new URL(origin) : null;
