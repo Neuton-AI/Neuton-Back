@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { documentUsage, receiptUsagePeriods } from '../../db/schema/billing.js';
 import type { DatabaseTransaction } from '../../db/types.js';
 import { env } from '../../env.js';
@@ -7,6 +7,11 @@ import { readShopUsage, receiptPeriod } from './usage.persistence.js';
 
 type Resource = 'recipes' | 'receipts';
 type Usage = Awaited<ReturnType<typeof readShopUsage>>;
+type UsageKind = 'receipt' | 'recipe';
+
+function uploadUsageScope(shopId: string, kind: UsageKind, uploadId: string) {
+  return and(eq(documentUsage.shopId, shopId), eq(documentUsage.kind, kind), eq(documentUsage.documentId, uploadId));
+}
 
 export async function lockShopQuota(transaction: DatabaseTransaction, shopId: string) {
   await transaction.execute(sql`SELECT id FROM shops WHERE id = ${shopId} FOR NO KEY UPDATE`);
@@ -27,7 +32,7 @@ function assertCapacity(usage: Usage, resource: Resource) {
 }
 
 export async function reserveUploadCapacity(
-  transaction: DatabaseTransaction, shopId: string, kind: 'receipt' | 'recipe', documentId: string,
+  transaction: DatabaseTransaction, shopId: string, kind: UsageKind, documentId: string,
 ) {
   await lockShopQuota(transaction, shopId);
   const now = new Date();
@@ -44,4 +49,24 @@ export async function reserveUploadCapacity(
   await transaction.insert(documentUsage).values({
     shopId, kind, documentId, periodStart, leaseUntil: new Date(now.getTime() + leaseSeconds * 1000),
   });
+}
+
+export async function assertRecipeExtractionCapacity(
+  transaction: DatabaseTransaction, shopId: string, uploadId?: string,
+) {
+  if (!env.BILLING_QUOTAS_ENABLED) return;
+  if (uploadId) {
+    const [admitted] = await transaction.select({ id: documentUsage.documentId }).from(documentUsage)
+      .where(uploadUsageScope(shopId, 'recipe', uploadId)).limit(1);
+    if (admitted) return;
+  }
+  await assertRecipeCapacity(transaction, shopId);
+}
+
+export async function settleUploadUsage(
+  transaction: DatabaseTransaction, shopId: string, kind: UsageKind, uploadId: string, now: Date,
+) {
+  // Legacy receipts admitted before metering have no reservation to settle.
+  await transaction.update(documentUsage).set({ committedAt: now, leaseUntil: null })
+    .where(and(uploadUsageScope(shopId, kind, uploadId), isNull(documentUsage.committedAt)));
 }

@@ -36,6 +36,7 @@ import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import { type ReceiptProgressStage } from '../../db/schema/receipts.js';
 import { setUnitsData } from '../../lib/supermarket/conversion.js';
 import { validateSourceLimits } from '../../lib/mediaUploads.js';
+import { assertRecipeExtractionCapacity, settleUploadUsage } from '../billing/quota.persistence.js';
 
 import type {
   ReceiptExtraction,
@@ -303,6 +304,7 @@ export async function saveRecipe(
   if (existingRecipe) {
     // Update existing row: replace extracted fields + ingredients + set unverified
     await deps.db.transaction(async (tx) => {
+      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId);
       // Re-extraction may yield a name another recipe already holds, so suffix
       // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
       const uniqueName = await resolveUniqueRecipeName(
@@ -374,6 +376,7 @@ export async function saveRecipe(
   } else {
     // Legacy fallback: no row exists, insert directly as 'unverified' with storagePath
     const inserted = await deps.db.transaction(async (tx) => {
+      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId);
       // The (shopId, name) unique index rejects a name already in the shop, so
       // suffix the duplicate ("Recipe Name (2)") instead of failing the job.
       const uniqueName = await resolveUniqueRecipeName(
@@ -798,9 +801,13 @@ export async function processGroup(
           },
         )
       : upload.sources;
+    const processedAt = new Date();
+    if (upload.kind !== 'order') {
+      await settleUploadUsage(tx, upload.shopId, upload.kind === 'receipt' ? 'receipt' : 'recipe', upload.id, processedAt);
+    }
     await tx
       .update(mediaUploads)
-      .set({ processedAt: new Date(), sources })
+      .set({ processedAt, sources })
       .where(eq(mediaUploads.id, upload.id));
   });
 }
