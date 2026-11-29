@@ -37,7 +37,7 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `DELETE /api/v1/receipts/:id` | Explicit 403 for every role. | [Receipt grants](../scripts/receipts.test.ts) |
 | `GET /api/v1/recipes` | `recipes.view` for the active catalog. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [catalog isolation](../scripts/nest-catalog.integration.test.ts) |
 | `GET /api/v1/recipes/:id` | `recipes.view` for detail and sync snapshots. Archived records can still be read by ID. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [archive and sync](../scripts/document-sync.integration.test.ts) |
-| `POST /api/v1/recipes` | `recipes.create` for manual recipe creation in pending review. | [Catalog HTTP](../scripts/nest-catalog.test.ts) |
+| `POST /api/v1/recipes` | `recipes.create` for manual recipe creation in pending review. Enforces the shop's recipe cap when `BILLING_QUOTAS_ENABLED` is true. Quota enforcement defaults to off during rollout. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [recipe cap](../scripts/billing-recipe-quota.integration.test.ts) |
 | `PATCH /api/v1/recipes/:id` | `recipes.edit` for metadata and ingredient edits. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [scoped links](../scripts/tenant-links.integration.test.ts) |
 | `POST /api/v1/recipes/:id/manual-product` | `recipes.edit` for creating a product price in the recipe editor. | [Manual product](../scripts/manual-product.test.ts) |
 | `POST /api/v1/recipes/:id/barcode-price` | `recipes.edit` for barcode lookup and saving a price. | [Recipe editor](../scripts/recipe-editor.test.ts) |
