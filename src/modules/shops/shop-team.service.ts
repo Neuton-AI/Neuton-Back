@@ -9,7 +9,7 @@ import { conflict, forbidden, notFound } from '../../lib/errors.js';
 import { hasShopPermission, requireShopPermission, type ShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import type { SessionActor } from '../identity/session.guard.js';
-import { SyncEvents } from '../sync/sync-events.js';
+import { invitationEventChannel, SyncEvents } from '../sync/sync-events.js';
 import type { OutgoingShopInvitation, SearchShopAccounts, SendShopInvitation, ShopAccountMatch, ShopTeamMember, ShopTeamRole } from './shop-team.contracts.js';
 import { SHOPS_DATABASE } from './shops.persistence.js';
 
@@ -201,6 +201,7 @@ export class ShopTeamService {
         where: sql`status = 'pending'`,
       }).returning(invitationColumns);
       if (!invite) throw conflict('This account already has a pending invitation');
+      await tx.execute(sql`select pg_notify(${invitationEventChannel}, ${input.recipientId})`);
       return { invitation: mapOutgoing({ ...invite, ...recipient }) };
     });
   }

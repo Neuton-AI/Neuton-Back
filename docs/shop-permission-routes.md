@@ -89,6 +89,7 @@ The frontend uses the active membership's grants for routes, requests and contro
 | `PATCH /api/v1/profile` | Signed-in account updates its own profile. | [Profile HTTP](../scripts/nest-phase3.test.ts) |
 | `POST /api/v1/profile/password` | Signed-in account changes its own password using its current password. | [Identity HTTP](../scripts/nest-phase3.test.ts) |
 | `GET /api/v1/shop-invitations` | Signed-in recipient sees their own pending invitations, including before joining a shop. | [Recipient integration](../scripts/shop-invitations.integration.test.ts) |
+| `GET /api/v1/shop-invitations/events` | Signed-in recipient receives an empty inbox refresh event on connect and when a new invitation is committed for their account. Does not require an active shop. | [Recipient integration](../scripts/shop-invitations.integration.test.ts) |
 | `POST /api/v1/shop-invitations/read` | Signed-in recipient marks their own displayed invitations read. | [Recipient integration](../scripts/shop-invitations.integration.test.ts) |
 | `POST /api/v1/shop-invitations/:invitationId/accept` | Signed-in recipient accepts their own invitation and obtains its stored role. | [Recipient integration](../scripts/shop-invitations.integration.test.ts) |
 | `POST /api/v1/shop-invitations/:invitationId/decline` | Signed-in recipient declines their own invitation. | [Recipient integration](../scripts/shop-invitations.integration.test.ts) |

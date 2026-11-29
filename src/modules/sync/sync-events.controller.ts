@@ -4,12 +4,12 @@ import { ShopGuard } from '../identity/shop.guard.js';
 import { IdentityService } from '../identity/identity.service.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { SyncEvents, SyncEventSource } from './sync-events.js';
+import { CurrentSession, SessionGuard, type SessionActor } from '../identity/session.guard.js';
+import { invitationEventScope, SyncEvents, SyncEventSource } from './sync-events.js';
 import { readableDocumentKinds } from './contracts.js';
 import { forbidden } from '../../lib/errors.js';
 
-@Controller('api/v1/sync')
-@UseGuards(ShopGuard)
+@Controller('api/v1')
 export class SyncEventsController {
   constructor(
     @Inject(SyncEvents) private readonly events: SyncEvents,
@@ -17,8 +17,9 @@ export class SyncEventsController {
     @Inject(IdentityService) private readonly identity: IdentityService,
   ) {}
 
-  @Get('events')
-  async stream(
+  @Get('sync/events')
+  @UseGuards(ShopGuard)
+  stream(
     @CurrentActor() actor: ActorContext,
     @Req() request: Request,
     @Res() response: Response,
@@ -28,6 +29,30 @@ export class SyncEventsController {
       const current = await this.identity.resolve({ request, shopId: actor.shop.id });
       if (current.shop.id !== actor.shop.id || !readableDocumentKinds(current.role).length) throw forbidden();
     };
+    return this.openStream(response, actor.log, actor.shop.id, 'reconcile', authorize);
+  }
+
+  @Get('shop-invitations/events')
+  @UseGuards(SessionGuard)
+  invitationStream(
+    @CurrentSession() actor: SessionActor,
+    @Req() request: Request,
+    @Res() response: Response,
+  ) {
+    const authorize = async () => {
+      const current = await this.identity.authenticate(request);
+      if (current.user.id !== actor.user.id) throw forbidden();
+    };
+    return this.openStream(response, actor.log, invitationEventScope(actor.user.id), 'invitations-changed', authorize);
+  }
+
+  private async openStream(
+    response: Response,
+    log: ActorContext['log'],
+    scope: string,
+    eventName: 'reconcile' | 'invitations-changed',
+    authorize: () => Promise<void>,
+  ) {
     let closed = false;
     let pending = false;
     let sending = false;
@@ -51,7 +76,7 @@ export class SyncEventsController {
         // Recheck membership/session before forwarding any hint, including recovery.
         await authorize();
         if (closed) return;
-        if (!response.write('event: reconcile\ndata: {}\n\n')) stop(); // Bound slow-client buffering; reconnect will compare.
+        if (!response.write(`event: ${eventName}\ndata: {}\n\n`)) stop(); // Bound slow-client buffering; reconnect will compare.
       } catch {
         stop();
       } finally {
@@ -75,7 +100,7 @@ export class SyncEventsController {
         'X-Accel-Buffering': 'no',
       });
       response.flushHeaders();
-      detach = this.events.subscribe(actor.shop.id, (event) => {
+      detach = this.events.subscribe(scope, (event) => {
         if (event === 'unavailable' || event === 'removed') {
           stop();
           return;
@@ -97,7 +122,7 @@ export class SyncEventsController {
           }
         }, 15000);
     } catch {
-      actor.log.error(
+      log.error(
         { event: 'sync_listener_unavailable' },
         'Sync listener unavailable',
       );

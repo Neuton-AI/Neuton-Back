@@ -2,6 +2,7 @@ import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEn
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import postgres from 'postgres';
 import request from 'supertest';
@@ -51,6 +52,47 @@ async function invitationFixture(observe?: (event: Record<string, unknown>) => v
   }
   return { app, api, account, shop };
 }
+
+test('a committed invitation reaches only the connected recipient, without an active shop', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 30_000,
+}, async (t) => {
+  const { app, api, account, shop } = await invitationFixture();
+  const abort = new AbortController();
+  try {
+    const [owner, recipient, other] = await Promise.all([
+      account('Live invite owner'), account('Live invite recipient'), account('Other account'),
+    ]);
+    const shopId = await shop(owner, 'Live invitations');
+    const { port } = app.getHttpServer().address() as { port: number };
+    const url = `http://127.0.0.1:${port}${inboxPath}/events`;
+    assert.equal((await fetch(url)).status, 401);
+    const openStream = async (Cookie: string) => {
+      const response = await fetch(url, { headers: { Cookie }, signal: abort.signal });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
+      const reader = response.body!.getReader();
+      const read = async () => new TextDecoder().decode((await reader.read()).value);
+      assert.equal(await read(), 'event: invitations-changed\ndata: {}\n\n');
+      return read;
+    };
+    const [readRecipient, readOther] = await Promise.all([
+      openStream(recipient.headers.Cookie), openStream(other.headers.Cookie),
+    ]);
+    t.mock.method(Math, 'random', () => 0);
+    const otherEvent = readOther().catch(() => undefined);
+    await api.post(outgoingPath).set({ ...owner.headers, 'x-shop-id': shopId })
+      .send({ recipientId: recipient.id, offeredRole: 'member' }).expect(201);
+    assert.equal(await readRecipient(), 'event: invitations-changed\ndata: {}\n\n');
+    const inbox = await api.get(inboxPath).set(recipient.headers).expect(200);
+    assert.equal(inbox.body.invitations[0].shopId, shopId);
+    assert.equal(inbox.body.invitations[0].readAt, null);
+    assert.equal(await Promise.race([otherEvent, delay(400, 'no event')]), 'no event');
+  } finally {
+    abort.abort();
+    await app.close();
+  }
+});
 
 test('the invitation migration preserves memberships and enforces the new storage rules', {
   skip: skipWithoutDisposableDatabase,
