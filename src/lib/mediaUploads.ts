@@ -8,6 +8,7 @@ import { htmlFree } from './safeText.js';
 import { assertContentType, buildStoragePath, createPresignedUploadUrl, getObjectMetadata } from './storage.js';
 import { enqueueMediaJob } from './queue.js';
 import { env } from '../env.js';
+import { reserveUploadCapacity } from '../modules/billing/quota.persistence.js';
 import { requireShopPermission, type ShopPermission } from '../modules/identity/authorization.js';
 import type { ShopRole } from '../modules/identity/contracts.js';
 
@@ -143,6 +144,9 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
         throw conflict('This upload request ID belongs to a different document');
       }
       return existing;
+    }
+    if (env.BILLING_QUOTAS_ENABLED && body.kind !== 'order') {
+      await reserveUploadCapacity(tx, input.shopId, body.kind === 'receipt' ? 'receipt' : 'recipe', id);
     }
     let receiptId: string | null = null;
     let recipeId: string | null = null;
