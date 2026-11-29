@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { shops } from './identity.js';
 
 export const shopBilling = pgTable('shop_billing', {
@@ -47,3 +47,22 @@ export const documentUsage = pgTable('document_usage', {
   usageIndex: index('document_usage_period_idx').on(t.shopId, t.kind, t.periodStart),
   leaseIndex: index('document_usage_lease_idx').on(t.leaseUntil).where(sql`${t.leaseUntil} is not null`),
 }));
+
+export const paddleEventInbox = pgTable('paddle_event_inbox', {
+  environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
+  eventId: text('event_id').notNull(),
+  eventType: text('event_type').notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'string' }).notNull(),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+  receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+  attempts: integer('attempts').notNull().default(0),
+  leaseToken: uuid('lease_token'),
+  leaseUntil: timestamp('lease_until', { withTimezone: true }),
+  processedAt: timestamp('processed_at', { withTimezone: true }),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.environment, t.eventId] }),
+  environmentCheck: check('paddle_event_inbox_environment', sql`${t.environment} in ('sandbox', 'live')`),
+  leaseCheck: check('paddle_event_inbox_lease', sql`(${t.leaseToken} is null) = (${t.leaseUntil} is null)`),
+  due: index('paddle_event_inbox_due_idx').on(t.environment, t.availableAt, t.receivedAt).where(sql`${t.processedAt} is null`),
+})).enableRLS();

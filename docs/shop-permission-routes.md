@@ -84,6 +84,7 @@ The frontend uses the active membership's grants for routes, requests and contro
 
 | Route | Permission or effect | Test evidence |
 | --- | --- | --- |
+| `POST /api/v1/billing/webhooks/paddle/:environment` | Verifies Paddle's signature over the exact request body with the destination secret for `sandbox` or `live`. Set `PADDLE_SANDBOX_WEBHOOK_SECRET` or `PADDLE_LIVE_WEBHOOK_SECRET` to enable the corresponding endpoint. Successful delivery saves the event once before acknowledging it. | [Signed delivery and replay](../scripts/billing-webhook.integration.test.ts) |
 | `POST /api/v1/shops` | Signed-in account creates a shop and its initial Owner membership. | [Onboarding HTTP](../scripts/nest-phase3.test.ts) |
 | `DELETE /api/v1/shops/:shopId` | Shop lifecycle requires ownership and matching name confirmation. | [Shop deletion](../scripts/shop-deletion.integration.test.ts) |
 | `GET /api/v1/profile` | Signed-in account reads its own profile. | [Profile HTTP](../scripts/nest-phase3.test.ts) |

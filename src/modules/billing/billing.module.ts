@@ -4,6 +4,7 @@ import type { ActorContext } from '../identity/contracts.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import { IdentityModule } from '../identity/identity.module.js';
 import { ShopGuard } from '../identity/shop.guard.js';
+import { PaddleWebhookController } from './paddleWebhook.controller.js';
 import { readShopUsage } from './usage.persistence.js';
 
 @Controller('api/v1/billing')
@@ -19,5 +20,5 @@ class BillingController {
   }
 }
 
-@Module({ imports: [IdentityModule], controllers: [BillingController] })
+@Module({ imports: [IdentityModule], controllers: [BillingController, PaddleWebhookController] })
 export class BillingModule {}

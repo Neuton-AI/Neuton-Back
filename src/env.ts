@@ -174,9 +174,14 @@ const envSchema = z.object({
   PADDLE_SANDBOX_TEAM_PRICE_ID: paddlePriceId,
   PADDLE_LIVE_SOLO_PRICE_ID: paddlePriceId,
   PADDLE_LIVE_TEAM_PRICE_ID: paddlePriceId,
+  PADDLE_SANDBOX_WEBHOOK_SECRET: emptyToUndefined(z.string()),
+  PADDLE_LIVE_WEBHOOK_SECRET: emptyToUndefined(z.string()),
 });
 
 const parsed = envSchema.superRefine((settings, context) => {
+  if (settings.PADDLE_SANDBOX_WEBHOOK_SECRET && settings.PADDLE_SANDBOX_WEBHOOK_SECRET === settings.PADDLE_LIVE_WEBHOOK_SECRET) {
+    context.addIssue({ code: 'custom', path: ['PADDLE_LIVE_WEBHOOK_SECRET'], message: 'Paddle webhook secrets must be distinct' });
+  }
   const seenPrices = new Set<string>();
   for (const key of paddlePriceKeys) {
     const id = settings[key];
