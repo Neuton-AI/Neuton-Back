@@ -52,11 +52,11 @@ export async function readShopUsage(database: Queryable, shopId: string, now: Da
     SELECT coalesce((SELECT plan FROM shop_billing WHERE shop_id = ${shopId}), 'free') AS "plan",
       (SELECT count(*)::int FROM recipes WHERE shop_id = ${shopId}
         AND is_active AND (storage_path IS NULL OR status IN ('verified', 'unverified'))) AS "savedRecipes",
-      (count(*) FILTER (WHERE kind = 'recipe' AND committed_at IS NULL))::int AS "reservedRecipes",
+      (count(*) FILTER (WHERE kind = 'recipe' AND lease_until IS NOT NULL))::int AS "reservedRecipes",
       (count(*) FILTER (WHERE kind = 'receipt' AND period_start = ${period.startsAt}::timestamptz
         AND committed_at IS NOT NULL))::int AS "processedReceipts",
       (count(*) FILTER (WHERE kind = 'receipt' AND period_start = ${period.startsAt}::timestamptz
-        AND committed_at IS NULL))::int AS "reservedReceipts"
+        AND lease_until IS NOT NULL))::int AS "reservedReceipts"
     FROM document_usage WHERE shop_id = ${shopId}
   `);
   if (!counts) throw new Error('Billing usage counts unavailable');

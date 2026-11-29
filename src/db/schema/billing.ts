@@ -34,6 +34,7 @@ export const documentUsage = pgTable('document_usage', {
   leaseToken: uuid('lease_token').notNull().defaultRandom(),
   leaseUntil: timestamp('lease_until', { withTimezone: true }),
   committedAt: timestamp('committed_at', { withTimezone: true }),
+  releasedAt: timestamp('released_at', { withTimezone: true }),
 }, (t) => ({
   pk: primaryKey({ columns: [t.shopId, t.kind, t.documentId] }),
   period: foreignKey({
@@ -42,7 +43,7 @@ export const documentUsage = pgTable('document_usage', {
     foreignColumns: [receiptUsagePeriods.shopId, receiptUsagePeriods.startsAt],
   }).onDelete('cascade'),
   category: check('document_usage_kind_period', sql`(${t.kind} = 'receipt' and ${t.periodStart} is not null) or (${t.kind} = 'recipe' and ${t.periodStart} is null)`),
-  lifecycle: check('document_usage_lifecycle', sql`(${t.committedAt} is null) <> (${t.leaseUntil} is null)`),
+  lifecycle: check('document_usage_lifecycle', sql`num_nonnulls(${t.leaseUntil}, ${t.committedAt}, ${t.releasedAt}) = 1`),
   usageIndex: index('document_usage_period_idx').on(t.shopId, t.kind, t.periodStart),
   leaseIndex: index('document_usage_lease_idx').on(t.leaseUntil).where(sql`${t.leaseUntil} is not null`),
 }));

@@ -1,6 +1,7 @@
 import type { ProcessingJob } from './contracts.js';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
+import type { DatabaseTransaction } from '../../db/types.js';
 import { prepareSourcePreviews } from '../../lib/documentPreviews.js';
 import {
   inventoryItems,
@@ -36,7 +37,7 @@ import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import { type ReceiptProgressStage } from '../../db/schema/receipts.js';
 import { setUnitsData } from '../../lib/supermarket/conversion.js';
 import { validateSourceLimits } from '../../lib/mediaUploads.js';
-import { assertRecipeExtractionCapacity, settleUploadUsage } from '../billing/quota.persistence.js';
+import { assertRecipeExtractionCapacity, matchesUploadHold, releaseUploadHold, settleUploadUsage } from '../billing/quota.persistence.js';
 
 import type {
   ReceiptExtraction,
@@ -613,6 +614,7 @@ export async function recordTerminalFailure(
   deps: WorkerDeps,
   data: MediaJobData,
   error: unknown,
+  expiredBefore?: Date,
 ): Promise<void> {
   const storagePath = data.storagePath;
   if (!storagePath) return;
@@ -621,6 +623,19 @@ export async function recordTerminalFailure(
   const isTimeout =
     error instanceof Error && error.message.includes('deadline exceeded');
   try {
+    if (data.quotaLeaseToken && data.uploadId) {
+      const token = data.quotaLeaseToken;
+      await deps.db.transaction(async (tx) => {
+        const upload = await lockGroupedUpload(tx, data);
+        if (!upload?.queuedAt || !(await matchesUploadHold(tx, upload, token, expiredBefore))) return;
+        const source = upload.sources[0];
+        if (!source) throw new Error('Upload has no sources');
+        await writeTerminalFailure(tx, { ...data, kind: upload.kind }, source.storagePath, message, isTimeout);
+        await releaseUploadHold(tx, upload, token);
+        await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, upload.id));
+      });
+      return;
+    }
     if (data.uploadId) {
       const [upload] = await deps.db
         .select({ processedAt: mediaUploads.processedAt })
@@ -634,39 +649,7 @@ export async function recordTerminalFailure(
         .limit(1);
       if (!upload || upload.processedAt) return;
     }
-    if (data.kind === 'receipt') {
-      await deps.db
-        .update(receipts)
-        .set({
-          status: 'failed',
-          progressStage: isTimeout ? 'failed' : undefined,
-          progressMessage: isTimeout ? 'Processing timed out' : undefined,
-          errorMessage: message.slice(0, 1000),
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(receipts.shopId, data.shopId),
-            eq(receipts.storagePath, storagePath),
-            inArray(receipts.status, ['pending', 'processing', 'failed']),
-          ),
-        );
-    } else if (data.kind === 'recipe' || data.kind === 'product') {
-      await deps.db
-        .update(recipes)
-        .set({
-          status: 'failed',
-          errorMessage: message.slice(0, 1000),
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(recipes.shopId, data.shopId),
-            eq(recipes.storagePath, storagePath),
-            inArray(recipes.status, ['pending', 'processing', 'failed']),
-          ),
-        );
-    }
+    await writeTerminalFailure(deps.db, data, storagePath, message, isTimeout);
   } catch (updateError) {
     workerLogger
       .child({
@@ -687,6 +670,44 @@ export async function recordTerminalFailure(
   }
 }
 
+async function writeTerminalFailure(
+  database: Pick<Database, 'update'>, data: MediaJobData, storagePath: string, message: string, isTimeout: boolean,
+) {
+  if (data.kind === 'receipt') {
+    await database
+      .update(receipts)
+      .set({
+        status: 'failed',
+        progressStage: isTimeout ? 'failed' : undefined,
+        progressMessage: isTimeout ? 'Processing timed out' : undefined,
+        errorMessage: message.slice(0, 1000),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(receipts.shopId, data.shopId),
+          eq(receipts.storagePath, storagePath),
+          inArray(receipts.status, ['pending', 'processing', 'failed']),
+        ),
+      );
+  } else if (data.kind === 'recipe' || data.kind === 'product') {
+    await database
+      .update(recipes)
+      .set({
+        status: 'failed',
+        errorMessage: message.slice(0, 1000),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(recipes.shopId, data.shopId),
+          eq(recipes.storagePath, storagePath),
+          inArray(recipes.status, ['pending', 'processing', 'failed']),
+        ),
+      );
+  }
+}
+
 export async function findOrCreateInventoryItem(
   deps: WorkerDeps,
   shopId: string,
@@ -701,63 +722,69 @@ export function checkDeadline(deadline: Date | null) {
     throw new Error('Processing deadline exceeded');
 }
 
+async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
+  const [association] = await tx
+    .select()
+    .from(mediaUploads)
+    .where(
+      and(
+        eq(mediaUploads.id, data.uploadId!),
+        eq(mediaUploads.shopId, data.shopId),
+      ),
+    )
+    .limit(1);
+  if (!association || association.processedAt) return;
+  const documentTable =
+    association.kind === 'receipt'
+      ? receipts
+      : association.kind === 'order'
+        ? orders
+        : recipes;
+  const documentId =
+    association.receiptId ?? association.recipeId ?? association.orderId;
+  if (!documentId) throw new Error('Upload has no associated document');
+  // Deletion and processing share document -> upload lock order.
+  const [document] = await tx
+    .select({ id: documentTable.id })
+    .from(documentTable)
+    .where(
+      and(
+        eq(documentTable.id, documentId),
+        eq(documentTable.shopId, data.shopId),
+      ),
+    )
+    .limit(1)
+    .for('update');
+  if (!document) return;
+  const [upload] = await tx
+    .select()
+    .from(mediaUploads)
+    .where(
+      and(
+        eq(mediaUploads.id, data.uploadId!),
+        eq(mediaUploads.shopId, data.shopId),
+      ),
+    )
+    .limit(1)
+    .for('update');
+  if (!upload || upload.processedAt) return;
+  if (
+    (upload.receiptId ?? upload.recipeId ?? upload.orderId) !== documentId ||
+    upload.kind !== association.kind
+  ) {
+    throw new Error('Upload document association changed during processing');
+  }
+  return upload;
+}
+
 export async function processGroup(
   deps: WorkerDeps,
   data: MediaJobData,
   operation: (deps: WorkerDeps, data: MediaJobData) => Promise<void>,
 ) {
   await deps.db.transaction(async (tx) => {
-    const [association] = await tx
-      .select()
-      .from(mediaUploads)
-      .where(
-        and(
-          eq(mediaUploads.id, data.uploadId!),
-          eq(mediaUploads.shopId, data.shopId),
-        ),
-      )
-      .limit(1);
-    if (!association || association.processedAt) return;
-    const documentTable =
-      association.kind === 'receipt'
-        ? receipts
-        : association.kind === 'order'
-          ? orders
-          : recipes;
-    const documentId =
-      association.receiptId ?? association.recipeId ?? association.orderId;
-    if (!documentId) throw new Error('Upload has no associated document');
-    // Deletion and processing share document -> upload lock order.
-    const [document] = await tx
-      .select({ id: documentTable.id })
-      .from(documentTable)
-      .where(
-        and(
-          eq(documentTable.id, documentId),
-          eq(documentTable.shopId, data.shopId),
-        ),
-      )
-      .limit(1)
-      .for('update');
-    if (!document) return;
-    const [upload] = await tx
-      .select()
-      .from(mediaUploads)
-      .where(
-        and(
-          eq(mediaUploads.id, data.uploadId!),
-          eq(mediaUploads.shopId, data.shopId),
-        ),
-      )
-      .limit(1)
-      .for('update');
-    if (!upload || upload.processedAt) return;
-    if (
-      (upload.receiptId ?? upload.recipeId ?? upload.orderId) !== documentId ||
-      upload.kind !== association.kind
-    ) {
-      throw new Error('Upload document association changed during processing');
-    }
+    const upload = await lockGroupedUpload(tx, data);
+    if (!upload || !(await matchesUploadHold(tx, upload, data.quotaLeaseToken))) return;
     if (!upload.queuedAt)
       throw new Error('Document has not completed uploading');
     validateSourceLimits(upload.sources);

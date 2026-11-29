@@ -18,6 +18,7 @@ test('a redelivered grouped receipt settles once in its reservation month and su
     const { readShopUsage } = await import('../src/modules/billing/usage.persistence.js');
     const shopId = randomUUID();
     const uploadId = randomUUID();
+    const quotaLeaseToken = randomUUID();
     const storagePath = `${shopId}/receipts/front.jpg`;
     const sources = ['front', 'back'].map((page) => ({
       sourceId: randomUUID(), storagePath: `${shopId}/receipts/${page}.jpg`,
@@ -29,10 +30,10 @@ test('a redelivered grouped receipt settles once in its reservation month and su
       values (${uploadId}, ${shopId}, 'receipt', ${uploadId}, ${sql.json(sources)}, now())`;
     await sql`insert into receipt_usage_periods (shop_id, starts_at, ends_at, timezone)
       values (${shopId}, '2020-01-01', '2020-02-01', 'UTC')`;
-    await sql`insert into document_usage (shop_id, kind, document_id, period_start, lease_until)
-      values (${shopId}, 'receipt', ${uploadId}, '2020-01-01', now() + interval '1 hour')`;
+    await sql`insert into document_usage (shop_id, kind, document_id, period_start, lease_until, lease_token)
+      values (${shopId}, 'receipt', ${uploadId}, '2020-01-01', now() + interval '1 hour', ${quotaLeaseToken})`;
     const data: MediaJobData = {
-      uploadId, shopId, storagePath, kind: 'receipt', uploadedBy: null,
+      uploadId, quotaLeaseToken, shopId, storagePath, kind: 'receipt', uploadedBy: null,
       contentType: 'image/jpeg', originalFilename: 'front.jpg',
     };
     let extractions = 0;
@@ -96,7 +97,8 @@ test('a redelivered grouped receipt settles once in its reservation month and su
       shopId, userId, currency: 'USD', role: 'owner',
     });
     await sql`update media_uploads set queued_at = now() where id = ${recipeUpload.uploadId}`;
-    await runJob({ ...data, uploadId: recipeUpload.uploadId, kind: 'recipe' }, recipeJob, recipeDeps);
+    const [recipeHold] = await sql`select lease_token from document_usage where document_id = ${recipeUpload.uploadId}`;
+    await runJob({ ...data, uploadId: recipeUpload.uploadId, quotaLeaseToken: recipeHold!.lease_token, kind: 'recipe' }, recipeJob, recipeDeps);
     assert.deepEqual((await readShopUsage(db, shopId, new Date())).recipes, { used: 5, reserved: 0, limit: 5 });
   } finally {
     await Promise.all([sql.end(), appSql.end()]);
