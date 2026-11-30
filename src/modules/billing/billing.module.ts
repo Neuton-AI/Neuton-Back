@@ -9,6 +9,7 @@ import { ShopGuard } from '../identity/shop.guard.js';
 import { PaddleWebhookController } from './paddleWebhook.controller.js';
 import { readShopUsage } from './usage.persistence.js';
 import { CheckoutService, configuredCheckout, readCheckoutOptions } from './checkout.js';
+import { openPortal, readPortalOptions } from './portal.js';
 
 const checkoutRequest = z.object({
   plan: z.enum(['solo', 'team']),
@@ -33,7 +34,8 @@ class BillingController {
       const usage = await readShopUsage(transaction, actor.shop.id, new Date());
       const canManageBilling = actor.role === 'owner';
       const checkout = canManageBilling ? await readCheckoutOptions(transaction, actor.shop.id, configuredCheckout()) : undefined;
-      return { ...usage, canManageBilling, ...(checkout ? { checkout } : {}) };
+      const portal = canManageBilling ? await readPortalOptions(transaction, actor.shop.id) : undefined;
+      return { ...usage, canManageBilling, ...(checkout ? { checkout } : {}), ...(portal ? { portal } : {}) };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
@@ -52,6 +54,14 @@ class BillingController {
     const service = ownerCheckout(actor);
     const { checkoutId } = z.object({ checkoutId: z.string().uuid() }).strict().parse(body);
     return service.cancel(actor, checkoutId);
+  }
+
+  @Post('portal')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async portal(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
+    const { destination } = z.object({ destination: z.enum(['overview', 'payment']).default('overview') }).strict().parse(body);
+    return openPortal(db, actor, destination);
   }
 }
 
