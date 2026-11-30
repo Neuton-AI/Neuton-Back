@@ -15,6 +15,8 @@ export const shopBilling = pgTable('shop_billing', {
   paidThrough: timestamp('paid_through', { withTimezone: true }),
   accessUntil: timestamp('access_until', { withTimezone: true }),
   cancellationAt: timestamp('cancellation_at', { withTimezone: true }),
+  renewalFailureId: text('renewal_failure_id'),
+  renewalFailedAt: timestamp('renewal_failed_at', { withTimezone: true }),
   reconcileAt: timestamp('reconcile_at', { withTimezone: true }),
   projectionVersion: integer('projection_version').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -26,6 +28,9 @@ export const shopBilling = pgTable('shop_billing', {
   paymentUnique: unique('shop_billing_payment_unique').on(t.environment, t.paymentId),
   reconcileDue: index('shop_billing_reconcile_due_idx').on(t.environment, t.reconcileAt)
     .where(sql`${t.reconcileAt} is not null`),
+  renewalFailureCheck: check('shop_billing_renewal_failure_check', sql`
+    num_nonnulls(${t.renewalFailureId}, ${t.renewalFailedAt}) = 0 or
+    (num_nonnulls(${t.renewalFailureId}, ${t.renewalFailedAt}) = 2 and ${t.paymentId} is not null)`),
   paidPeriodCheck: check('shop_billing_paid_period_check', sql`
     num_nonnulls(${t.paymentId}, ${t.paidPlan}, ${t.paidFrom}, ${t.paidThrough}) = 0 or
     (num_nonnulls(${t.paymentId}, ${t.paidPlan}, ${t.paidFrom}, ${t.paidThrough}) = 4

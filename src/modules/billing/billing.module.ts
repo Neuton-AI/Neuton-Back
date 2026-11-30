@@ -37,7 +37,7 @@ class BillingController {
       const usage = await readShopUsage(transaction, actor.shop.id, now);
       const canManageBilling = actor.role === 'owner';
       const checkout = canManageBilling ? await readCheckoutOptions(transaction, actor.shop.id, configuredCheckout()) : undefined;
-      const portal = canManageBilling ? await readPortalOptions(transaction, actor.shop.id) : undefined;
+      const portal = canManageBilling ? await readPortalOptions(transaction, actor.shop.id, now) : undefined;
       const upgrade = canManageBilling ? await readUpgradeOptions(transaction, actor.shop.id, now) : undefined;
       const downgrade = canManageBilling ? await readDowngradeOptions(transaction, actor.shop.id, now) : undefined;
       return { ...usage, canManageBilling, ...(checkout ? { checkout } : {}), ...(portal ? { portal } : {}),

@@ -6,6 +6,7 @@ import { shopMembers } from '../../db/schema/identity.js';
 import { env } from '../../env.js';
 import { AppError, forbidden } from '../../lib/errors.js';
 import type { ActorContext } from '../identity/contracts.js';
+import { renewalGraceDeadline } from './paddleEntitlement.js';
 import { paddleRequest, type PaddleEnvironment } from './paddleHttp.js';
 import { paddleCustomerId, paddleSubscriptionId } from './paddleReader.js';
 
@@ -34,16 +35,18 @@ function readCustomer(database: Store, shopId: string) {
   return database.select({
     environment: shopBilling.environment, customerId: shopBilling.customerId,
     subscriptionId: shopBilling.subscriptionId, status: shopBilling.providerStatus,
-    cancellationAt: shopBilling.cancellationAt, accessUntil: shopBilling.accessUntil,
+    cancellationAt: shopBilling.cancellationAt, renewalFailedAt: shopBilling.renewalFailedAt,
   }).from(shopBilling).where(eq(shopBilling.shopId, shopId));
 }
 
-export async function readPortalOptions(database: Store, shopId: string) {
+export async function readPortalOptions(database: Store, shopId: string, now: Date) {
   const [customer] = await readCustomer(database, shopId);
   if (!customer?.customerId || !customer.environment || !keys[customer.environment]) return;
+  const recoverable = (customer.status === 'active' || customer.status === 'past_due')
+    && (!customer.cancellationAt || customer.cancellationAt > now);
   return {
     cancellationAt: customer.status === 'canceled' ? null : customer.cancellationAt,
-    paymentReviewAt: customer.status === 'past_due' ? customer.accessUntil : null,
+    paymentReviewAt: recoverable && customer.renewalFailedAt ? renewalGraceDeadline(customer.renewalFailedAt) : null,
   };
 }
 

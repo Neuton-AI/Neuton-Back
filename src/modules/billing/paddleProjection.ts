@@ -3,7 +3,7 @@ import type { Database } from '../../db/client.js';
 import { paddleCheckoutIntents, paddleUpgrades, shopBilling } from '../../db/schema/billing.js';
 import type { DatabaseTransaction } from '../../db/types.js';
 import { lockShopQuota } from './quota.persistence.js';
-import { projectPaddlePlan, type PaddlePayment, type PaddleSubscription } from './paddleEntitlement.js';
+import { projectPaddlePlan, type FailedRenewal, type PaddlePayment, type PaddleSubscription } from './paddleEntitlement.js';
 import { planForPaddlePrice } from './paddlePrices.js';
 import type { PaddleEnvironment, PaddleReader } from './paddleReader.js';
 import { sameBillingPeriod } from './paddleUpgradeApi.js';
@@ -29,10 +29,15 @@ async function readRenewals(reader: PaddleReader, subscription: PaddleSubscripti
     ? reader.listRenewals(subscription.id, subscription.customerId) : [];
 }
 
+async function readRenewalFailures(reader: PaddleReader, subscription: PaddleSubscription) {
+  return subscription.status === 'past_due' && subscription.plan
+    ? reader.listRenewalFailures(subscription.id, subscription.customerId) : [];
+}
+
 function prepareWrite(
   shopId: string, environment: PaddleEnvironment, billing: Billing | undefined,
   subscription: PaddleSubscription, payment: PaddlePayment | null, renewals: PaddlePayment[], intent?: CheckoutIntent,
-  upgrade?: UpgradeResult,
+  upgrade?: UpgradeResult, failures: FailedRenewal[] = [],
 ): Projection {
   return async (transaction, now) => {
     await lockShopQuota(transaction, shopId);
@@ -67,7 +72,9 @@ function prepareWrite(
         }
       }
     }
-    const state = projectPaddlePlan(subscription, effectivePayment, renewals, now);
+    const recorded = !intent && current?.renewalFailureId && current.renewalFailedAt
+      ? { id: current.renewalFailureId, failedAt: current.renewalFailedAt } : null;
+    const state = projectPaddlePlan(subscription, effectivePayment, renewals, now, { recorded, failures });
     const downgradePending = !intent && current ? await reconcileDowngrade(transaction, current, subscription, state.payment, now) : false;
     const regularRead = upgradePending || downgradePending ? new Date(now.getTime() + 15_000) : nextPaddleRead(now);
     const reconcileAt = state.accessUntil && state.accessUntil > now && state.accessUntil < regularRead
@@ -77,6 +84,7 @@ function prepareWrite(
       plan: state.plan, accessUntil: state.accessUntil, cancellationAt: subscription.cancellationAt,
       paymentId: state.payment?.id ?? null, paidPlan: state.payment?.plan ?? null,
       paidFrom: state.payment?.period.startsAt ?? null, paidThrough: state.payment?.period.endsAt ?? null,
+      renewalFailureId: state.renewalFailure?.id ?? null, renewalFailedAt: state.renewalFailure?.failedAt ?? null,
       reconcileAt: subscription.status === 'canceled' ? null : reconcileAt,
       projectionVersion: (current?.projectionVersion ?? 0) + 1, updatedAt: now,
     };
@@ -114,10 +122,10 @@ export async function prepareCheckout(db: Database, reader: PaddleReader, intent
 
   const subscription = await reader.getSubscription(purchase.subscription_id);
   if (subscription.customerId !== intent.customerId || (!subscription.plan && subscription.status !== 'canceled')) return;
-  const renewals = await readRenewals(reader, subscription);
+  const [renewals, failures] = await Promise.all([readRenewals(reader, subscription), readRenewalFailures(reader, subscription)]);
   if (subscription.plan !== plan && subscription.status !== 'canceled' && renewals.length === 0) return;
   return prepareWrite(intent.shopId, intent.environment, billing, subscription,
-    { id: purchase.id, plan, period: purchase.billing_period }, renewals, intent);
+    { id: purchase.id, plan, period: purchase.billing_period }, renewals, intent, undefined, failures);
 }
 
 async function readUpgrade(database: Database, billing: Billing, subscription: PaddleSubscription): Promise<UpgradeResult | undefined> {
@@ -143,7 +151,9 @@ export async function prepareSubscription(database: Database, reader: PaddleRead
   if (!billing.subscriptionId || !billing.environment || billing.providerStatus === 'canceled') return;
   const subscription = await reader.getSubscription(billing.subscriptionId);
   if (billing.customerId !== subscription.customerId) throw new Error('Paddle subscription customer changed');
-  const renewals = await readRenewals(reader, subscription);
-  const upgrade = await readUpgrade(database, billing, subscription);
-  return prepareWrite(billing.shopId, billing.environment, billing, subscription, recordedPayment(billing), renewals, undefined, upgrade);
+  const [renewals, failures, upgrade] = await Promise.all([
+    readRenewals(reader, subscription), readRenewalFailures(reader, subscription), readUpgrade(database, billing, subscription),
+  ]);
+  return prepareWrite(billing.shopId, billing.environment, billing, subscription, recordedPayment(billing),
+    renewals, undefined, upgrade, failures);
 }

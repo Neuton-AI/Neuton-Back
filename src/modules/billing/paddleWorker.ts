@@ -9,6 +9,7 @@ import type { PaddleCheckoutApi } from './paddleCheckoutApi.js';
 
 type Event = NonNullable<Awaited<ReturnType<typeof claimPaddleEvent>>>;
 type Report = (context: { environment: PaddleEnvironment; operation: string; attempts?: number }, error: unknown) => void;
+const subscriptionTransactionEvents = ['transaction.completed', 'transaction.canceled', 'transaction.payment_failed', 'transaction.past_due'];
 
 export class PaddleBillingWorker {
   constructor(
@@ -35,7 +36,7 @@ export class PaddleBillingWorker {
     const subscriptionId = paddleSubscriptionId.safeParse(
       eventType.startsWith('subscription.') ? payload.id : payload.subscription_id,
     );
-    if (!subscriptionId.success || (!eventType.startsWith('subscription.') && !['transaction.completed', 'transaction.canceled'].includes(eventType))) return;
+    if (!subscriptionId.success || (!eventType.startsWith('subscription.') && !subscriptionTransactionEvents.includes(eventType))) return;
     const [billing] = await this.db.select().from(shopBilling).where(and(
       eq(shopBilling.environment, environment), eq(shopBilling.subscriptionId, subscriptionId.data),
     ));

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { env } from '../../env.js';
 import { planForPaddlePrice } from './paddlePrices.js';
 import { paddleRequest, type PaddleEnvironment } from './paddleHttp.js';
-import type { PaddleSubscription } from './paddleEntitlement.js';
+import type { FailedRenewal, PaddleSubscription } from './paddleEntitlement.js';
 
 export type { PaddleEnvironment } from './paddleHttp.js';
 const apiKeys = { sandbox: env.PADDLE_SANDBOX_API_KEY, live: env.PADDLE_LIVE_API_KEY };
@@ -27,6 +27,11 @@ const transaction = z.object({
   origin: z.string(),
   items,
   billing_period: paddleBillingPeriod.nullable(),
+});
+const failedTransaction = transaction.extend({
+  status: z.literal('past_due'), origin: z.literal('subscription_recurring'), currency_code: z.literal('USD'),
+  collection_mode: z.literal('automatic'),
+  payments: z.array(z.object({ status: z.string(), created_at: date })),
 });
 const subscription = z.object({
   id: paddleSubscriptionId,
@@ -75,6 +80,25 @@ export function createPaddleReader(environment: PaddleEnvironment, key: string) 
         return row.subscription_id === subscriptionId && row.customer_id === customer
           && row.status === 'completed' && row.origin === 'subscription_recurring' && row.billing_period && plan
           ? [{ id: row.id, plan, period: row.billing_period }] : [];
+      });
+    },
+    async listRenewalFailures(subscriptionId: string, customer: string): Promise<FailedRenewal[]> {
+      const filter = new URLSearchParams({
+        subscription_id: paddleSubscriptionId.parse(subscriptionId), status: 'past_due',
+        origin: 'subscription_recurring', order_by: 'id[DESC]', per_page: '30',
+      });
+      const { data } = z.object({ data: z.array(z.unknown()) }).parse(await get(`/transactions?${filter}`));
+      return data.flatMap((row) => {
+        const parsed = failedTransaction.safeParse(row);
+        if (!parsed.success) return [];
+        const value = parsed.data;
+        const plan = planForPaddlePrice(environment, singlePrice(value.items));
+        if (value.subscription_id !== subscriptionId || value.customer_id !== customer || !plan || !value.billing_period) return [];
+        let failedAt: Date | undefined;
+        for (const attempt of value.payments) {
+          if (attempt.status === 'error' && (!failedAt || attempt.created_at < failedAt)) failedAt = attempt.created_at;
+        }
+        return failedAt ? [{ id: value.id, plan, period: value.billing_period, failedAt }] : [];
       });
     },
   };
