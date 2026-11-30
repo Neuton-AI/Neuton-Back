@@ -33,6 +33,15 @@ export class PaddleBillingWorker {
       ));
       if (intent) return prepareCheckout(this.db, this.reader, intent);
     }
+    if (eventType === 'adjustment.created' || eventType === 'adjustment.updated') {
+      const adjustmentSubscription = paddleSubscriptionId.safeParse(payload.subscription_id);
+      if (!adjustmentSubscription.success) return;
+      const [adjustmentBilling] = await this.db.select().from(shopBilling).where(and(
+        eq(shopBilling.environment, environment), eq(shopBilling.subscriptionId, adjustmentSubscription.data),
+      ));
+      if (!adjustmentBilling) return;
+      return prepareSubscription(this.db, this.reader, adjustmentBilling, this.clock());
+    }
     const subscriptionId = paddleSubscriptionId.safeParse(
       eventType.startsWith('subscription.') ? payload.id : payload.subscription_id,
     );
@@ -40,7 +49,7 @@ export class PaddleBillingWorker {
     const [billing] = await this.db.select().from(shopBilling).where(and(
       eq(shopBilling.environment, environment), eq(shopBilling.subscriptionId, subscriptionId.data),
     ));
-    if (billing) return prepareSubscription(this.db, this.reader, billing);
+    if (billing) return prepareSubscription(this.db, this.reader, billing, this.clock());
   }
 
   async processEvent() {
@@ -48,10 +57,16 @@ export class PaddleBillingWorker {
     if (!event) return false;
     try {
       const apply = await this.prepareEvent(event);
+      let applied = false;
       await this.db.transaction(async (transaction) => {
         const now = this.clock();
-        if (await settlePaddleEvent(transaction, event, now, 'processed')) await apply?.(transaction, now);
+        const outcome = apply?.cancelPending ? 'retry' : 'processed';
+        if (await settlePaddleEvent(transaction, event, now, outcome)) {
+          await apply?.(transaction, now);
+          applied = true;
+        }
       });
+      if (applied && apply?.cancelPending) throw new Error('Paddle refund cancellation was not confirmed');
     } catch (error) {
       this.report({ environment: this.environment, operation: 'event', attempts: event.attempts }, error);
       await settlePaddleEvent(this.db, event, this.clock(), 'retry');
@@ -92,7 +107,7 @@ export class PaddleBillingWorker {
     for (const { shopId } of subscriptions) {
       const [claimed] = await this.db.update(shopBilling).set({ reconcileAt: nextPaddleRead(now) })
         .where(and(dueSubscriptions, eq(shopBilling.shopId, shopId))).returning();
-      if (claimed) await this.reconcile('subscription', () => prepareSubscription(this.db, this.reader, claimed));
+      if (claimed) await this.reconcile('subscription', () => prepareSubscription(this.db, this.reader, claimed, this.clock()));
     }
   }
 
@@ -100,6 +115,7 @@ export class PaddleBillingWorker {
     try {
       const apply = await prepare();
       if (apply) await this.db.transaction((transaction) => apply(transaction, this.clock()));
+      if (apply?.cancelPending) throw new Error('Paddle refund cancellation was not confirmed');
     } catch (error) {
       this.report({ environment: this.environment, operation }, error);
     }

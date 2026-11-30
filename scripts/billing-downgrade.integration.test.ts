@@ -43,6 +43,7 @@ test('schedules Solo once, retains paid Team and existing usage, and reconciles 
   const original = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (url: URL, options?: RequestInit) => {
     if (!(url instanceof URL) || url.hostname !== 'api.paddle.com') return original(url, options);
+    if (url.pathname === '/adjustments') return Response.json({ data: [] });
     if (url.pathname === '/transactions') return Response.json({ data: transactions });
     assert.equal(url.pathname, `/subscriptions/${subscription}`);
     if (options?.method === 'PATCH') {

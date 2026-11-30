@@ -48,6 +48,7 @@ test('verified renewal failure keeps paid access for seven days and completed re
     const url = new URL(input);
     assert.equal(url.origin, 'https://sandbox-api.paddle.com');
     assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${key}`);
+    if (url.pathname === '/adjustments') return Response.json({ data: [] });
     if (url.pathname === `/subscriptions/${subscriptionId}`) {
       return Response.json({ data: {
         id: subscriptionId, customer_id: customerId, status, items, scheduled_change: null,

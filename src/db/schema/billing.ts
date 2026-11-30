@@ -17,6 +17,7 @@ export const shopBilling = pgTable('shop_billing', {
   cancellationAt: timestamp('cancellation_at', { withTimezone: true }),
   renewalFailureId: text('renewal_failure_id'),
   renewalFailedAt: timestamp('renewal_failed_at', { withTimezone: true }),
+  refundCancelAt: timestamp('refund_cancel_at', { withTimezone: true }),
   reconcileAt: timestamp('reconcile_at', { withTimezone: true }),
   projectionVersion: integer('projection_version').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -98,6 +99,27 @@ export const paddleDowngrades = pgTable('paddle_downgrades', {
   environmentCheck: check('paddle_downgrades_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
   statusCheck: check('paddle_downgrades_status_check', sql`${t.status} in ('confirming', 'scheduled', 'failed', 'closed')`),
   boundaryCheck: check('paddle_downgrades_check', sql`${t.effectiveAt} > ${t.requestedAt}`),
+})).enableRLS();
+
+export const paddleAdjustments = pgTable('paddle_adjustments', {
+  environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
+  id: text('id').notNull(),
+  subscriptionId: text('subscription_id').notNull(),
+  customerId: text('customer_id').notNull(),
+  transactionId: text('transaction_id').notNull(),
+  action: text('action', {
+    enum: ['credit', 'refund', 'chargeback', 'chargeback_reverse', 'chargeback_warning', 'chargeback_warning_reverse', 'credit_reverse'],
+  }).notNull(),
+  adjustmentType: text('adjustment_type', { enum: ['full', 'partial'] }),
+  status: text('status', { enum: ['pending_approval', 'approved', 'rejected', 'reversed'] }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.environment, t.id] }),
+  environmentCheck: check('paddle_adjustments_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
+  actionCheck: check('paddle_adjustments_action_check', sql`${t.action} in ('credit', 'refund', 'chargeback', 'chargeback_reverse', 'chargeback_warning', 'chargeback_warning_reverse', 'credit_reverse')`),
+  typeCheck: check('paddle_adjustments_type_check', sql`${t.adjustmentType} is null or ${t.adjustmentType} in ('full', 'partial')`),
+  statusCheck: check('paddle_adjustments_status_check', sql`${t.status} in ('pending_approval', 'approved', 'rejected', 'reversed')`),
+  transactionIndex: index('paddle_adjustments_transaction_idx').on(t.environment, t.transactionId),
 })).enableRLS();
 
 export const receiptUsagePeriods = pgTable('receipt_usage_periods', {

@@ -42,6 +42,7 @@ test('requires a fresh owner quote, retains Solo after decline or lost response,
   t.mock.method(globalThis, 'fetch', async (url: URL, options?: RequestInit) => {
     if (!(url instanceof URL) || url.hostname !== 'api.paddle.com') return original(url, options);
     const response = (data: unknown) => Response.json({ data });
+    if (url.pathname === '/adjustments') return response([]);
     if (url.pathname === '/transactions') {
       if (url.searchParams.get('origin') === 'subscription_recurring') return response([]);
       assert.equal(url.searchParams.get('origin'), 'subscription_update');

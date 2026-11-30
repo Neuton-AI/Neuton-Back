@@ -21,6 +21,49 @@ export type PaddlePayment = {
 type RenewalFailure = { id: string; failedAt: Date };
 export type FailedRenewal = RenewalFailure & { plan: PaidPlan; period: BillingPeriod };
 type RenewalRecovery = { recorded: RenewalFailure | null; failures: FailedRenewal[] };
+export type PaddleAdjustment = {
+  transactionId: string;
+  action: 'credit' | 'refund' | 'chargeback' | 'chargeback_reverse' | 'chargeback_warning' | 'chargeback_warning_reverse' | 'credit_reverse';
+  type: 'full' | 'partial' | null;
+  status: 'pending_approval' | 'approved' | 'rejected' | 'reversed';
+};
+const entitlementEndingActions = new Set(['refund', 'chargeback']);
+
+export function revokedPaymentIds(adjustments: readonly PaddleAdjustment[]) {
+  const ids = new Set<string>();
+  for (const adjustment of adjustments) {
+    if (adjustment.status !== 'approved' || adjustment.type !== 'full') continue;
+    if (!entitlementEndingActions.has(adjustment.action)) continue;
+    ids.add(adjustment.transactionId);
+  }
+  return ids;
+}
+
+function periodCovers(payment: PaddlePayment, now: Date) {
+  return payment.period.startsAt <= now && now < payment.period.endsAt;
+}
+
+export function refundCancellationMode(
+  subscription: PaddleSubscription, previous: PaddlePayment | null, completed: readonly PaddlePayment[],
+  revoked: ReadonlySet<string>, now: Date,
+) {
+  if (subscription.status === 'canceled' || revoked.size === 0) return null;
+  const before = projectPaddlePlan(subscription, previous, [...completed], now);
+  if (!before.payment || !revoked.has(before.payment.id)) return null;
+  const adjustments: PaddleAdjustment[] = [...revoked].map((transactionId) => ({
+    transactionId, action: 'refund', type: 'full', status: 'approved',
+  }));
+  const after = projectPaddlePlan(subscription, previous, [...completed], now, undefined, adjustments);
+  if (after.payment && periodCovers(after.payment, now)) {
+    if (subscription.cancellationAt) return null;
+    return 'next_billing_period' as const;
+  }
+  const known = previous ? [previous, ...completed] : completed;
+  for (const payment of known) {
+    if (!revoked.has(payment.id) && payment.period.endsAt > now) return null;
+  }
+  return 'immediately' as const;
+}
 
 export function renewalGraceDeadline(failedAt: Date) {
   return new Date(failedAt.getTime() + 7 * 24 * 60 * 60_000);
@@ -41,13 +84,27 @@ function firstRenewalFailure(subscription: PaddleSubscription, previous: PaddleP
 }
 
 export function projectPaddlePlan(
-  subscription: PaddleSubscription, previous: PaddlePayment | null, completed: PaddlePayment[], now: Date, recovery?: RenewalRecovery,
+  subscription: PaddleSubscription, previous: PaddlePayment | null, completed: PaddlePayment[], now: Date,
+  recovery?: RenewalRecovery, adjustments: readonly PaddleAdjustment[] = [],
 ) {
-  let payment = previous;
+  const revoked = revokedPaymentIds(adjustments);
+  let payment = previous && !revoked.has(previous.id) ? previous : null;
   for (const candidate of completed) {
+    if (revoked.has(candidate.id)) continue;
     if (subscription.plan !== candidate.plan || candidate.period.startsAt > now
       || candidate.period.startsAt.getTime() !== subscription.period?.startsAt.getTime()) continue;
     if (!payment || candidate.period.startsAt > payment.period.startsAt) payment = candidate;
+  }
+  const known = previous ? [previous, ...completed] : completed;
+  let currentRevoked = false;
+  for (const candidate of known) {
+    if (revoked.has(candidate.id) && periodCovers(candidate, now)) currentRevoked = true;
+  }
+  if (!payment && currentRevoked) {
+    for (const candidate of known) {
+      if (revoked.has(candidate.id) || !periodCovers(candidate, now)) continue;
+      if (!payment || candidate.period.startsAt > payment.period.startsAt) payment = candidate;
+    }
   }
   const eligible = subscription.status === 'active' || subscription.status === 'past_due';
   const canceled = subscription.cancellationAt && subscription.cancellationAt <= now;

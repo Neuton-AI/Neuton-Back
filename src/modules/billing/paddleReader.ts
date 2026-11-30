@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { env } from '../../env.js';
 import { planForPaddlePrice } from './paddlePrices.js';
 import { paddleRequest, type PaddleEnvironment } from './paddleHttp.js';
-import type { FailedRenewal, PaddleSubscription } from './paddleEntitlement.js';
+import type { FailedRenewal, PaddleAdjustment, PaddleSubscription } from './paddleEntitlement.js';
 
 export type { PaddleEnvironment } from './paddleHttp.js';
 const apiKeys = { sandbox: env.PADDLE_SANDBOX_API_KEY, live: env.PADDLE_LIVE_API_KEY };
@@ -33,6 +33,16 @@ const failedTransaction = transaction.extend({
   collection_mode: z.literal('automatic'),
   payments: z.array(z.object({ status: z.string(), created_at: date })),
 });
+const adjustment = z.object({
+  id: z.string().regex(/^adj_[a-z0-9]{26}$/),
+  action: z.enum(['credit', 'refund', 'chargeback', 'chargeback_reverse', 'chargeback_warning', 'chargeback_warning_reverse', 'credit_reverse']),
+  type: z.enum(['full', 'partial']).nullable(),
+  transaction_id: paddleTransactionId,
+  subscription_id: paddleSubscriptionId.nullable(),
+  customer_id: paddleCustomerId,
+  status: z.enum(['pending_approval', 'approved', 'rejected', 'reversed']),
+  updated_at: date,
+});
 const subscription = z.object({
   id: paddleSubscriptionId,
   customer_id: paddleCustomerId,
@@ -43,6 +53,28 @@ const subscription = z.object({
   custom_data: z.record(z.string(), z.unknown()).nullable().optional(),
   next_billed_at: date.nullable().optional(),
 });
+
+export type PaddleAdjustmentRecord = PaddleAdjustment & {
+  id: string;
+  subscriptionId: string;
+  customerId: string;
+  updatedAt: Date;
+};
+
+function readSubscription(environment: PaddleEnvironment, result: z.infer<typeof subscription>): PaddleSubscription {
+  const priceId = singlePrice(result.items);
+  return {
+    id: result.id,
+    customerId: result.customer_id,
+    status: result.status,
+    plan: planForPaddlePrice(environment, priceId),
+    priceId,
+    downgradeReference: result.custom_data?.neuton_downgrade,
+    nextBilledAt: result.next_billed_at,
+    period: result.current_billing_period,
+    cancellationAt: result.scheduled_change?.action === 'cancel' ? result.scheduled_change.effective_at : null,
+  };
+}
 
 export function createPaddleReader(environment: PaddleEnvironment, key: string) {
   const get = paddleRequest(environment, key);
@@ -56,18 +88,41 @@ export function createPaddleReader(environment: PaddleEnvironment, key: string) 
     async getSubscription(id: string): Promise<PaddleSubscription> {
       const result = z.object({ data: subscription }).parse(await get(`/subscriptions/${paddleSubscriptionId.parse(id)}`)).data;
       if (result.id !== id) throw new Error('Paddle returned a different subscription');
-      const priceId = singlePrice(result.items);
-      return {
-        id: result.id,
-        customerId: result.customer_id,
-        status: result.status,
-        plan: planForPaddlePrice(environment, priceId),
-        priceId,
-        downgradeReference: result.custom_data?.neuton_downgrade,
-        nextBilledAt: result.next_billed_at,
-        period: result.current_billing_period,
-        cancellationAt: result.scheduled_change?.action === 'cancel' ? result.scheduled_change.effective_at : null,
-      };
+      return readSubscription(environment, result);
+    },
+    async cancelSubscription(id: string, effectiveFrom: 'immediately' | 'next_billing_period') {
+      const subscriptionId = paddleSubscriptionId.parse(id);
+      const result = z.object({ data: subscription }).parse(await get(
+        `/subscriptions/${subscriptionId}/cancel`, 'POST', { effective_from: effectiveFrom },
+      )).data;
+      if (result.id !== subscriptionId) throw new Error('Paddle returned a different subscription');
+      return readSubscription(environment, result);
+    },
+    async listAdjustments(subscriptionId: string, customer: string): Promise<PaddleAdjustmentRecord[]> {
+      const filter = new URLSearchParams({
+        subscription_id: paddleSubscriptionId.parse(subscriptionId), order_by: 'id[DESC]', per_page: '50',
+      });
+      const page = z.object({
+        data: z.array(z.unknown()),
+        meta: z.object({ pagination: z.object({ has_more: z.boolean() }).partial() }).partial().optional(),
+      }).parse(await get(`/adjustments?${filter}`));
+      if (page.meta?.pagination?.has_more) throw new Error('Paddle adjustment page is incomplete');
+      return page.data.flatMap((row) => {
+        const parsed = adjustment.safeParse(row);
+        if (!parsed.success) {
+          const id = z.object({ id: z.string() }).safeParse(row);
+          if (id.success && id.data.id.startsWith('adj_')) throw new Error('Paddle adjustment could not be read');
+          return [];
+        }
+        const value = parsed.data;
+        const relatedSubscription = value.subscription_id;
+        if (relatedSubscription !== subscriptionId || value.customer_id !== customer) return [];
+        return [{
+          id: value.id, transactionId: value.transaction_id, subscriptionId: relatedSubscription,
+          customerId: value.customer_id, action: value.action, type: value.type, status: value.status,
+          updatedAt: value.updated_at,
+        }];
+      });
     },
     async listRenewals(subscriptionId: string, customer: string) {
       const filter = new URLSearchParams({

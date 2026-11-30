@@ -47,6 +47,8 @@ test('billing worker recovers a missed checkout, fences stale state, and applies
     getSubscription: async () => subscription,
     listRenewals: async () => payments,
     listRenewalFailures: async () => [],
+    listAdjustments: async () => [],
+    cancelSubscription: async () => subscription,
   };
   const errors: unknown[] = [];
   const startWorker = () => new PaddleBillingWorker(db, 'sandbox', reader, (_context, error) => errors.push(error), () => now);
