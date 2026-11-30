@@ -10,6 +10,7 @@ import { PaddleWebhookController } from './paddleWebhook.controller.js';
 import { readShopUsage } from './usage.persistence.js';
 import { CheckoutService, configuredCheckout, readCheckoutOptions } from './checkout.js';
 import { openPortal, readPortalOptions } from './portal.js';
+import { readUpgradeOptions, UpgradeService } from './upgrade.js';
 
 const checkoutRequest = z.object({
   plan: z.enum(['solo', 'team']),
@@ -31,11 +32,13 @@ class BillingController {
   @Header('Cache-Control', 'no-store')
   async usage(@CurrentActor() actor: ActorContext) {
     return db.transaction(async (transaction) => {
-      const usage = await readShopUsage(transaction, actor.shop.id, new Date());
+      const now = new Date();
+      const usage = await readShopUsage(transaction, actor.shop.id, now);
       const canManageBilling = actor.role === 'owner';
       const checkout = canManageBilling ? await readCheckoutOptions(transaction, actor.shop.id, configuredCheckout()) : undefined;
       const portal = canManageBilling ? await readPortalOptions(transaction, actor.shop.id) : undefined;
-      return { ...usage, canManageBilling, ...(checkout ? { checkout } : {}), ...(portal ? { portal } : {}) };
+      const upgrade = canManageBilling ? await readUpgradeOptions(transaction, actor.shop.id, now) : undefined;
+      return { ...usage, canManageBilling, ...(checkout ? { checkout } : {}), ...(portal ? { portal } : {}), ...(upgrade ? { upgrade } : {}) };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
@@ -62,6 +65,21 @@ class BillingController {
   async portal(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
     const { destination } = z.object({ destination: z.enum(['overview', 'payment']).default('overview') }).strict().parse(body);
     return openPortal(db, actor, destination);
+  }
+
+  @Post('upgrade/preview')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async previewUpgrade(@CurrentActor() actor: ActorContext) {
+    return new UpgradeService(db).preview(actor);
+  }
+
+  @Post('upgrade')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async confirmUpgrade(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
+    const { id } = z.object({ id: z.string().uuid() }).strict().parse(body);
+    return new UpgradeService(db).confirm(actor, id);
   }
 }
 

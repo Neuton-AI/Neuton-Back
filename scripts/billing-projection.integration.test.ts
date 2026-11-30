@@ -112,7 +112,7 @@ test('billing worker recovers a missed checkout, fences stale state, and applies
     assert.equal(billing?.paymentId, renewalId);
     assert.equal((await readShopUsage(db, shopId, renewal.endsAt)).plan, 'free');
 
-    const earlier = await prepareSubscription(reader, billing!);
+    const earlier = await prepareSubscription(db, reader, billing!);
     subscription = { ...subscription, status: 'canceled', period: null };
     await deliver('subscription.canceled', { id: subscriptionId });
     await assert.rejects(db.transaction((transaction) => earlier!(transaction, now)), /Shop billing changed/);

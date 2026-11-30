@@ -1,15 +1,18 @@
 import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
-import { paddleCheckoutIntents, shopBilling } from '../../db/schema/billing.js';
+import { paddleCheckoutIntents, paddleUpgrades, shopBilling } from '../../db/schema/billing.js';
 import type { DatabaseTransaction } from '../../db/types.js';
 import { lockShopQuota } from './quota.persistence.js';
 import { projectPaddlePlan, type PaddlePayment, type PaddleSubscription } from './paddleEntitlement.js';
 import { planForPaddlePrice } from './paddlePrices.js';
 import type { PaddleEnvironment, PaddleReader } from './paddleReader.js';
+import { sameBillingPeriod } from './paddleUpgradeApi.js';
+import { configuredUpgradeApi, upgradeScope, type Upgrade } from './upgrade.js';
 
 type Billing = typeof shopBilling.$inferSelect;
 export type CheckoutIntent = typeof paddleCheckoutIntents.$inferSelect;
 export type Projection = (transaction: DatabaseTransaction, now: Date) => Promise<void>;
+type UpgradeResult = { change: Upgrade; payment?: PaddlePayment; status?: 'completed' | 'declined' | 'failed' };
 
 const pollInterval = 5 * 60_000;
 export const nextPaddleRead = (now: Date) => new Date(now.getTime() + pollInterval);
@@ -28,6 +31,7 @@ async function readRenewals(reader: PaddleReader, subscription: PaddleSubscripti
 function prepareWrite(
   shopId: string, environment: PaddleEnvironment, billing: Billing | undefined,
   subscription: PaddleSubscription, payment: PaddlePayment | null, renewals: PaddlePayment[], intent?: CheckoutIntent,
+  upgrade?: UpgradeResult,
 ): Projection {
   return async (transaction, now) => {
     await lockShopQuota(transaction, shopId);
@@ -47,8 +51,23 @@ function prepareWrite(
     )).limit(1);
     if (otherShop) return;
 
-    const state = projectPaddlePlan(subscription, payment, renewals, now);
-    const regularRead = nextPaddleRead(now);
+    let effectivePayment = payment;
+    let upgradePending = false;
+    if (upgrade) {
+      const [change] = await transaction.select().from(paddleUpgrades).where(eq(paddleUpgrades.shopId, shopId));
+      if (change?.id === upgrade.change.id && change.status === 'confirming') {
+        if (upgrade.payment) effectivePayment = upgrade.payment;
+        if (upgrade.status) {
+          await transaction.update(paddleUpgrades).set({ status: upgrade.status }).where(and(
+            eq(paddleUpgrades.shopId, shopId), eq(paddleUpgrades.id, change.id), eq(paddleUpgrades.status, 'confirming'),
+          ));
+        } else {
+          upgradePending = true;
+        }
+      }
+    }
+    const state = projectPaddlePlan(subscription, effectivePayment, renewals, now);
+    const regularRead = upgradePending ? new Date(now.getTime() + 15_000) : nextPaddleRead(now);
     const reconcileAt = state.accessUntil && state.accessUntil > now && state.accessUntil < regularRead
       ? state.accessUntil : regularRead;
     const values = {
@@ -99,10 +118,30 @@ export async function prepareCheckout(db: Database, reader: PaddleReader, intent
     { id: purchase.id, plan, period: purchase.billing_period }, renewals, intent);
 }
 
-export async function prepareSubscription(reader: PaddleReader, billing: Billing): Promise<Projection | undefined> {
+async function readUpgrade(database: Database, billing: Billing, subscription: PaddleSubscription): Promise<UpgradeResult | undefined> {
+  const [change] = await database.select().from(paddleUpgrades).where(and(
+    eq(paddleUpgrades.shopId, billing.shopId), eq(paddleUpgrades.status, 'confirming'),
+  ));
+  if (!change || change.environment !== billing.environment || change.customerId !== subscription.customerId
+    || change.subscriptionId !== subscription.id) return;
+  if (subscription.status === 'canceled') return { change, status: 'failed' };
+  const api = configuredUpgradeApi(change.environment);
+  if (!api) return { change };
+  const scope = upgradeScope(change);
+  const transaction = await api.findPayment(scope);
+  if (transaction?.status === 'canceled') return { change, status: 'declined' };
+  if (transaction?.status !== 'completed') return { change };
+  // The upgrade covers the existing paid period. Never replace a later confirmed renewal with the proration.
+  if (!subscription.period || !sameBillingPeriod(subscription.period, scope.period)) return { change, status: 'completed' };
+  if (subscription.plan !== 'team') return { change };
+  return { change, status: 'completed', payment: { id: transaction.id, plan: 'team', period: scope.period } };
+}
+
+export async function prepareSubscription(database: Database, reader: PaddleReader, billing: Billing): Promise<Projection | undefined> {
   if (!billing.subscriptionId || !billing.environment || billing.providerStatus === 'canceled') return;
   const subscription = await reader.getSubscription(billing.subscriptionId);
   if (billing.customerId !== subscription.customerId) throw new Error('Paddle subscription customer changed');
   const renewals = await readRenewals(reader, subscription);
-  return prepareWrite(billing.shopId, billing.environment, billing, subscription, recordedPayment(billing), renewals);
+  const upgrade = await readUpgrade(database, billing, subscription);
+  return prepareWrite(billing.shopId, billing.environment, billing, subscription, recordedPayment(billing), renewals, undefined, upgrade);
 }

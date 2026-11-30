@@ -35,11 +35,11 @@ export class PaddleBillingWorker {
     const subscriptionId = paddleSubscriptionId.safeParse(
       eventType.startsWith('subscription.') ? payload.id : payload.subscription_id,
     );
-    if (!subscriptionId.success || (!eventType.startsWith('subscription.') && eventType !== 'transaction.completed')) return;
+    if (!subscriptionId.success || (!eventType.startsWith('subscription.') && !['transaction.completed', 'transaction.canceled'].includes(eventType))) return;
     const [billing] = await this.db.select().from(shopBilling).where(and(
       eq(shopBilling.environment, environment), eq(shopBilling.subscriptionId, subscriptionId.data),
     ));
-    if (billing) return prepareSubscription(this.reader, billing);
+    if (billing) return prepareSubscription(this.db, this.reader, billing);
   }
 
   async processEvent() {
@@ -91,7 +91,7 @@ export class PaddleBillingWorker {
     for (const { shopId } of subscriptions) {
       const [claimed] = await this.db.update(shopBilling).set({ reconcileAt: nextPaddleRead(now) })
         .where(and(dueSubscriptions, eq(shopBilling.shopId, shopId))).returning();
-      if (claimed) await this.reconcile('subscription', () => prepareSubscription(this.reader, claimed));
+      if (claimed) await this.reconcile('subscription', () => prepareSubscription(this.db, this.reader, claimed));
     }
   }
 

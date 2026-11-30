@@ -9,7 +9,7 @@ export const paddleTransactionId = z.string().regex(/^txn_[a-z0-9]{26}$/);
 export const paddleSubscriptionId = z.string().regex(/^sub_[a-z0-9]{26}$/);
 export const paddleCustomerId = z.string().regex(/^ctm_[a-z0-9]{26}$/);
 const date = z.string().datetime({ offset: true }).transform((value) => new Date(value));
-const period = z.object({ starts_at: date, ends_at: date })
+export const paddleBillingPeriod = z.object({ starts_at: date, ends_at: date })
   .refine(({ starts_at, ends_at }) => ends_at > starts_at)
   .transform(({ starts_at, ends_at }) => ({ startsAt: starts_at, endsAt: ends_at }));
 const items = z.array(z.object({ price: z.object({ id: z.string() }), quantity: z.number().int() }));
@@ -25,14 +25,14 @@ const transaction = z.object({
   status: z.enum(['draft', 'ready', 'billed', 'paid', 'completed', 'canceled', 'past_due']),
   origin: z.string(),
   items,
-  billing_period: period.nullable(),
+  billing_period: paddleBillingPeriod.nullable(),
 });
 const subscription = z.object({
   id: paddleSubscriptionId,
   customer_id: paddleCustomerId,
   status: z.enum(['active', 'past_due', 'canceled', 'paused', 'trialing']),
   items,
-  current_billing_period: period.nullable(),
+  current_billing_period: paddleBillingPeriod.nullable(),
   scheduled_change: z.object({ action: z.string(), effective_at: date }).nullable(),
 });
 

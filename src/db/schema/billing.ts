@@ -53,6 +53,31 @@ export const paddleCheckoutIntents = pgTable('paddle_checkout_intents', {
     .where(sql`${t.closedAt} is null and (${t.transactionId} is not null or ${t.createAttemptedAt} is not null)`),
 })).enableRLS();
 
+export const paddleUpgrades = pgTable('paddle_upgrades', {
+  shopId: uuid('shop_id').primaryKey().references(() => shops.id, { onDelete: 'cascade' }),
+  id: uuid('id').notNull(),
+  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
+  customerId: text('customer_id').notNull(),
+  subscriptionId: text('subscription_id').notNull(),
+  soloPriceId: text('solo_price_id').notNull(),
+  teamPriceId: text('team_price_id').notNull(),
+  periodStart: timestamp('period_start', { withTimezone: true }).notNull(),
+  periodEnd: timestamp('period_end', { withTimezone: true }).notNull(),
+  dueNow: integer('due_now').notNull(),
+  nextTotal: integer('next_total').notNull(),
+  recurringTotal: integer('recurring_total').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  status: text('status', { enum: ['quoted', 'confirming', 'declined', 'failed', 'completed'] }).notNull(),
+}, (t) => ({
+  environmentCheck: check('paddle_upgrades_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
+  periodCheck: check('paddle_upgrades_check', sql`${t.periodEnd} > ${t.periodStart}`),
+  dueNowCheck: check('paddle_upgrades_due_now_check', sql`${t.dueNow} > 0`),
+  nextTotalCheck: check('paddle_upgrades_next_total_check', sql`${t.nextTotal} >= 0`),
+  recurringTotalCheck: check('paddle_upgrades_recurring_total_check', sql`${t.recurringTotal} >= 0`),
+  statusCheck: check('paddle_upgrades_status_check', sql`${t.status} in ('quoted', 'confirming', 'declined', 'failed', 'completed')`),
+})).enableRLS();
+
 export const receiptUsagePeriods = pgTable('receipt_usage_periods', {
   shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
