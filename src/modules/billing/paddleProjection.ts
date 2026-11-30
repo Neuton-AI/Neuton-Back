@@ -8,6 +8,7 @@ import { planForPaddlePrice } from './paddlePrices.js';
 import type { PaddleEnvironment, PaddleReader } from './paddleReader.js';
 import { sameBillingPeriod } from './paddleUpgradeApi.js';
 import { configuredUpgradeApi, upgradeScope, type Upgrade } from './upgrade.js';
+import { reconcileDowngrade } from './downgrade.js';
 
 type Billing = typeof shopBilling.$inferSelect;
 export type CheckoutIntent = typeof paddleCheckoutIntents.$inferSelect;
@@ -67,7 +68,8 @@ function prepareWrite(
       }
     }
     const state = projectPaddlePlan(subscription, effectivePayment, renewals, now);
-    const regularRead = upgradePending ? new Date(now.getTime() + 15_000) : nextPaddleRead(now);
+    const downgradePending = !intent && current ? await reconcileDowngrade(transaction, current, subscription, state.payment, now) : false;
+    const regularRead = upgradePending || downgradePending ? new Date(now.getTime() + 15_000) : nextPaddleRead(now);
     const reconcileAt = state.accessUntil && state.accessUntil > now && state.accessUntil < regularRead
       ? state.accessUntil : regularRead;
     const values = {

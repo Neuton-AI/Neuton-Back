@@ -7,6 +7,9 @@ export type PaddleSubscription = {
   customerId: string;
   status: 'active' | 'past_due' | 'canceled' | 'paused' | 'trialing';
   plan: PaidPlan | undefined;
+  priceId?: string;
+  downgradeReference?: unknown;
+  nextBilledAt?: Date | null;
   period: BillingPeriod | null;
   cancellationAt: Date | null;
 };

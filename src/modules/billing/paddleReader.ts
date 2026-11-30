@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { env } from '../../env.js';
 import { planForPaddlePrice } from './paddlePrices.js';
 import { paddleRequest, type PaddleEnvironment } from './paddleHttp.js';
+import type { PaddleSubscription } from './paddleEntitlement.js';
 
 export type { PaddleEnvironment } from './paddleHttp.js';
 const apiKeys = { sandbox: env.PADDLE_SANDBOX_API_KEY, live: env.PADDLE_LIVE_API_KEY };
@@ -34,6 +35,8 @@ const subscription = z.object({
   items,
   current_billing_period: paddleBillingPeriod.nullable(),
   scheduled_change: z.object({ action: z.string(), effective_at: date }).nullable(),
+  custom_data: z.record(z.string(), z.unknown()).nullable().optional(),
+  next_billed_at: date.nullable().optional(),
 });
 
 export function createPaddleReader(environment: PaddleEnvironment, key: string) {
@@ -45,14 +48,18 @@ export function createPaddleReader(environment: PaddleEnvironment, key: string) 
       if (result.id !== id) throw new Error('Paddle returned a different transaction');
       return { ...result, priceId: singlePrice(result.items) };
     },
-    async getSubscription(id: string) {
+    async getSubscription(id: string): Promise<PaddleSubscription> {
       const result = z.object({ data: subscription }).parse(await get(`/subscriptions/${paddleSubscriptionId.parse(id)}`)).data;
       if (result.id !== id) throw new Error('Paddle returned a different subscription');
+      const priceId = singlePrice(result.items);
       return {
         id: result.id,
         customerId: result.customer_id,
         status: result.status,
-        plan: planForPaddlePrice(environment, singlePrice(result.items)),
+        plan: planForPaddlePrice(environment, priceId),
+        priceId,
+        downgradeReference: result.custom_data?.neuton_downgrade,
+        nextBilledAt: result.next_billed_at,
         period: result.current_billing_period,
         cancellationAt: result.scheduled_change?.action === 'cancel' ? result.scheduled_change.effective_at : null,
       };

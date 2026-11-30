@@ -78,6 +78,23 @@ export const paddleUpgrades = pgTable('paddle_upgrades', {
   statusCheck: check('paddle_upgrades_status_check', sql`${t.status} in ('quoted', 'confirming', 'declined', 'failed', 'completed')`),
 })).enableRLS();
 
+export const paddleDowngrades = pgTable('paddle_downgrades', {
+  shopId: uuid('shop_id').primaryKey().references(() => shops.id, { onDelete: 'cascade' }),
+  id: uuid('id').notNull(),
+  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
+  subscriptionId: text('subscription_id').notNull(),
+  customerId: text('customer_id').notNull(),
+  soloPriceId: text('solo_price_id').notNull(),
+  effectiveAt: timestamp('effective_at', { withTimezone: true }).notNull(),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
+  status: text('status', { enum: ['confirming', 'scheduled', 'failed', 'closed'] }).notNull(),
+}, (t) => ({
+  environmentCheck: check('paddle_downgrades_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
+  statusCheck: check('paddle_downgrades_status_check', sql`${t.status} in ('confirming', 'scheduled', 'failed', 'closed')`),
+  boundaryCheck: check('paddle_downgrades_check', sql`${t.effectiveAt} > ${t.requestedAt}`),
+})).enableRLS();
+
 export const receiptUsagePeriods = pgTable('receipt_usage_periods', {
   shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),

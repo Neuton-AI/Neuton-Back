@@ -8,7 +8,7 @@ const customData = z.record(z.string(), z.unknown()).nullable();
 const sourceSubscription = z.object({
   id: paddleSubscriptionId, customer_id: paddleCustomerId, status: z.string(), collection_mode: z.string(),
   currency_code: z.string(), items, current_billing_period: paddleBillingPeriod.nullable(),
-  scheduled_change: z.unknown(), custom_data: customData,
+  scheduled_change: z.unknown(), custom_data: customData, next_billed_at: z.string().optional().nullable(),
 });
 const money = z.string().regex(/^\d{1,9}$/).transform(Number);
 const totals = z.object({ grand_total: money, balance: money, currency_code: z.literal('USD') });
@@ -60,11 +60,22 @@ export function createPaddleUpgradeApi(environment: PaddleEnvironment, key: stri
   const request = paddleRequest(environment, key);
   const mutate = paddleRequest(environment, key, 30_000);
   const path = (id: string) => `/subscriptions/${paddleSubscriptionId.parse(id)}`;
+  function parseSource(value: unknown, id: string) {
+    const result = z.object({ data: sourceSubscription }).parse(value).data;
+    if (result.id !== id) throw new Error('Paddle returned a different subscription');
+    return result;
+  }
   return {
     async source(id: string) {
-      const result = z.object({ data: sourceSubscription }).parse(await request(path(id))).data;
-      if (result.id !== id) throw new Error('Paddle returned a different subscription');
-      return result;
+      return parseSource(await request(path(id)), id);
+    },
+    async scheduleSolo(id: string, solo: string, reference: string, metadata: z.infer<typeof customData>) {
+      const result = await mutate(path(id), 'PATCH', {
+        items: [{ price_id: solo, quantity: 1 }],
+        proration_billing_mode: 'do_not_bill',
+        custom_data: { ...metadata, neuton_downgrade: reference },
+      });
+      return parseSource(result, id);
     },
     async preview(scope: UpgradeScope, payload: Payload) {
       const { data } = z.object({ data: preview }).parse(await request(path(scope.subscriptionId) + '/preview', 'PATCH', payload));

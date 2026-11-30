@@ -11,6 +11,7 @@ import { readShopUsage } from './usage.persistence.js';
 import { CheckoutService, configuredCheckout, readCheckoutOptions } from './checkout.js';
 import { openPortal, readPortalOptions } from './portal.js';
 import { readUpgradeOptions, UpgradeService } from './upgrade.js';
+import { readDowngradeOptions, scheduleDowngrade } from './downgrade.js';
 
 const checkoutRequest = z.object({
   plan: z.enum(['solo', 'team']),
@@ -38,7 +39,9 @@ class BillingController {
       const checkout = canManageBilling ? await readCheckoutOptions(transaction, actor.shop.id, configuredCheckout()) : undefined;
       const portal = canManageBilling ? await readPortalOptions(transaction, actor.shop.id) : undefined;
       const upgrade = canManageBilling ? await readUpgradeOptions(transaction, actor.shop.id, now) : undefined;
-      return { ...usage, canManageBilling, ...(checkout ? { checkout } : {}), ...(portal ? { portal } : {}), ...(upgrade ? { upgrade } : {}) };
+      const downgrade = canManageBilling ? await readDowngradeOptions(transaction, actor.shop.id, now) : undefined;
+      return { ...usage, canManageBilling, ...(checkout ? { checkout } : {}), ...(portal ? { portal } : {}),
+        ...(upgrade ? { upgrade } : {}), ...(downgrade ? { downgrade } : {}) };
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
@@ -80,6 +83,14 @@ class BillingController {
   async confirmUpgrade(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
     const { id } = z.object({ id: z.string().uuid() }).strict().parse(body);
     return new UpgradeService(db).confirm(actor, id);
+  }
+
+  @Post('downgrade')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async scheduleSolo(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
+    const { effectiveAt } = z.object({ effectiveAt: z.string().datetime() }).strict().parse(body);
+    return scheduleDowngrade(db, actor, new Date(effectiveAt));
   }
 }
 

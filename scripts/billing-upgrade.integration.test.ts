@@ -78,7 +78,9 @@ test('requires a fresh owner quote, retains Solo after decline or lost response,
   });
 
   const app = await buildApp({ logger: false });
+  const workerLock = await sql.reserve();
   try {
+    await workerLock`select pg_advisory_lock(hashtext('test:paddle-live-reconciliation'))`;
     const api = request(app.getHttpServer());
     const proof = await api.post('/api/v1/auth/csrf').set('Origin', origin).expect(200);
     const [context] = proof.headers['set-cookie'] as unknown as string[];
@@ -146,6 +148,9 @@ test('requires a fresh owner quote, retains Solo after decline or lost response,
     assert.deepEqual(errors, []);
   } finally {
     await app.close();
+    await sql`delete from shops where id in (${shop}, ${otherShop})`;
+    await workerLock`select pg_advisory_unlock(hashtext('test:paddle-live-reconciliation'))`;
+    workerLock.release();
     await sql.end();
   }
 });

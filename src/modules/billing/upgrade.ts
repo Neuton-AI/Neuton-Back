@@ -59,12 +59,12 @@ export async function readUpgradeOptions(store: Store, shopId: string, now: Date
   return { available, status: status === 'declined' ? status : 'idle' as const };
 }
 
-async function lockOwner(transaction: DatabaseTransaction, actor: ActorContext) {
+export async function lockBillingOwner(transaction: DatabaseTransaction, actor: ActorContext) {
   await lockShopQuota(transaction, actor.shop.id);
   const [member] = await transaction.select({ role: shopMembers.role }).from(shopMembers).where(and(
     eq(shopMembers.shopId, actor.shop.id), eq(shopMembers.userId, actor.user.id),
   )).for('share');
-  if (member?.role !== 'owner') throw forbidden('Only a shop owner can upgrade the plan');
+  if (member?.role !== 'owner') throw forbidden('Only a shop owner can change the plan');
 }
 
 function sameOffer(quoted: Upgrade, current: NonNullable<ReturnType<typeof offer>> | undefined) {
@@ -108,7 +108,7 @@ export class UpgradeService {
     const { quote } = await getProviderQuote(current.api, draft);
     const expiresAt = new Date(Date.now() + quoteLifetime);
     await this.database.transaction(async (transaction) => {
-      await lockOwner(transaction, actor);
+      await lockBillingOwner(transaction, actor);
       const { billing, change } = await billingRows(transaction, actor.shop.id);
       if (!sameOffer(draft, offer(billing, new Date())) || change?.status === 'confirming') throw conflict();
       const values = { ...draft, ...quote, expiresAt };
@@ -137,7 +137,7 @@ export class UpgradeService {
     }
 
     const status = await this.database.transaction(async (transaction) => {
-      await lockOwner(transaction, actor);
+      await lockBillingOwner(transaction, actor);
       const { billing, change: latest } = await billingRows(transaction, actor.shop.id);
       const now = new Date();
       if (latest?.id !== id || latest.ownerId !== actor.user.id) throw conflict();
