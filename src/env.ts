@@ -170,6 +170,10 @@ const envSchema = z.object({
   /** Allow the queue to be used when Redis is unreachable (dev convenience). */
   QUEUE_OPTIONAL: boolish.default(false),
   BILLING_QUOTAS_ENABLED: boolish.default(false),
+  BILLING_CHECKOUT_ENABLED: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    boolish.default(true),
+  ),
   PADDLE_SANDBOX_SOLO_PRICE_ID: paddlePriceId,
   PADDLE_SANDBOX_TEAM_PRICE_ID: paddlePriceId,
   PADDLE_LIVE_SOLO_PRICE_ID: paddlePriceId,

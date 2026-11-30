@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Job, Worker, UnrecoverableError } from 'bullmq';
 import { db, sql as sqlClient } from './db/client.js';
@@ -14,6 +15,7 @@ import {
   CircuitOpenError,
 } from './lib/circuitBreaker.js';
 import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
+import { reportBillingSignals } from './modules/billing/billingSignals.js';
 import { deferQueuedUploadExpiry, findExpiredQueuedUploads, releaseAbandonedUploads } from './modules/billing/quota.persistence.js';
 import { configuredPaddleReaders } from './modules/billing/paddleReader.js';
 import { PaddleBillingWorker } from './modules/billing/paddleWorker.js';
@@ -194,6 +196,7 @@ function startWorker(): void {
   const expireHolds = () => {
     sweep ??= releaseAbandonedUploads(db).then(async (released) => {
       if (released.length) workerLogger.info({ count: released.length }, 'abandoned upload holds released');
+      await reportBillingSignals(db, workerLogger.child({ entryPoint: 'scheduler', requestId: randomUUID() }));
       await recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
         const job = await Job.fromId<MediaJobData>(worker, id);
         return job ? job.getState() : 'unknown';

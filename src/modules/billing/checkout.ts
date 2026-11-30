@@ -17,6 +17,12 @@ type Purchase = Awaited<ReturnType<PaddleCheckoutApi['getPurchase']>>;
 type Config = { environment: PaddleEnvironment; clientToken: string; api: PaddleCheckoutApi };
 type Store = Pick<Database, 'select' | 'update'>;
 const configuredEnvironment = env.PADDLE_CHECKOUT_ENVIRONMENT;
+
+export function checkoutPurchasesEnabled() {
+  const setting = process.env.BILLING_CHECKOUT_ENABLED;
+  if (typeof setting !== 'string' || setting.trim() === '') return true;
+  return ['1', 'true', 'yes', 'on'].includes(setting.trim().toLowerCase());
+}
 const credentials = {
   sandbox: { key: env.PADDLE_SANDBOX_API_KEY, clientToken: env.PADDLE_SANDBOX_CLIENT_TOKEN },
   live: { key: env.PADDLE_LIVE_API_KEY, clientToken: env.PADDLE_LIVE_CLIENT_TOKEN },
@@ -50,7 +56,8 @@ export async function readCheckoutOptions(database: Store, shopId: string, confi
   const { billing, intent } = await checkoutRows(database, shopId);
   const environmentMatches = config && (!billing?.environment || billing.environment === config.environment)
     && (!intent || intent.environment === config.environment);
-  const availablePlans = environmentMatches && !existingSubscription(billing)
+  const purchasesOpen = checkoutPurchasesEnabled();
+  const availablePlans = purchasesOpen && environmentMatches && !existingSubscription(billing)
     ? (['solo', 'team'] as const).filter((plan) => paddlePriceForPlan(config.environment, plan)) : [];
   const plan = intent && planForPaddlePrice(intent.environment, intent.priceId);
   return {
@@ -100,6 +107,9 @@ export class CheckoutService {
 
   async begin(actor: ActorContext, plan: PaidPlan, billingEmail?: string, verifyOnly = false) {
     if (actor.role !== 'owner') throw forbidden('Only a shop owner can start checkout');
+    if (!checkoutPurchasesEnabled()) {
+      throw new AppError(503, 'BILLING_CHECKOUT_UNAVAILABLE', 'Checkout is temporarily unavailable.');
+    }
     const { database, config } = this;
     const priceId = paddlePriceForPlan(config.environment, plan);
     if (!priceId) throw new AppError(503, 'BILLING_CHECKOUT_UNAVAILABLE', 'Checkout is temporarily unavailable.');

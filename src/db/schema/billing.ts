@@ -172,3 +172,10 @@ export const paddleEventInbox = pgTable('paddle_event_inbox', {
   leaseCheck: check('paddle_event_inbox_lease', sql`(${t.leaseToken} is null) = (${t.leaseUntil} is null)`),
   due: index('paddle_event_inbox_due_idx').on(t.environment, t.availableAt, t.receivedAt).where(sql`${t.processedAt} is null`),
 })).enableRLS();
+
+export const billingRollout = pgTable('billing_rollout', {
+  id: boolean('id').primaryKey().default(true),
+  receiptMeteringStartsAt: timestamp('receipt_metering_starts_at', { withTimezone: true }).notNull(),
+}, (t) => ({
+  singleton: check('billing_rollout_singleton', sql`${t.id}`),
+}));
