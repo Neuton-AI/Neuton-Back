@@ -49,7 +49,9 @@ type UsageCounts = {
 export async function readShopUsage(database: Queryable, shopId: string, now: Date) {
   const period = await receiptPeriod(database, shopId, now);
   const [counts] = await database.execute<UsageCounts>(sql`
-    SELECT coalesce((SELECT plan FROM shop_billing WHERE shop_id = ${shopId}), 'free') AS "plan",
+    SELECT coalesce((SELECT CASE
+        WHEN access_until <= ${now.toISOString()}::timestamptz THEN 'free' ELSE plan END
+      FROM shop_billing WHERE shop_id = ${shopId}), 'free') AS "plan",
       (SELECT count(*)::int FROM recipes WHERE shop_id = ${shopId}
         AND is_active AND (storage_path IS NULL OR status IN ('verified', 'unverified'))) AS "savedRecipes",
       (count(*) FILTER (WHERE kind = 'recipe' AND lease_until IS NOT NULL))::int AS "reservedRecipes",

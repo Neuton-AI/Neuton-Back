@@ -15,6 +15,8 @@ import {
 } from './lib/circuitBreaker.js';
 import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
 import { deferQueuedUploadExpiry, findExpiredQueuedUploads, releaseAbandonedUploads } from './modules/billing/quota.persistence.js';
+import { configuredPaddleReaders } from './modules/billing/paddleReader.js';
+import { PaddleBillingWorker } from './modules/billing/paddleWorker.js';
 import {
   DocumentProcessingService,
   defaultWorkerDeps,
@@ -203,17 +205,37 @@ function startWorker(): void {
   const sweepTimer = setInterval(expireHolds, 60_000);
   sweepTimer.unref();
 
+  const billingWorkers = configuredPaddleReaders().map(({ environment, reader }) =>
+    new PaddleBillingWorker(db, environment, reader, (context, error) => {
+      workerLogger.warn({ ...context, errorType: error instanceof Error ? error.name : typeof error }, 'Paddle billing read will retry');
+    }));
+  let billingRun: Promise<void> | undefined;
+  const syncBilling = () => {
+    billingRun ??= Promise.allSettled(billingWorkers.map(async (billing) => {
+      for (let count = 0; count < 10 && await billing.processEvent(); count++) {
+        if (stopping) return;
+      }
+      if (!stopping) await billing.reconcileDue();
+    })).then((results) => {
+      if (results.some(({ status }) => status === 'rejected')) workerLogger.error('Paddle billing sweep failed');
+    }).finally(() => { billingRun = undefined; });
+  };
   let stopping = false;
+  const billingTimer = billingWorkers.length ? setInterval(syncBilling, 5000) : undefined;
+  billingTimer?.unref();
+  if (billingTimer) syncBilling();
   const shutdown = async (signal: string) => {
     if (stopping) return;
     stopping = true;
     clearInterval(sweepTimer);
+    clearInterval(billingTimer);
     workerLogger.info(`${signal} received, closing worker`);
     const timer = setTimeout(() => process.exit(1), 15000);
     timer.unref();
     try {
       await worker.close();
       await sweep;
+      await billingRun;
       await sqlClient.end({ timeout: 5 });
       await loggerFactory.shutdown();
       clearTimeout(timer);

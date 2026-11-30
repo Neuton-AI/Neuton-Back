@@ -30,6 +30,7 @@ test('Paddle intake authenticates exact bytes, persists once per environment, an
     .post(`/api/v1/billing/webhooks/paddle/${environment}`)
     .set('Content-Type', 'application/json').set('Paddle-Signature', signature).send(payload);
   try {
+    await sql`select pg_advisory_lock(hashtext('test:paddle-event-inbox'))`;
     assert.equal((await sql`select relrowsecurity from pg_class where oid = 'paddle_event_inbox'::regclass`)[0]?.relrowsecurity, true);
     await sql`insert into shops (id, name, slug) values (${shopId}, 'Webhook fixture', ${shopId})`;
     await sql`insert into shop_billing (shop_id, plan) values (${shopId}, 'free')`;
@@ -72,6 +73,8 @@ test('Paddle intake authenticates exact bytes, persists once per environment, an
     await post(body, signed(body)).expect(200);
     assert.equal(await claimPaddleEvent(db, 'sandbox', afterExpiry), undefined);
   } finally {
+    await sql`delete from paddle_event_inbox where event_id = ${eventId}`;
+    await sql`select pg_advisory_unlock(hashtext('test:paddle-event-inbox'))`;
     await app.close();
     await appSql.end();
     await sql.end();

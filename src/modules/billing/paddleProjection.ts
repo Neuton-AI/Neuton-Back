@@ -1,0 +1,108 @@
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
+import type { Database } from '../../db/client.js';
+import { paddleCheckoutIntents, shopBilling } from '../../db/schema/billing.js';
+import type { DatabaseTransaction } from '../../db/types.js';
+import { lockShopQuota } from './quota.persistence.js';
+import { projectPaddlePlan, type PaddlePayment, type PaddleSubscription } from './paddleEntitlement.js';
+import { planForPaddlePrice } from './paddlePrices.js';
+import type { PaddleEnvironment, PaddleReader } from './paddleReader.js';
+
+type Billing = typeof shopBilling.$inferSelect;
+export type CheckoutIntent = typeof paddleCheckoutIntents.$inferSelect;
+export type Projection = (transaction: DatabaseTransaction, now: Date) => Promise<void>;
+
+const pollInterval = 5 * 60_000;
+export const nextPaddleRead = (now: Date) => new Date(now.getTime() + pollInterval);
+
+function recordedPayment(billing: Billing): PaddlePayment | null {
+  const { paymentId, paidPlan, paidFrom, paidThrough } = billing;
+  return paymentId && paidPlan && paidFrom && paidThrough
+    ? { id: paymentId, plan: paidPlan, period: { startsAt: paidFrom, endsAt: paidThrough } } : null;
+}
+
+async function readRenewals(reader: PaddleReader, subscription: PaddleSubscription) {
+  return subscription.plan && (subscription.status === 'active' || subscription.status === 'past_due')
+    ? reader.listRenewals(subscription.id, subscription.customerId) : [];
+}
+
+function prepareWrite(
+  shopId: string, environment: PaddleEnvironment, billing: Billing | undefined,
+  subscription: PaddleSubscription, payment: PaddlePayment | null, renewals: PaddlePayment[], intent?: CheckoutIntent,
+): Projection {
+  return async (transaction, now) => {
+    await lockShopQuota(transaction, shopId);
+    const [current] = await transaction.select().from(shopBilling).where(eq(shopBilling.shopId, shopId));
+    if (current?.projectionVersion !== billing?.projectionVersion) throw new Error('Shop billing changed during Paddle read');
+
+    if (intent) {
+      const [openIntent] = await transaction.select().from(paddleCheckoutIntents)
+        .where(and(eq(paddleCheckoutIntents.id, intent.id), isNull(paddleCheckoutIntents.closedAt))).for('update');
+      if (openIntent?.transactionId !== intent.transactionId || openIntent?.priceId !== intent.priceId
+        || openIntent?.customerId !== intent.customerId || openIntent?.shopId !== shopId
+        || openIntent?.environment !== environment) return;
+    }
+    const [otherShop] = await transaction.select({ id: shopBilling.shopId }).from(shopBilling).where(and(
+      ne(shopBilling.shopId, shopId), eq(shopBilling.environment, environment),
+      or(eq(shopBilling.customerId, subscription.customerId), eq(shopBilling.subscriptionId, subscription.id)),
+    )).limit(1);
+    if (otherShop) return;
+
+    const state = projectPaddlePlan(subscription, payment, renewals, now);
+    const regularRead = nextPaddleRead(now);
+    const reconcileAt = state.accessUntil && state.accessUntil > now && state.accessUntil < regularRead
+      ? state.accessUntil : regularRead;
+    const values = {
+      environment, customerId: subscription.customerId, subscriptionId: subscription.id, providerStatus: subscription.status,
+      plan: state.plan, accessUntil: state.accessUntil, cancellationAt: subscription.cancellationAt,
+      paymentId: state.payment?.id ?? null, paidPlan: state.payment?.plan ?? null,
+      paidFrom: state.payment?.period.startsAt ?? null, paidThrough: state.payment?.period.endsAt ?? null,
+      reconcileAt: subscription.status === 'canceled' ? null : reconcileAt,
+      projectionVersion: (current?.projectionVersion ?? 0) + 1, updatedAt: now,
+    };
+    if (current) {
+      await transaction.update(shopBilling).set(values).where(eq(shopBilling.shopId, shopId));
+    } else {
+      await transaction.insert(shopBilling).values({ shopId, ...values });
+    }
+    if (intent) await closeIntent(intent, transaction, now);
+  };
+}
+
+async function closeIntent(intent: CheckoutIntent, transaction: DatabaseTransaction, now: Date) {
+  if (!intent.transactionId) return;
+  await transaction.update(paddleCheckoutIntents).set({ closedAt: now }).where(and(
+    eq(paddleCheckoutIntents.id, intent.id), eq(paddleCheckoutIntents.transactionId, intent.transactionId),
+    isNull(paddleCheckoutIntents.closedAt),
+  ));
+}
+
+export async function prepareCheckout(db: Database, reader: PaddleReader, intent: CheckoutIntent): Promise<Projection | undefined> {
+  if (!intent.transactionId) return;
+  const [billing] = await db.select().from(shopBilling).where(eq(shopBilling.shopId, intent.shopId));
+  if ((billing?.environment && billing.environment !== intent.environment)
+    || (billing?.customerId && billing.customerId !== intent.customerId)
+    || (billing?.subscriptionId && billing.providerStatus !== 'canceled')) return;
+
+  const purchase = await reader.getTransaction(intent.transactionId);
+  if (purchase.customer_id !== intent.customerId) return;
+  if (purchase.status === 'canceled') return (transaction, now) => closeIntent(intent, transaction, now);
+  const plan = planForPaddlePrice(intent.environment, purchase.priceId);
+  if (purchase.status !== 'completed' || purchase.origin !== 'api' || !purchase.subscription_id
+    || purchase.priceId !== intent.priceId || !plan || !purchase.billing_period) return;
+  if (billing?.subscriptionId === purchase.subscription_id) return;
+
+  const subscription = await reader.getSubscription(purchase.subscription_id);
+  if (subscription.customerId !== intent.customerId || (!subscription.plan && subscription.status !== 'canceled')) return;
+  const renewals = await readRenewals(reader, subscription);
+  if (subscription.plan !== plan && subscription.status !== 'canceled' && renewals.length === 0) return;
+  return prepareWrite(intent.shopId, intent.environment, billing, subscription,
+    { id: purchase.id, plan, period: purchase.billing_period }, renewals, intent);
+}
+
+export async function prepareSubscription(reader: PaddleReader, billing: Billing): Promise<Projection | undefined> {
+  if (!billing.subscriptionId || !billing.environment || billing.providerStatus === 'canceled') return;
+  const subscription = await reader.getSubscription(billing.subscriptionId);
+  if (billing.customerId !== subscription.customerId) throw new Error('Paddle subscription customer changed');
+  const renewals = await readRenewals(reader, subscription);
+  return prepareWrite(billing.shopId, billing.environment, billing, subscription, recordedPayment(billing), renewals);
+}

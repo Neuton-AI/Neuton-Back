@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
-import { shops } from './identity.js';
+import { check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { shops, users } from './identity.js';
 
 export const shopBilling = pgTable('shop_billing', {
   shopId: uuid('shop_id').primaryKey().references(() => shops.id, { onDelete: 'cascade' }),
@@ -8,13 +8,47 @@ export const shopBilling = pgTable('shop_billing', {
   environment: text('environment', { enum: ['sandbox', 'live'] }),
   customerId: text('customer_id'),
   subscriptionId: text('subscription_id'),
+  providerStatus: text('provider_status', { enum: ['active', 'past_due', 'canceled', 'paused', 'trialing'] }),
+  paymentId: text('payment_id'),
+  paidPlan: text('paid_plan', { enum: ['solo', 'team'] }),
+  paidFrom: timestamp('paid_from', { withTimezone: true }),
+  paidThrough: timestamp('paid_through', { withTimezone: true }),
+  accessUntil: timestamp('access_until', { withTimezone: true }),
+  cancellationAt: timestamp('cancellation_at', { withTimezone: true }),
+  reconcileAt: timestamp('reconcile_at', { withTimezone: true }),
+  projectionVersion: integer('projection_version').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   planCheck: check('shop_billing_plan_check', sql`${t.plan} in ('free', 'solo', 'team')`),
   environmentCheck: check('shop_billing_environment_check', sql`${t.environment} is not null and ${t.environment} in ('sandbox', 'live') or (${t.environment} is null and ${t.customerId} is null and ${t.subscriptionId} is null)`),
   customerUnique: unique('shop_billing_customer_unique').on(t.environment, t.customerId),
   subscriptionUnique: unique('shop_billing_subscription_unique').on(t.environment, t.subscriptionId),
+  paymentUnique: unique('shop_billing_payment_unique').on(t.environment, t.paymentId),
+  reconcileDue: index('shop_billing_reconcile_due_idx').on(t.environment, t.reconcileAt)
+    .where(sql`${t.reconcileAt} is not null`),
+  paidPeriodCheck: check('shop_billing_paid_period_check', sql`
+    num_nonnulls(${t.paymentId}, ${t.paidPlan}, ${t.paidFrom}, ${t.paidThrough}) = 0 or
+    (num_nonnulls(${t.paymentId}, ${t.paidPlan}, ${t.paidFrom}, ${t.paidThrough}) = 4
+      and ${t.paidPlan} in ('solo', 'team') and ${t.paidThrough} > ${t.paidFrom})`),
 }));
+
+export const paddleCheckoutIntents = pgTable('paddle_checkout_intents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),
+  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
+  priceId: text('price_id').notNull(),
+  customerId: text('customer_id').notNull(),
+  transactionId: text('transaction_id'),
+  reconcileAt: timestamp('reconcile_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+}, (t) => ({
+  environmentCheck: check('paddle_checkout_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
+  transactionUnique: unique('paddle_checkout_transaction_unique').on(t.environment, t.transactionId),
+  openShop: uniqueIndex('paddle_checkout_open_shop_idx').on(t.shopId).where(sql`${t.closedAt} is null`),
+  due: index('paddle_checkout_reconcile_due_idx').on(t.environment, t.reconcileAt)
+    .where(sql`${t.closedAt} is null and ${t.transactionId} is not null`),
+})).enableRLS();
 
 export const receiptUsagePeriods = pgTable('receipt_usage_periods', {
   shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),

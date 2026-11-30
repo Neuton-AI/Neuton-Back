@@ -176,6 +176,8 @@ const envSchema = z.object({
   PADDLE_LIVE_TEAM_PRICE_ID: paddlePriceId,
   PADDLE_SANDBOX_WEBHOOK_SECRET: emptyToUndefined(z.string()),
   PADDLE_LIVE_WEBHOOK_SECRET: emptyToUndefined(z.string()),
+  PADDLE_SANDBOX_API_KEY: emptyToUndefined(z.string().startsWith('pdl_sdbx_apikey_')),
+  PADDLE_LIVE_API_KEY: emptyToUndefined(z.string().startsWith('pdl_live_apikey_')),
 });
 
 const parsed = envSchema.superRefine((settings, context) => {
