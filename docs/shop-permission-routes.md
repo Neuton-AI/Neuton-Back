@@ -8,6 +8,8 @@ The server checks the selected shop's current membership on requests with `ShopG
 | --- | --- | --- |
 | `GET /api/v1/orders` | `orders.view`. `orders.view_profit` and `payments.view` control the respective fields. | [Order HTTP](../scripts/nest-orders.test.ts), [payment reads](../scripts/order-payment-read.integration.test.ts) |
 | `GET /api/v1/billing/usage` | Any active shop member can see the plan and quota usage. Only an owner has billing management access. | [Billing usage and membership](../scripts/billing-usage.integration.test.ts) |
+| `POST /api/v1/billing/checkout` | Shop owner only. Start, resume or verify the shop's checkout for a configured plan. | [Checkout ownership and retry](../scripts/billing-checkout.integration.test.ts) |
+| `DELETE /api/v1/billing/checkout` | Shop owner only. Cancel the selected open checkout. Purchases awaiting provider confirmation stay open. | [Checkout ownership and retry](../scripts/billing-checkout.integration.test.ts) |
 | `GET /api/v1/orders/:id` | Same projection as the list. `X-Sync-Snapshot: true` also checks `orders.view` before reading the scoped revision. | [Sync reads and replays](../scripts/document-sync.integration.test.ts), [payment reads](../scripts/order-payment-read.integration.test.ts) |
 | `POST /api/v1/orders` | `orders.create`. Creates a processing order using server-owned pricing and fulfillment state. | [Member create and edit](../scripts/nest-order-transition.integration.test.ts), [order HTTP](../scripts/nest-orders.test.ts) |
 | `PATCH /api/v1/orders/:id` | `orders.edit`. Requires a current sync revision and a processing order. | [Member create and edit](../scripts/nest-order-transition.integration.test.ts), [edit concurrency](../scripts/new-order-concurrency.integration.test.ts) |

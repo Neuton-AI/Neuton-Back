@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { shops, users } from './identity.js';
 
 export const shopBilling = pgTable('shop_billing', {
@@ -40,6 +40,9 @@ export const paddleCheckoutIntents = pgTable('paddle_checkout_intents', {
   priceId: text('price_id').notNull(),
   customerId: text('customer_id').notNull(),
   transactionId: text('transaction_id'),
+  providerReference: uuid('provider_reference').notNull().defaultRandom(),
+  createAttemptedAt: timestamp('create_attempted_at', { withTimezone: true }),
+  confirmationPending: boolean('confirmation_pending').notNull().default(false),
   reconcileAt: timestamp('reconcile_at', { withTimezone: true }).notNull().defaultNow(),
   closedAt: timestamp('closed_at', { withTimezone: true }),
 }, (t) => ({
@@ -47,7 +50,7 @@ export const paddleCheckoutIntents = pgTable('paddle_checkout_intents', {
   transactionUnique: unique('paddle_checkout_transaction_unique').on(t.environment, t.transactionId),
   openShop: uniqueIndex('paddle_checkout_open_shop_idx').on(t.shopId).where(sql`${t.closedAt} is null`),
   due: index('paddle_checkout_reconcile_due_idx').on(t.environment, t.reconcileAt)
-    .where(sql`${t.closedAt} is null and ${t.transactionId} is not null`),
+    .where(sql`${t.closedAt} is null and (${t.transactionId} is not null or ${t.createAttemptedAt} is not null)`),
 })).enableRLS();
 
 export const receiptUsagePeriods = pgTable('receipt_usage_periods', {

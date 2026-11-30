@@ -1,16 +1,13 @@
 import { z } from 'zod';
 import { env } from '../../env.js';
 import { planForPaddlePrice } from './paddlePrices.js';
+import { paddleRequest, type PaddleEnvironment } from './paddleHttp.js';
 
-export type PaddleEnvironment = 'sandbox' | 'live';
-const apiHosts = {
-  sandbox: 'https://sandbox-api.paddle.com',
-  live: 'https://api.paddle.com',
-};
+export type { PaddleEnvironment } from './paddleHttp.js';
 const apiKeys = { sandbox: env.PADDLE_SANDBOX_API_KEY, live: env.PADDLE_LIVE_API_KEY };
 export const paddleTransactionId = z.string().regex(/^txn_[a-z0-9]{26}$/);
 export const paddleSubscriptionId = z.string().regex(/^sub_[a-z0-9]{26}$/);
-const customerId = z.string().regex(/^ctm_[a-z0-9]{26}$/);
+export const paddleCustomerId = z.string().regex(/^ctm_[a-z0-9]{26}$/);
 const date = z.string().datetime({ offset: true }).transform((value) => new Date(value));
 const period = z.object({ starts_at: date, ends_at: date })
   .refine(({ starts_at, ends_at }) => ends_at > starts_at)
@@ -24,7 +21,7 @@ function singlePrice(rows: z.infer<typeof items>) {
 const transaction = z.object({
   id: paddleTransactionId,
   subscription_id: paddleSubscriptionId.nullable(),
-  customer_id: customerId.nullable(),
+  customer_id: paddleCustomerId.nullable(),
   status: z.enum(['draft', 'ready', 'billed', 'paid', 'completed', 'canceled', 'past_due']),
   origin: z.string(),
   items,
@@ -32,7 +29,7 @@ const transaction = z.object({
 });
 const subscription = z.object({
   id: paddleSubscriptionId,
-  customer_id: customerId,
+  customer_id: paddleCustomerId,
   status: z.enum(['active', 'past_due', 'canceled', 'paused', 'trialing']),
   items,
   current_billing_period: period.nullable(),
@@ -40,15 +37,7 @@ const subscription = z.object({
 });
 
 export function createPaddleReader(environment: PaddleEnvironment, key: string) {
-  async function get(path: string): Promise<unknown> {
-    const response = await fetch(new URL(path, apiHosts[environment]), {
-      headers: { Authorization: `Bearer ${key}`, 'Paddle-Version': '1' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(7000),
-    });
-    if (!response.ok) throw new Error(`Paddle read failed with HTTP ${response.status}`);
-    return response.json();
-  }
+  const get = paddleRequest(environment, key);
 
   return {
     async getTransaction(id: string) {

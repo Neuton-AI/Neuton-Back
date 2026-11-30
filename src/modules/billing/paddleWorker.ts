@@ -1,9 +1,11 @@
-import { and, eq, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
 import { paddleCheckoutIntents, shopBilling } from '../../db/schema/billing.js';
 import { claimPaddleEvent, settlePaddleEvent } from './paddleInbox.js';
 import { prepareCheckout, prepareSubscription, nextPaddleRead, type Projection } from './paddleProjection.js';
 import { paddleSubscriptionId, paddleTransactionId, type PaddleEnvironment, type PaddleReader } from './paddleReader.js';
+import { recoverUnboundCheckout } from './checkout.js';
+import type { PaddleCheckoutApi } from './paddleCheckoutApi.js';
 
 type Event = NonNullable<Awaited<ReturnType<typeof claimPaddleEvent>>>;
 type Report = (context: { environment: PaddleEnvironment; operation: string; attempts?: number }, error: unknown) => void;
@@ -15,6 +17,7 @@ export class PaddleBillingWorker {
     private readonly reader: PaddleReader,
     private readonly report: Report,
     private readonly clock = () => new Date(),
+    private readonly checkoutApi?: PaddleCheckoutApi,
   ) {}
 
   private async prepareEvent(event: Event): Promise<Projection | undefined> {
@@ -58,7 +61,10 @@ export class PaddleBillingWorker {
   async reconcileDue() {
     const now = this.clock();
     const dueCheckouts = and(eq(paddleCheckoutIntents.environment, this.environment),
-      isNull(paddleCheckoutIntents.closedAt), isNotNull(paddleCheckoutIntents.transactionId), lte(paddleCheckoutIntents.reconcileAt, now));
+      isNull(paddleCheckoutIntents.closedAt), lte(paddleCheckoutIntents.reconcileAt, now),
+      this.checkoutApi
+        ? or(isNotNull(paddleCheckoutIntents.transactionId), isNotNull(paddleCheckoutIntents.createAttemptedAt))
+        : isNotNull(paddleCheckoutIntents.transactionId));
     const dueSubscriptions = and(eq(shopBilling.environment, this.environment), lte(shopBilling.reconcileAt, now));
     const [checkouts, subscriptions] = await Promise.all([
       this.db.select({ id: paddleCheckoutIntents.id }).from(paddleCheckoutIntents)
@@ -67,9 +73,20 @@ export class PaddleBillingWorker {
         .where(dueSubscriptions).orderBy(shopBilling.reconcileAt).limit(3),
     ]);
     for (const { id } of checkouts) {
-      const [claimed] = await this.db.update(paddleCheckoutIntents).set({ reconcileAt: nextPaddleRead(now) })
+      const [claimed] = await this.db.update(paddleCheckoutIntents).set({
+        reconcileAt: sql`CASE WHEN ${paddleCheckoutIntents.confirmationPending} THEN
+          ${new Date(now.getTime() + 15_000).toISOString()}::timestamptz
+          ELSE ${nextPaddleRead(now).toISOString()}::timestamptz END`,
+      })
         .where(and(dueCheckouts, eq(paddleCheckoutIntents.id, id))).returning();
-      if (claimed) await this.reconcile('checkout', () => prepareCheckout(this.db, this.reader, claimed));
+      if (claimed) await this.reconcile('checkout', async () => {
+        if (claimed.transactionId) return prepareCheckout(this.db, this.reader, claimed);
+        if (!this.checkoutApi) return;
+        const purchase = await recoverUnboundCheckout(this.db, this.checkoutApi, claimed);
+        if (purchase && purchase.status !== 'canceled') {
+          return prepareCheckout(this.db, this.reader, { ...claimed, transactionId: purchase.id });
+        }
+      });
     }
     for (const { shopId } of subscriptions) {
       const [claimed] = await this.db.update(shopBilling).set({ reconcileAt: nextPaddleRead(now) })

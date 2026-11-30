@@ -17,6 +17,7 @@ import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
 import { deferQueuedUploadExpiry, findExpiredQueuedUploads, releaseAbandonedUploads } from './modules/billing/quota.persistence.js';
 import { configuredPaddleReaders } from './modules/billing/paddleReader.js';
 import { PaddleBillingWorker } from './modules/billing/paddleWorker.js';
+import { configuredPaddleCheckoutApi } from './modules/billing/checkout.js';
 import {
   DocumentProcessingService,
   defaultWorkerDeps,
@@ -208,7 +209,7 @@ function startWorker(): void {
   const billingWorkers = configuredPaddleReaders().map(({ environment, reader }) =>
     new PaddleBillingWorker(db, environment, reader, (context, error) => {
       workerLogger.warn({ ...context, errorType: error instanceof Error ? error.name : typeof error }, 'Paddle billing read will retry');
-    }));
+    }, undefined, configuredPaddleCheckoutApi(environment)));
   let billingRun: Promise<void> | undefined;
   const syncBilling = () => {
     billingRun ??= Promise.allSettled(billingWorkers.map(async (billing) => {

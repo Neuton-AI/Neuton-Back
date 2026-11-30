@@ -178,6 +178,9 @@ const envSchema = z.object({
   PADDLE_LIVE_WEBHOOK_SECRET: emptyToUndefined(z.string()),
   PADDLE_SANDBOX_API_KEY: emptyToUndefined(z.string().startsWith('pdl_sdbx_apikey_')),
   PADDLE_LIVE_API_KEY: emptyToUndefined(z.string().startsWith('pdl_live_apikey_')),
+  PADDLE_CHECKOUT_ENVIRONMENT: emptyToUndefined(z.string()).pipe(z.enum(['sandbox', 'live']).optional()),
+  PADDLE_SANDBOX_CLIENT_TOKEN: emptyToUndefined(z.string().startsWith('test_')),
+  PADDLE_LIVE_CLIENT_TOKEN: emptyToUndefined(z.string().startsWith('live_')),
 });
 
 const parsed = envSchema.superRefine((settings, context) => {
