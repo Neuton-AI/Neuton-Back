@@ -13,6 +13,7 @@ import { ShopGuard } from '../src/modules/identity/shop.guard.js';
 import {
   SyncEvents,
   SyncEventSource,
+  membershipEventScope,
 } from '../src/modules/sync/sync-events.js';
 import { SyncEventsController } from '../src/modules/sync/sync-events.controller.js';
 import { PostgresSyncEvents } from '../src/modules/sync/postgres-sync-events.js';
@@ -168,7 +169,7 @@ async function streamHarness(t: TestContext, enableTimers = true) {
     },
     end: t.mock.fn(),
   });
-  const actor = { shop: { id: 'shop-a' }, role: 'owner' } as ActorContext;
+  const actor = { shop: { id: 'shop-a' }, user: { id: 'user-a' }, role: 'owner' } as ActorContext;
   const resolve = t.mock.fn(async () => actor);
   const events = new SyncEvents();
   const controller = new SyncEventsController(
@@ -189,6 +190,15 @@ async function streamHarness(t: TestContext, enableTimers = true) {
   };
   return { actor, frames, response, resolve, events, tick };
 }
+
+test('an access hint wakes only the affected member and bypasses document batching', async (t) => {
+  const h = await streamHarness(t);
+  h.events.changed(membershipEventScope('shop-a', 'user-b'), 'access-change');
+  assert.equal(h.frames.length, 1);
+  h.events.changed(membershipEventScope('shop-a', 'user-a'), 'access-change');
+  await h.tick(0);
+  assert.deepEqual(h.frames, ['event: reconcile\ndata: {}\n\n', 'event: reconcile\ndata: {}\n\n']);
+});
 
 test('idle heartbeats reauthorize and cannot flush a jittered hint early', async (t) => {
   t.mock.method(Math, 'random', () => 0.999999);

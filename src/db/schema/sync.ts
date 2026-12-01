@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -19,10 +20,12 @@ export const documentVersions = pgTable(
     kind: text('kind', { enum: ['receipt', 'recipe', 'order'] }).notNull(),
     id: uuid('id').notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+    changeRevision: bigint('change_revision', { mode: 'bigint' }).notNull().default(0n),
     deleted: boolean('deleted').notNull().default(false),
   },
   (table) => ({
     primary: primaryKey({ columns: [table.shopId, table.kind, table.id] }),
+    changes: index('document_versions_shop_change_idx').on(table.shopId, table.changeRevision, table.kind, table.id),
   }),
 );
 

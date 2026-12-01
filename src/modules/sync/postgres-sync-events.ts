@@ -1,5 +1,5 @@
 import { Client } from 'pg';
-import { invitationEventChannel, invitationEventScope, SyncEventSource, type SyncEvents } from './sync-events.js';
+import { invitationEventChannel, invitationEventScope, membershipEventChannel, SyncEventSource, type SyncEvents } from './sync-events.js';
 
 /** Own session: never point this connection at a transaction pooler. */
 export class PostgresSyncEvents extends SyncEventSource {
@@ -32,6 +32,10 @@ export class PostgresSyncEvents extends SyncEventSource {
     client.on('error', lost);
     client.on('end', lost);
     client.on('notification', ({ channel, payload }) => {
+      if (channel === membershipEventChannel && payload && /^[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(payload)) {
+        this.events.changed(payload, 'access-change');
+        return;
+      }
       if (!payload || !/^[0-9a-f-]{36}$/i.test(payload)) return;
       if (channel === 'neuton_document_changes') this.events.changed(payload);
       if (channel === invitationEventChannel) this.events.changed(invitationEventScope(payload));
@@ -41,6 +45,7 @@ export class PostgresSyncEvents extends SyncEventSource {
         await client.connect();
         await client.query('LISTEN neuton_document_changes');
         await client.query(`LISTEN ${invitationEventChannel}`);
+        await client.query(`LISTEN ${membershipEventChannel}`);
         if (this.client !== client || this.stopped)
           throw new Error('Sync listener disconnected');
         this.events.recovered();
