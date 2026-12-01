@@ -1,6 +1,11 @@
 /** Application events contain no database/provider types or document payloads. */
-export type SyncEvent = 'document-change' | 'reconcile' | 'unavailable' | 'removed';
+export type SyncEvent = 'document-change' | 'access-change' | 'reconcile' | 'unavailable' | 'removed';
 export const invitationEventChannel = 'neuton_invitation_changes';
+export const membershipEventChannel = 'neuton_membership_changes';
+
+export function membershipEventScope(shopId: string, userId: string) {
+  return `${shopId}:${userId}`;
+}
 
 export function invitationEventScope(userId: string) {
   return `invitations:${userId}`;
@@ -21,9 +26,9 @@ export class SyncEvents {
       if (!listeners.size) this.subscriptions.delete(scope);
     };
   }
-  changed(scope: string) {
+  changed(scope: string, event: 'document-change' | 'access-change' = 'document-change') {
     for (const receive of this.subscriptions.get(scope) ?? [])
-      receive('document-change');
+      receive(event);
   }
   recovered() {
     for (const listeners of this.subscriptions.values())

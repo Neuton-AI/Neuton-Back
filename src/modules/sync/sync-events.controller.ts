@@ -5,7 +5,7 @@ import { IdentityService } from '../identity/identity.service.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { CurrentSession, SessionGuard, type SessionActor } from '../identity/session.guard.js';
-import { invitationEventScope, SyncEvents, SyncEventSource } from './sync-events.js';
+import { invitationEventScope, membershipEventScope, SyncEvents, SyncEventSource } from './sync-events.js';
 import { readableDocumentKinds } from './contracts.js';
 import { forbidden } from '../../lib/errors.js';
 
@@ -29,7 +29,8 @@ export class SyncEventsController {
       const current = await this.identity.resolve({ request, shopId: actor.shop.id });
       if (current.shop.id !== actor.shop.id || !readableDocumentKinds(current.role).length) throw forbidden();
     };
-    return this.openStream(response, actor.log, actor.shop.id, 'reconcile', authorize);
+    return this.openStream(response, actor.log, actor.shop.id, 'reconcile', authorize,
+      membershipEventScope(actor.shop.id, actor.user.id));
   }
 
   @Get('shop-invitations/events')
@@ -52,6 +53,7 @@ export class SyncEventsController {
     scope: string,
     eventName: 'reconcile' | 'invitations-changed',
     authorize: () => Promise<void>,
+    accessScope?: string,
   ) {
     let closed = false;
     let pending = false;
@@ -59,10 +61,12 @@ export class SyncEventsController {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let detach = () => {};
+    let detachAccess = () => {};
     const stop = () => {
       if (closed) return;
       closed = true;
       detach();
+      detachAccess();
       clearTimeout(timer);
       clearInterval(heartbeat);
       response.end();
@@ -108,6 +112,15 @@ export class SyncEventsController {
         pending = true;
         schedule();
       });
+      if (accessScope) {
+        detachAccess = this.events.subscribe(accessScope, (event) => {
+          if (event !== 'access-change' || closed) return;
+          pending = true;
+          clearTimeout(timer);
+          timer = undefined;
+          void send();
+        });
+      }
       pending = true;
       await send(); // Initial reconciliation starts only after LISTEN and subscription are active.
       if (!closed)

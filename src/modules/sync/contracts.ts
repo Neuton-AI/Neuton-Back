@@ -12,6 +12,19 @@ export const metaSchema = z.object({
 export const checkSchema = z.object({
   documents: z.array(metaSchema).max(20000),
 });
+const revision = z.string().regex(/^(0|[1-9][0-9]{0,18})$/)
+  .refine((value) => value.length < 19 || value <= '9223372036854775807');
+const changePosition = z.object({
+  revision,
+  kind: metaSchema.shape.kind,
+  id: metaSchema.shape.id,
+});
+export const changesSchema = z.object({
+  cursor: revision.optional(),
+  accessKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  page: z.object({ through: revision, after: changePosition }).optional(),
+}).refine(({ cursor, accessKey, page }) => !(cursor || page) || !!accessKey);
+export type ChangesRequest = z.infer<typeof changesSchema>;
 export const documentReadPermissions = {
   receipt: 'receipts.view',
   recipe: 'recipes.view',

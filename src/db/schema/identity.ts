@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   char,
   check,
   index,
@@ -53,6 +54,7 @@ export const shops = pgTable('shops', {
    * and a rolled-back create takes its number back with it.
    */
   lastOrderNumber: integer('last_order_number').notNull().default(0),
+  syncRevision: bigint('sync_revision', { mode: 'bigint' }).notNull().default(0n),
   currency: char('currency', { length: 3 }).notNull().default('USD'),
   timezone: text('timezone').notNull().default('UTC'),
   storeAddress: text('store_address'),
