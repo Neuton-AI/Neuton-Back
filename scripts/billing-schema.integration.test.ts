@@ -1,0 +1,37 @@
+import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import postgres from 'postgres';
+
+test('shop billing defaults to Free and usage reservations cannot cross shops', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
+  const sql = postgres(testDatabaseUrl!, { max: 1 });
+  try {
+    const shopId = randomUUID();
+    const otherShopId = randomUUID();
+    const documentId = randomUUID();
+    const periodStart = '2026-11-01T00:00:00Z';
+    await sql`insert into shops (id, name, slug) values
+      (${shopId}, 'Billing fixture', ${shopId}), (${otherShopId}, 'Other shop', ${otherShopId})`;
+    const [billing] = await sql`insert into shop_billing (shop_id) values (${shopId}) returning plan`;
+    assert.equal(billing?.plan, 'free');
+    const rerun = execFileSync(process.execPath,
+      ['--import', 'tsx', '--import', './scripts/support/testEnv.ts', 'src/db/migrate.ts'],
+      { encoding: 'utf8', env: { ...process.env, NEUTON_SKIP_ENV_FILES: '1', DIRECT_DATABASE_URL: testDatabaseUrl! } });
+    assert.match(rerun, /skipped 0046_shop_billing_usage.sql/);
+    const [preserved] = await sql`select name from shops where id = ${shopId}`;
+    assert.equal(preserved?.name, 'Billing fixture');
+    await sql`insert into receipt_usage_periods (shop_id, starts_at, ends_at, timezone)
+      values (${shopId}, ${periodStart}, '2026-12-01T00:00:00Z', 'UTC')`;
+    const reserve = (id: string) => sql`insert into document_usage (shop_id, kind, document_id, period_start, lease_until)
+      values (${id}, 'receipt', ${documentId}, ${periodStart}, '2026-11-30T00:00:00Z')`;
+    await reserve(shopId);
+    await assert.rejects(reserve(shopId), { code: '23505' });
+    await assert.rejects(reserve(otherShopId), { code: '23503' });
+  } finally {
+    await sql.end();
+  }
+});

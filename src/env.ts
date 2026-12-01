@@ -20,6 +20,14 @@ const emptyToUndefined = (schema: z.ZodString) =>
     schema.optional(),
   );
 
+const paddlePriceId = emptyToUndefined(z.string().regex(/^pri_[a-z0-9]{26}$/, 'Expected a Paddle price ID'));
+const paddlePriceKeys = [
+  'PADDLE_SANDBOX_SOLO_PRICE_ID',
+  'PADDLE_SANDBOX_TEAM_PRICE_ID',
+  'PADDLE_LIVE_SOLO_PRICE_ID',
+  'PADDLE_LIVE_TEAM_PRICE_ID',
+] as const;
+
 function windowMs(value: string): number {
   const match =
     /^\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|seconds?|m|minutes?|h|hours?)?\s*$/i.exec(
@@ -161,9 +169,35 @@ const envSchema = z.object({
   CIRCUIT_BREAKER_RESET_MS: z.coerce.number().int().positive().default(60_000),
   /** Allow the queue to be used when Redis is unreachable (dev convenience). */
   QUEUE_OPTIONAL: boolish.default(false),
+  BILLING_QUOTAS_ENABLED: boolish.default(false),
+  BILLING_CHECKOUT_ENABLED: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    boolish.default(true),
+  ),
+  PADDLE_SANDBOX_SOLO_PRICE_ID: paddlePriceId,
+  PADDLE_SANDBOX_TEAM_PRICE_ID: paddlePriceId,
+  PADDLE_LIVE_SOLO_PRICE_ID: paddlePriceId,
+  PADDLE_LIVE_TEAM_PRICE_ID: paddlePriceId,
+  PADDLE_SANDBOX_WEBHOOK_SECRET: emptyToUndefined(z.string()),
+  PADDLE_LIVE_WEBHOOK_SECRET: emptyToUndefined(z.string()),
+  PADDLE_SANDBOX_API_KEY: emptyToUndefined(z.string().startsWith('pdl_sdbx_apikey_')),
+  PADDLE_LIVE_API_KEY: emptyToUndefined(z.string().startsWith('pdl_live_apikey_')),
+  PADDLE_CHECKOUT_ENVIRONMENT: emptyToUndefined(z.string()).pipe(z.enum(['sandbox', 'live']).optional()),
+  PADDLE_SANDBOX_CLIENT_TOKEN: emptyToUndefined(z.string().startsWith('test_')),
+  PADDLE_LIVE_CLIENT_TOKEN: emptyToUndefined(z.string().startsWith('live_')),
 });
 
 const parsed = envSchema.superRefine((settings, context) => {
+  if (settings.PADDLE_SANDBOX_WEBHOOK_SECRET && settings.PADDLE_SANDBOX_WEBHOOK_SECRET === settings.PADDLE_LIVE_WEBHOOK_SECRET) {
+    context.addIssue({ code: 'custom', path: ['PADDLE_LIVE_WEBHOOK_SECRET'], message: 'Paddle webhook secrets must be distinct' });
+  }
+  const seenPrices = new Set<string>();
+  for (const key of paddlePriceKeys) {
+    const id = settings[key];
+    if (!id) continue;
+    if (seenPrices.has(id)) context.addIssue({ code: 'custom', path: [key], message: 'Paddle price IDs must be distinct' });
+    seenPrices.add(id);
+  }
   const origin = settings.APP_ORIGIN;
   if (!origin && settings.NODE_ENV !== 'production') return;
   const url = origin && URL.canParse(origin) ? new URL(origin) : null;

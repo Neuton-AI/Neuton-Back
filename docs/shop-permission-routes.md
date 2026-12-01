@@ -7,6 +7,13 @@ The server checks the selected shop's current membership on requests with `ShopG
 | Route | Permission or effect | Test evidence |
 | --- | --- | --- |
 | `GET /api/v1/orders` | `orders.view`. `orders.view_profit` and `payments.view` control the respective fields. | [Order HTTP](../scripts/nest-orders.test.ts), [payment reads](../scripts/order-payment-read.integration.test.ts) |
+| `GET /api/v1/billing/usage` | Any active shop member can see the plan and quota usage. Only an owner has billing management access. | [Billing usage and membership](../scripts/billing-usage.integration.test.ts) |
+| `POST /api/v1/billing/checkout` | Shop owner only. Start, resume or verify the shop's checkout for a configured plan. `BILLING_CHECKOUT_ENABLED=false` stops new purchases while webhook processing and existing entitlements continue. Live checkout stays off until the [launch checklist](billing-launch.md) is approved. | [Checkout ownership and retry](../scripts/billing-checkout.integration.test.ts), [Activation rehearsal](../scripts/billing-activation.integration.test.ts) |
+| `DELETE /api/v1/billing/checkout` | Shop owner only. Cancel the selected open checkout. Purchases awaiting provider confirmation stay open. | [Checkout ownership and retry](../scripts/billing-checkout.integration.test.ts) |
+| `POST /api/v1/billing/portal` | Shop owner only. Generate a temporary session for the selected shop's mapped Paddle customer. The API key for the shop's Paddle environment needs Customer portal session write permission. | [Portal ownership and isolation](../scripts/billing-portal.integration.test.ts) |
+| `POST /api/v1/billing/upgrade/preview` | Shop owner only. Preview a prorated Solo-to-Team upgrade using the configured Paddle environment. | [Upgrade retries and entitlement](../scripts/billing-upgrade.integration.test.ts) |
+| `POST /api/v1/billing/upgrade` | Shop owner only. Confirm a fresh upgrade quote. The billing worker activates Team after payment completes. | [Upgrade retries and entitlement](../scripts/billing-upgrade.integration.test.ts) |
+| `POST /api/v1/billing/downgrade` | Shop owner only. Confirm the selected shop's switch to Solo at renewal. | [Downgrade scheduling and entitlement](../scripts/billing-downgrade.integration.test.ts) |
 | `GET /api/v1/orders/:id` | Same projection as the list. `X-Sync-Snapshot: true` also checks `orders.view` before reading the scoped revision. | [Sync reads and replays](../scripts/document-sync.integration.test.ts), [payment reads](../scripts/order-payment-read.integration.test.ts) |
 | `POST /api/v1/orders` | `orders.create`. Creates a processing order using server-owned pricing and fulfillment state. | [Member create and edit](../scripts/nest-order-transition.integration.test.ts), [order HTTP](../scripts/nest-orders.test.ts) |
 | `PATCH /api/v1/orders/:id` | `orders.edit`. Requires a current sync revision and a processing order. | [Member create and edit](../scripts/nest-order-transition.integration.test.ts), [edit concurrency](../scripts/new-order-concurrency.integration.test.ts) |
@@ -36,7 +43,7 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `DELETE /api/v1/receipts/:id` | Explicit 403 for every role. | [Receipt grants](../scripts/receipts.test.ts) |
 | `GET /api/v1/recipes` | `recipes.view` for the active catalog. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [catalog isolation](../scripts/nest-catalog.integration.test.ts) |
 | `GET /api/v1/recipes/:id` | `recipes.view` for detail and sync snapshots. Archived records can still be read by ID. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [archive and sync](../scripts/document-sync.integration.test.ts) |
-| `POST /api/v1/recipes` | `recipes.create` for manual recipe creation in pending review. | [Catalog HTTP](../scripts/nest-catalog.test.ts) |
+| `POST /api/v1/recipes` | `recipes.create` for manual recipe creation in pending review. Enforces the shop's recipe cap when `BILLING_QUOTAS_ENABLED` is true. Quota enforcement defaults to off during rollout. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [recipe cap](../scripts/billing-recipe-quota.integration.test.ts) |
 | `PATCH /api/v1/recipes/:id` | `recipes.edit` for metadata and ingredient edits. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [scoped links](../scripts/tenant-links.integration.test.ts) |
 | `POST /api/v1/recipes/:id/manual-product` | `recipes.edit` for creating a product price in the recipe editor. | [Manual product](../scripts/manual-product.test.ts) |
 | `POST /api/v1/recipes/:id/barcode-price` | `recipes.edit` for barcode lookup and saving a price. | [Recipe editor](../scripts/recipe-editor.test.ts) |
@@ -83,6 +90,7 @@ The frontend uses the active membership's grants for routes, requests and contro
 
 | Route | Permission or effect | Test evidence |
 | --- | --- | --- |
+| `POST /api/v1/billing/webhooks/paddle/:environment` | Verifies Paddle's signature over the exact request body with the destination secret for `sandbox` or `live`. Set `PADDLE_SANDBOX_WEBHOOK_SECRET` or `PADDLE_LIVE_WEBHOOK_SECRET` to enable the corresponding endpoint. Successful delivery saves the event once before acknowledging it. `adjustment.created` and `adjustment.updated` are applied from the Paddle adjustment API: an approved full refund or chargeback ends that transaction's entitlement, and future renewal is canceled when no paid period remains. | [Signed delivery and replay](../scripts/billing-webhook.integration.test.ts), [Refund entitlement](../scripts/billing-refund.integration.test.ts) |
 | `POST /api/v1/shops` | Signed-in account creates a shop and its initial Owner membership. | [Onboarding HTTP](../scripts/nest-phase3.test.ts) |
 | `DELETE /api/v1/shops/:shopId` | Shop lifecycle requires ownership and matching name confirmation. | [Shop deletion](../scripts/shop-deletion.integration.test.ts) |
 | `GET /api/v1/profile` | Signed-in account reads its own profile. | [Profile HTTP](../scripts/nest-phase3.test.ts) |

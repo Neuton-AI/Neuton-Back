@@ -22,6 +22,7 @@ export type MediaKind = 'receipt' | 'recipe' | 'product' | 'order';
 
 export interface MediaJobData {
   uploadId?: string;
+  quotaLeaseToken?: string;
   sources?: UploadSource[];
   shopId: string;
   uploadedBy: string | null;
@@ -60,18 +61,23 @@ export interface EnqueueResult {
   reason?: string;
 }
 
+export function mediaJobId(uploadId: string, quotaLeaseToken?: string) {
+  return quotaLeaseToken ? `upload-${uploadId}-${quotaLeaseToken}` : `upload-${uploadId}`;
+}
+
 /** Stable group IDs make dispatch retries safe, including retrying a retained failed job. */
 export async function enqueueMediaJobOn(
   mediaQueue: Pick<Queue<MediaJobData>, 'getJob' | 'add'>,
   data: MediaJobData,
 ): Promise<EnqueueResult> {
   if (!data.uploadId) throw new Error('Grouped uploadId is required for media jobs');
-  const existing = await mediaQueue.getJob(`upload-${data.uploadId}`);
+  const jobId = mediaJobId(data.uploadId, data.quotaLeaseToken);
+  const existing = await mediaQueue.getJob(jobId);
   if (existing) {
     if (await existing.getState() === 'failed') await existing.retry();
     return { queued: true, jobId: String(existing.id) };
   }
-  const job = await mediaQueue.add(data.kind, data, { jobId: `upload-${data.uploadId}` });
+  const job = await mediaQueue.add(data.kind, data, { jobId });
   return { queued: true, jobId: String(job.id) };
 }
 

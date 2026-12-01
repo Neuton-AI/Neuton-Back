@@ -15,6 +15,10 @@ const systemKeys = new Set(['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'TMPD
 const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => systemKeys.has(key.toUpperCase())));
 childEnv.NEUTON_SKIP_ENV_FILES = '1';
 childEnv.TSX_TSCONFIG_PATH = 'tsconfig.test.json';
+const testRedisUrl = process.env.NEUTON_TEST_REDIS_URL;
+if (testRedisUrl && !/^redis:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(testRedisUrl)) {
+  throw new Error('PostgreSQL integration tests require an isolated loopback Redis URL');
+}
 
 function run(command: string, args: string[], env = childEnv): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -72,7 +76,10 @@ try {
   }
 
   const url = new URL('/neuton_disposable', adminUrl).href;
-  const env = { ...childEnv, DATABASE_URL: url, DIRECT_DATABASE_URL: url };
+  const env = {
+    ...childEnv, DATABASE_URL: url, DIRECT_DATABASE_URL: url,
+    ...(testRedisUrl ? { NEUTON_TEST_REDIS_URL: testRedisUrl } : {}),
+  };
   // The app URL is inert for the migration process so this checks the direct connection wiring.
   const migrationEnv = { ...childEnv, DIRECT_DATABASE_URL: url };
   await run(process.execPath, ['--import', 'tsx', '--import', './scripts/support/testEnv.ts', 'src/db/migrate.ts'], migrationEnv);

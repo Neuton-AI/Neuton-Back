@@ -12,6 +12,7 @@ import { UploadsModule } from './modules/uploads/uploads.module.js';
 import { ShopsModule } from './modules/shops/shops.module.js';
 import { AnalyticsModule } from './modules/analytics/analytics.module.js';
 import { SyncModule } from './modules/sync/sync.module.js';
+import { BillingModule } from './modules/billing/billing.module.js';
 import { sessionOrigins } from './modules/identity/session-http.js';
 @Controller()
 class HealthController {
@@ -31,6 +32,7 @@ class HealthController {
     ShopsModule,
     AnalyticsModule,
     SyncModule,
+    BillingModule,
   ],
   controllers: [HealthController],
 })
