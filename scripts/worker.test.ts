@@ -211,14 +211,28 @@ test('inventory lookup: only the six known units are stored, anything else becom
 // processReceipt
 // ---------------------------------------------------------------------------
 
-test('receipt: replaces the stored lines and hands a receipt to review inside one transaction', async () => {
+test('receipt: hands a receipt to review inside one transaction when ranked search fails', async t => {
   const { db, deps, job, jobData } = harness({
     responses: { 'select:receipts': [[{ id: 'rcpt-1' }]], ...ONE_ITEM_EXTRACTED },
     extractions: { receipt: receipt() },
   });
 
+  const requests: URL[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    requests.push(url);
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
+    if (url.searchParams.has('alternativeQuery')) {
+      return Response.json({ error: { code: 'UNAVAILABLE' } }, { status: 503 });
+    }
+    return Response.json([]);
+  });
+  deps.searchProduct = searchProduct;
   await processReceipt(deps, jobData, job);
 
+  assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
+    { country: 'IL', queryType: 'name', q: 'Flour' },
+    { country: 'IL', queryType: 'name', q: 'Flour', alternativeQuery: 'Wheat flour' },
+  ]);
   assert.equal(db.transactionCount, 1);
 
   const removal = db.onlyCallTo('delete', 'receiptItems');

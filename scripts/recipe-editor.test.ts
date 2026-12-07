@@ -5,12 +5,11 @@ import test from 'node:test';
 import { FakeDb } from './support/fakeDb.js';
 import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
 import { priceResult } from './support/priceResult.js';
-import type { searchProduct } from '../src/lib/supermarket/product-search.js';
+import { searchProduct } from '../src/lib/supermarket/product-search.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
 import type { Database } from '../src/db/client.js';
 import type { recipes } from '../src/db/schema/index.js';
 import { prepareBarcodePrice } from '../src/lib/recipeBarcodePrice.js';
-import { ScrapyApiError } from '../src/lib/supermarket/scrapy-api.js';
 
 const ID = '66666666-6666-6666-6666-666666666666';
 const PRICE_ID = '77777777-7777-7777-7777-777777777777';
@@ -111,15 +110,42 @@ test('barcode pricing rejects missing exact matches and invalid products without
   }
 });
 
-test('barcode API unavailability returns 503 rather than product-not-found and performs no writes', async () => {
-  const h = await harness({ 'select:recipes': [[{ id: ID }]] }, async () => {
-    throw new ScrapyApiError('http', 429, 7);
+test('barcode pricing retries an empty padded SKU in the same authenticated market', async t => {
+  const padded = `0${BARCODE}`;
+  const requests: URL[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    requests.push(url);
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
+    return Response.json(url.searchParams.get('q') === BARCODE ? [product] : []);
   });
+  const h = await harness({
+    'select:recipes': [[{ id: ID }]], 'insert:generalPrices': [[{ id: PRICE_ID }]],
+  }, searchProduct);
+  try {
+    const response = await h.app.inject({
+      method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
+      payload: { barcode: padded, ...ingredient },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().price.sku, BARCODE);
+    assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
+      { country: 'IL', queryType: 'sku', q: padded },
+      { country: 'IL', queryType: 'sku', q: BARCODE },
+    ]);
+  } finally { await h.close(); }
+});
+
+test('barcode API unavailability returns 503 without retrying a padded SKU', async t => {
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json(
+    { error: { code: 'UNAVAILABLE' } }, { status: 503 },
+  ));
+  const h = await harness({ 'select:recipes': [[{ id: ID }]] }, searchProduct);
   try {
     const response = await h.app.inject({ method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
-      payload: { barcode: BARCODE, ...ingredient } });
+      payload: { barcode: `0${BARCODE}`, ...ingredient } });
     assert.equal(response.statusCode, 503, response.body);
     assert.equal(response.json().error.code, 'SUPERMARKET_UNAVAILABLE');
+    assert.equal(mock.mock.callCount(), 1);
     assert.equal(h.db.callsTo('insert', 'generalPrices').length, 0);
   } finally { await h.close(); }
 });
