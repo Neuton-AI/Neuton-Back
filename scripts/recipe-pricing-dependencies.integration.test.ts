@@ -17,7 +17,7 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
   const ingredientId = randomUUID(), inventoryId = randomUUID(), priceId = randomUUID();
   const shop = {
     id: shopId, name: 'Pricing sync', slug: shopId, currency: 'USD', timezone: 'UTC',
-    storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '0',
+    countryCode: null, storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '0',
     deliveryBaseFee: '0', deliveryRatePerKm: '0',
   };
   const app = await buildSyncApplication(db, shop, userId);

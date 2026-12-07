@@ -13,6 +13,7 @@ export interface ShopContext {
   name: string;
   slug: string;
   currency: string;
+  countryCode: string | null;
   timezone: string;
   storeAddress: string | null;
   targetProfitMargin: string;

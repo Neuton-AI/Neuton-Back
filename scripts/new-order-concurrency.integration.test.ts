@@ -25,7 +25,7 @@ async function fixture() {
     VALUES (${ingredientId}::uuid,${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
   const gate = pauseBeforeOrderWrite(db);
   const app = await buildSyncApplication(gate.database, {
-    id: shopId, name: 'Race fixture', slug: shopId, currency: 'USD', timezone: 'UTC', storeAddress: null,
+    id: shopId, name: 'Race fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
     targetProfitMargin: '30', hourlyLaborCost: '0', deliveryBaseFee: '5', deliveryRatePerKm: '999',
   }, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };

@@ -9,18 +9,62 @@ import type { Database } from '../src/db/client.js';
 import { recipeIngredients, type recipes } from '../src/db/schema/index.js';
 import { priceResult } from './support/priceResult.js';
 import { FakeDb } from './support/fakeDb.js';
+import type { ProductSearch } from '../src/lib/supermarket/scrapy-api.js';
+import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
+import postgres from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import * as schema from '../src/db/schema/index.js';
+import { saveScrapyPrice } from '../src/lib/recipePriceFallback.js';
+import { assertCatalogLinks } from '../src/lib/catalogLinks.js';
 
 const product = priceResult({ unitQty: 'l', quantity: '1', bIsWeighted: '0' });
 const line = { id: 'line-1', rawName: ' Milk ', rawMaterialName: ' Milk ', inventoryItemId: null, generalPriceId: null };
 const asDatabase = (db: FakeDb) => db as unknown as Database;
 
-async function linkRecipeFallbackPrices(db: Database, shopId: string, recipeId: string, search: typeof import('../src/lib/supermarket/product-search.js').searchProduct) {
+test('the same material and SKU keep separate prices by country and preserve the legacy row', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
+  const connection = postgres(testDatabaseUrl!);
+  const database = drizzle(connection, { schema });
+  const material = 'country-scoped milk';
+  const price = {
+    rawName: 'Milk', sku: '01234', rawMaterialName: material,
+    rawSrcUnit: 'l', srcUnit: 'l', baseUnit: 'ml' as const, baseUnitAmount: '1000.000',
+    baseUnitCost: '0.010000',
+  };
+  try {
+    await assert.rejects(database.transaction(async tx => {
+      const [legacy] = await tx.insert(schema.generalPrices).values(price).returning();
+      const [shop] = await tx.insert(schema.shops)
+        .values({ name: 'Country test', slug: 'country-price-test', countryCode: 'IL' }).returning();
+      assert.ok(legacy && shop);
+      const israel = await saveScrapyPrice(tx, 'IL', price);
+      const spain = await saveScrapyPrice(tx, 'ES', { ...price, baseUnitCost: '0.020000' });
+      const updatedSpain = await saveScrapyPrice(tx, 'ES', { ...price, baseUnitCost: '0.030000' });
+      assert.equal(updatedSpain, spain);
+      assert.equal(new Set([legacy.id, israel, spain]).size, 3);
+
+      const rows = await tx.select().from(schema.generalPrices);
+      const costs = Object.fromEntries(rows.filter(row => row.rawMaterialName === material)
+        .map(row => [row.countryCode ?? 'legacy', row.baseUnitCost]));
+      assert.deepEqual(costs, { legacy: '0.010000', IL: '0.010000', ES: '0.030000' });
+      await assertCatalogLinks(tx, shop.id, { ingredients: [{ generalPriceId: israel }, { generalPriceId: legacy.id }] });
+      await assert.rejects(assertCatalogLinks(tx, shop.id, { ingredients: [{ generalPriceId: spain }] }),
+        { statusCode: 403 });
+      tx.rollback();
+    }), /Rollback/);
+  } finally {
+    await connection.end();
+  }
+});
+
+async function linkRecipeFallbackPrices(db: Database, shopId: string, recipeId: string, search: ProductSearch) {
   // Read fixtures before preparing searches, then exercise the atomic persistence API.
   const fake = db as unknown as FakeDb;
   const ingredients = await db.select().from(recipeIngredients);
   fake.push('select', 'recipeIngredients', ingredients);
   const prepared = await prepareRecipeFallbackPrices(ingredients, search);
-  await db.transaction(tx => persistRecipeFallbackPrices(tx, shopId, recipeId, prepared));
+  await db.transaction(tx => persistRecipeFallbackPrices(tx, shopId, 'IL', recipeId, prepared));
 }
 
 test('fallback selects the highest score without name or price ranking filters', async () => {
@@ -39,6 +83,7 @@ test('fallback selects the highest score without name or price ranking filters',
   assert.equal(saved.baseUnitAmount, '1000.000');
   assert.equal(saved.rawName, 'Chocolate milk');
   assert.equal(saved.sku, '123');
+  assert.equal(saved.countryCode, 'IL');
   assert.equal(saved.rawMaterialName, 'milk');
   assert.deepEqual(db.onlyCallTo('update', 'recipeIngredients').set, { generalPriceId: 'price-1' });
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);

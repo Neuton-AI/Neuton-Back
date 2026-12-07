@@ -41,7 +41,7 @@ test('a deleted shop stops a media job before it reads or writes the document', 
     extractReceipt: async () => { throw new Error('read'); },
     extractRecipe: async () => { extracted = true; throw new Error('read'); },
     extractOrder: async () => { throw new Error('read'); },
-    searchProduct: async () => [],
+    searchProductForCountry: () => async () => [],
   }, data, { updateProgress: async () => undefined });
   assert.equal(extracted, false);
 });
@@ -81,9 +81,9 @@ test('owner delete removes one shop and refuses everyone else', {
     const owner = await account('owner');
     const admin = await account('admin');
     const stranger = await account('stranger');
-    const kept = await api.post('/api/v1/shops').set(headers(owner)).send({ name: 'Kept Shop' });
-    const doomed = await api.post('/api/v1/shops').set(headers(owner)).send({ name: 'Doomed Shop' });
-    const broken = await api.post('/api/v1/shops').set(headers(owner)).send({ name: 'Broken Shop' });
+    const kept = await api.post('/api/v1/shops').set(headers(owner)).send({ name: 'Kept Shop', countryCode: 'IL' });
+    const doomed = await api.post('/api/v1/shops').set(headers(owner)).send({ name: 'Doomed Shop', countryCode: 'IL' });
+    const broken = await api.post('/api/v1/shops').set(headers(owner)).send({ name: 'Broken Shop', countryCode: 'IL' });
     assert.equal(kept.status, 201);
     assert.equal(doomed.status, 201);
     assert.equal(broken.status, 201);

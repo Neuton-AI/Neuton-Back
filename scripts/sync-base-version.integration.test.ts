@@ -27,7 +27,7 @@ test(
         slug: shopId,
         currency: 'USD',
         timezone: 'UTC',
-        storeAddress: null,
+        countryCode: null, storeAddress: null,
         targetProfitMargin: '30',
         hourlyLaborCost: '25',
         deliveryBaseFee: '5',

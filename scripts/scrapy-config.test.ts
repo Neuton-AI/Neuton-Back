@@ -5,24 +5,18 @@ import test from 'node:test';
 
 function loadConfig(overrides: NodeJS.ProcessEnv) {
   return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval',
-    'import { env } from "./src/env.ts"; console.log(env.SCRAPY_SEARCH_COUNTRY);'], {
+    'import "./src/env.ts";'], {
     env: { ...process.env, ...overrides },
     encoding: 'utf8',
   });
 }
 
-test('Scrapy config canonicalizes a mixed-case market', () => {
-  const result = loadConfig({ SCRAPY_SEARCH_COUNTRY: 'iL' });
+test('Scrapy config starts without a deployment country', () => {
+  const result = loadConfig({ SCRAPY_SEARCH_COUNTRY: undefined });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), 'IL');
 });
 
-test('Scrapy config rejects missing or invalid credentials, country, and insecure deployed URLs', () => {
-  for (const country of [undefined, '', 'IL ', '1L', 'ÉL', 'ISR']) {
-    const result = loadConfig({ SCRAPY_SEARCH_COUNTRY: country });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /SCRAPY_SEARCH_COUNTRY/);
-  }
+test('Scrapy config rejects missing or invalid credentials and insecure deployed URLs', () => {
   for (const key of [undefined, ' ']) {
     const result = loadConfig({ SCRAPY_API_KEY: key });
     assert.equal(result.status, 1);

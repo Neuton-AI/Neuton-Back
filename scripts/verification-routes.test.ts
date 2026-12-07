@@ -137,6 +137,7 @@ test('recipe verification retains normalized supermarket ingredient corrections'
   const h = await catalog({
     'select:recipes': [[{ id: ID, status: 'unverified' }]],
     'update:recipes': [[recipeRow({ id: ID, status: 'verified' })]],
+    'select:generalPrices': [[{ id: LINE_ID }]],
   });
   try {
     const response = await h.app.inject({

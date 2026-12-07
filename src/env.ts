@@ -53,7 +53,6 @@ const envSchema = z.object({
 
   SCRAPY_API_BASE_URL: z.string().url().default('http://localhost:3000'),
   SCRAPY_API_KEY: z.string().trim().min(1, 'SCRAPY_API_KEY is required'),
-  SCRAPY_SEARCH_COUNTRY: z.string().length(2).regex(/^[A-Za-z]{2}$/).toUpperCase(),
   SCRAPY_API_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(5000),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),

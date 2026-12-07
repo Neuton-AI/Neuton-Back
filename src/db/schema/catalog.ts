@@ -11,6 +11,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { INVENTORY_UNITS, RECIPE_STATUSES } from './enums.js';
 import { shops } from './identity.js';
@@ -85,11 +86,12 @@ export const recipes = pgTable('recipes', {
     .where(sql`${t.storagePath} IS NOT NULL`),
 }));
 
-/** Global material/SKU cache. Null conversions are deliberately unresolved. */
+/** Country-scoped Scrapy offers, plus historical and manual prices without a country. */
 export const generalPrices = pgTable('general_prices', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   rawName: text('raw_name').notNull(),
   sku: text('sku'),
+  countryCode: varchar('country_code', { length: 2 }),
   rawMaterialName: text('raw_material_name').notNull(),
   rawSrcUnit: text('raw_src_unit'),
   srcUnit: text('src_unit'),
@@ -98,7 +100,11 @@ export const generalPrices = pgTable('general_prices', {
   baseUnitCost: numeric('base_unit_cost', { precision: 18, scale: 6 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
-  materialSkuUnique: uniqueIndex('general_prices_material_sku_unique').on(t.rawMaterialName, t.sku),
+  legacyMaterialSkuUnique: uniqueIndex('general_prices_legacy_material_sku_unique')
+    .on(t.rawMaterialName, t.sku).where(sql`${t.countryCode} IS NULL`),
+  marketMaterialSkuUnique: uniqueIndex('general_prices_country_material_sku_unique')
+    .on(t.countryCode, t.rawMaterialName, t.sku),
+  canonicalCountryCode: check('general_prices_country_code_canonical', sql`${t.countryCode} ~ '^[A-Z]{2}$'`),
   skuIdx: index('general_prices_sku_idx').on(t.sku),
 }));
 

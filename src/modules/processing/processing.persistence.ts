@@ -264,6 +264,7 @@ export async function recipeShop(deps: WorkerDeps, shopId: string) {
     .select({
       hourlyLaborCost: shops.hourlyLaborCost,
       targetProfitMargin: shops.targetProfitMargin,
+      countryCode: shops.countryCode,
     })
     .from(shops)
     .where(eq(shops.id, shopId))
@@ -288,7 +289,7 @@ export async function saveRecipe(
   convertedRecipe: ReturnType<typeof convertRecipeToBaseUnits>,
   linkedIngredientIds: (string | null)[],
   fallbackPrices: Awaited<ReturnType<typeof prepareRecipeFallbackPrices>>,
-  shop: Awaited<ReturnType<typeof recipeShop>>,
+  shop: NonNullable<Awaited<ReturnType<typeof recipeShop>>>,
   jobLogger: Logger,
 ) {
   const {
@@ -360,6 +361,7 @@ export async function saveRecipe(
       await persistRecipeFallbackPrices(
         tx,
         data.shopId,
+        shop.countryCode,
         existingRecipe.id,
         fallbackPrices,
       );
@@ -430,6 +432,7 @@ export async function saveRecipe(
       await persistRecipeFallbackPrices(
         tx,
         data.shopId,
+        shop.countryCode,
         recipe.id,
         fallbackPrices,
       );

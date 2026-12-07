@@ -28,7 +28,7 @@ test(
     ] as const;
     const userId = randomUUID();
     const recipeId = randomUUID();
-    const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5',deliveryRatePerKm:'1'},userId);
+    const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',countryCode:null, storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5',deliveryRatePerKm:'1'},userId);
     try {
       await db.execute(
         sql`insert into public.users(id,email, password_hash) VALUES (${userId}::uuid, 'sync@example.com', 'unused-fixture-hash')`,
@@ -73,7 +73,7 @@ test(
       const actor: ActorContext = {
         role: 'owner', user: { id: userId, email: null, fullName: null, avatarUrl: null },
         shop: { id: shopId, name: 'Sync fixture', slug: shopId, currency: 'USD', timezone: 'UTC',
-          storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5', deliveryRatePerKm: '1' },
+          countryCode: null, storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5', deliveryRatePerKm: '1' },
         requestId: randomUUID(), traceId: randomUUID(), log: apiLogger,
       };
       const guarded: SyncMutation = {

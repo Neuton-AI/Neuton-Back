@@ -11,6 +11,7 @@ import { quantity } from '../../lib/money.js';
 import type { CreateRecipeInput, RecipeDto, RecipeQuery, RecipeSourceDto, RecipePatchInput, PreparedRecipeIngredient, VerifyRecipeInput } from './contracts.js';
 import type { prepareManualProduct } from '../../lib/manualProduct.js';
 import type { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
+import { saveScrapyPrice } from '../../lib/recipePriceFallback.js';
 import { env } from '../../env.js';
 import { assertRecipeCapacity } from '../billing/quota.persistence.js';
 export const RECIPE_DATABASE = Symbol('RECIPE_DATABASE');
@@ -219,18 +220,10 @@ export class RecipePersistence {
     return { ...product, id: saved.id, name: product.rawName };
   }
   async barcodePrice(
+    countryCode: string,
     price: Awaited<ReturnType<typeof prepareBarcodePrice>>['price'],
   ) {
-    const [saved] = await this.database
-      .insert(generalPrices)
-      .values(price)
-      .onConflictDoUpdate({
-        target: [generalPrices.rawMaterialName, generalPrices.sku],
-        set: price,
-      })
-      .returning({ id: generalPrices.id });
-    if (!saved) throw new Error('general price upsert returned no row');
-    return saved.id;
+    return saveScrapyPrice(this.database, countryCode, price);
   }
 }
 

@@ -9,7 +9,7 @@ import type {
   RecipeExtraction,
 } from '../src/lib/gemini.js';
 import type { MediaJobData } from '../src/lib/queue.js';
-import { searchProduct } from '../src/lib/supermarket/product-search.js';
+import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
 import {
   findOrCreateInventoryItem,
   processOrderDocument,
@@ -39,7 +39,7 @@ interface Harness {
   extracted: { storagePath: string | null; mimeType: string; data: string }[];
 }
 
-const DEFAULT_SHOP = { hourlyLaborCost: '0', targetProfitMargin: '0.00' };
+const DEFAULT_SHOP = { hourlyLaborCost: '0', targetProfitMargin: '0.00', countryCode: 'ES' };
 
 /**
  * Every handler now starts by confirming the shop still exists: a shop deleted
@@ -82,7 +82,7 @@ function harness(options: {
 
   const deps: WorkerDeps = {
     db: db as unknown as WorkerDeps['db'],
-    searchProduct: async () => [],
+    searchProductForCountry: () => async () => [],
     getObjectBytes: async () => new Uint8Array([104, 105]),
     extractReceipt: async (input) => {
       record(input.mimeType, input.data);
@@ -226,12 +226,12 @@ test('receipt: hands a receipt to review inside one transaction when ranked sear
     }
     return Response.json([]);
   });
-  deps.searchProduct = searchProduct;
+  deps.searchProductForCountry = searchProductForCountry;
   await processReceipt(deps, jobData, job);
 
   assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
-    { country: 'IL', queryType: 'name', q: 'Flour' },
-    { country: 'IL', queryType: 'name', q: 'Flour', alternativeQuery: 'Wheat flour' },
+    { country: 'ES', queryType: 'name', q: 'Flour' },
+    { country: 'ES', queryType: 'name', q: 'Flour', alternativeQuery: 'Wheat flour' },
   ]);
   assert.equal(db.transactionCount, 1);
 
@@ -271,6 +271,22 @@ test('receipt: hands a receipt to review inside one transaction when ranked sear
   assert.equal(patch.receiptDate, '2026-09-30');
   assert.equal(patch.merchantName, 'Shufersal');
   assert.equal(patch.errorMessage, null, 'a previous failure message must be cleared');
+});
+
+test('receipt: a shop without a country can review extraction without a Scrapy lookup', async () => {
+  const { db, deps, job, jobData } = harness({
+    responses: {
+      'select:shops': [[{ ...DEFAULT_SHOP, countryCode: null }]],
+      'select:receipts': [[{ id: 'rcpt-1' }]],
+      ...ONE_ITEM_EXTRACTED,
+    },
+    extractions: { receipt: receipt() },
+  });
+  deps.searchProductForCountry = () => {
+    assert.fail('Missing shop country should skip Scrapy');
+  };
+  await processReceipt(deps, jobData, job);
+  assert.ok(db.callsTo('update', 'receipts').some(call => call.set?.status === 'unverified'));
 });
 
 test('receipt: the header total falls back to the sum of the line totals', async () => {
@@ -591,18 +607,19 @@ test('recipe: both extraction paths search the full ingredient phrase before com
       requests.push(url);
       assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
       assert.equal(db.transactionCount, 0, 'external searches precede the save transaction');
-      return Response.json([priceResult({ itemName: rawMaterialName, itemPrice: '5', unitQty: 'kg', quantity: '1' })]);
+      return Response.json([priceResult({ countryCode: 'ES', itemName: rawMaterialName, itemPrice: '5', unitQty: 'kg', quantity: '1' })]);
     });
-    deps.searchProduct = searchProduct;
+    deps.searchProductForCountry = searchProductForCountry;
     try {
       await processRecipe(deps, jobData, job);
     } finally {
       fetchMock.mock.restore();
     }
     assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
-      { country: 'IL', queryType: 'name', q: rawMaterialName },
+      { country: 'ES', queryType: 'name', q: rawMaterialName },
     ]);
     assert.equal(db.onlyCallTo('update', 'recipeIngredients').set?.generalPriceId, 'price-1');
+    assert.equal((db.onlyCallTo('insert', 'generalPrices').values as { countryCode: string }).countryCode, 'ES');
     assert.equal(db.onlyCallTo('update', 'recipeIngredients').inTransaction, true);
     assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
   }
@@ -1160,7 +1177,7 @@ test('recipe: both save paths preserve repeated linked lines before verification
       extractions: { recipe: { ...RECIPE, ingredients: ingredients.map(line => ({ ...line, baseUnit: null, baseUnitAmount: null })) } },
     });
     let searches = 0;
-    deps.searchProduct = async () => { searches++; return []; };
+    deps.searchProductForCountry = () => async () => { searches++; return []; };
     await processRecipe(deps, jobData, job);
     const bill = db.onlyCallTo('insert', 'recipeIngredients').values as Array<Record<string, unknown>>;
     assert.deepEqual(bill.map(line => line.inventoryItemId), ['inv-1', 'inv-1', 'inv-1']);

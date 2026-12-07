@@ -1,7 +1,7 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { enrichReciptItems, getScoredEnrichment, getValidNameEnrichment } from '../src/lib/supermarket/product-search.js';
+import { enrichReciptItems, getScoredEnrichment, getValidNameEnrichment, searchProductForCountry } from '../src/lib/supermarket/product-search.js';
 import { priceResult } from './support/priceResult.js';
 import type { ReceiptExtraction } from '../src/lib/gemini.js';
 
@@ -38,7 +38,7 @@ test('receipt sends one ranked fallback with both phrases and keeps the first fi
     assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
     return Response.json(url.searchParams.has('alternativeQuery') ? ranked : []);
   });
-  const result = await enrichReciptItems(receipt('00123'));
+  const result = await enrichReciptItems(receipt('00123'), searchProductForCountry('IL'));
   assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
     { country: 'IL', queryType: 'sku', q: '00123' },
     { country: 'IL', queryType: 'name', q: 'Receipt milk' },
