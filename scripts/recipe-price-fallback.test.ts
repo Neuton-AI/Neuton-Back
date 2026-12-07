@@ -144,7 +144,8 @@ test('repeated material names share one search, upsert and saved ID in a short t
 
 test('catalog search keeps invalid-price winners available for explicit unresolved handling', async () => {
   const { createScrapySearch } = await import('../src/lib/supermarket/scrapy-api.js');
-  const search = createScrapySearch({ baseUrl: 'http://localhost:3000', fetch: async () => Response.json([
+  const search = createScrapySearch({ baseUrl: 'http://localhost:3000', apiKey: 'synthetic-scrapy-key', country: 'IL',
+    fetch: async () => Response.json([
     { ...product, itemName: 'Milk', itemPrice: '', score: 9500 },
     { ...product, itemCode: '456', itemName: 'Milk fresh', score: 5000 },
   ]) });

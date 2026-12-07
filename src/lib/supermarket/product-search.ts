@@ -7,17 +7,19 @@ export type { ScrapyProduct as PriceResult } from './scrapy-api.js';
 
 const remoteSearch = createScrapySearch({
   baseUrl: env.SCRAPY_API_BASE_URL,
+  apiKey: env.SCRAPY_API_KEY,
+  country: env.SCRAPY_SEARCH_COUNTRY,
   timeoutMs: env.SCRAPY_API_TIMEOUT_MS,
 });
 
-export const searchProduct: ProductSearch = async (query, queryType = 'name') => {
+export const searchProduct: ProductSearch = async (query, queryType = 'name', alternativeQuery) => {
   try {
-    return await remoteSearch(query, queryType);
+    return await remoteSearch(query, queryType, alternativeQuery);
   } catch (error) {
     apiLogger.warn({
       event: 'supermarket_search_failed', queryType,
       ...(error instanceof ScrapyApiError ? {
-        reason: error.reason, upstreamStatus: error.upstreamStatus,
+        reason: error.reason, upstreamStatus: error.upstreamStatus, upstreamCode: error.upstreamCode,
         retryAfterSeconds: error.retryAfterSeconds, upstreamRequestId: error.requestId,
       } : { reason: 'invalid_query' }),
     }, 'Supermarket search failed');

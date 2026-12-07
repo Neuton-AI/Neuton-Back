@@ -3,6 +3,7 @@ import { AppError } from '../errors.js';
 
 // The API returns raw camelCase columns, not normalized package fields.
 const productSchema = z.object({
+  countryCode: z.string(),
   chainId: z.string().min(1),
   itemCode: z.string().min(1),
   itemName: z.string().nullable(),
@@ -15,7 +16,14 @@ const productSchema = z.object({
 
 export type ScrapyProduct = z.infer<typeof productSchema>;
 export type QueryType = 'name' | 'sku';
-export type ProductSearch = (query: string, queryType?: QueryType) => Promise<ScrapyProduct[]>;
+export type ProductSearch = (query: string, queryType?: QueryType, alternativeQuery?: string) => Promise<ScrapyProduct[]>;
+
+const errorCodeSchema = z.object({
+  error: z.object({
+    code: z.enum(['UNSUPPORTED_COUNTRY', 'VALIDATION_ERROR', 'UNAUTHORIZED', 'INVALID_API_KEY',
+      'API_KEY_REVOKED', 'API_KEY_EXPIRED', 'RATE_LIMITED', 'UNAVAILABLE']),
+  }),
+});
 
 export class ScrapyApiError extends AppError {
   constructor(
@@ -23,6 +31,7 @@ export class ScrapyApiError extends AppError {
     readonly upstreamStatus?: number,
     readonly retryAfterSeconds?: number,
     readonly requestId?: string,
+    readonly upstreamCode?: string,
   ) {
     super(503, 'SUPERMARKET_UNAVAILABLE', 'Supermarket search is temporarily unavailable');
     this.name = 'ScrapyApiError';
@@ -37,6 +46,8 @@ function retryAfter(value: string | null): number | undefined {
 
 export function createScrapySearch(options: {
   baseUrl: string;
+  apiKey: string;
+  country: string;
   timeoutMs?: number;
   fetch?: (url: URL, init: RequestInit) => Promise<Response>;
 }): ProductSearch {
@@ -44,33 +55,58 @@ export function createScrapySearch(options: {
   if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
     throw new Error('Scrapy-API base URL must be HTTP(S) without credentials');
   }
+  const apiKey = options.apiKey.trim();
+  if (!apiKey) throw new Error('Scrapy-API key is required');
+  if (options.country.length !== 2 || !/^[A-Za-z]{2}$/.test(options.country)) {
+    throw new Error('Invalid Scrapy-API country');
+  }
+  const country = options.country.toUpperCase();
   const timeoutMs = options.timeoutMs ?? 5000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error('Invalid Scrapy-API timeout');
-  return async (query, queryType = 'name') => {
+  return async (query, queryType = 'name', alternativeQuery) => {
     const q = query.trim();
     if (!q) return [];
     if (q.length > 200) throw new AppError(400, 'BAD_REQUEST', 'Search query exceeds 200 characters');
     const url = new URL(endpoint);
-    url.search = new URLSearchParams({ q, queryType, limitPerChain: '10' }).toString();
+    const params = new URLSearchParams({ q, queryType, country });
+    const alternate = alternativeQuery?.trim();
+    if (queryType === 'name' && alternate && alternate !== q) {
+      if (alternate.length > 200) {
+        throw new AppError(400, 'BAD_REQUEST', 'Alternative search query exceeds 200 characters');
+      }
+      params.set('alternativeQuery', alternate);
+    }
+    url.search = params.toString();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response | undefined;
     try {
       response = await (options.fetch ?? globalThis.fetch)(url, {
-        signal: controller.signal, headers: { accept: 'application/json' }, redirect: 'error',
+        signal: controller.signal,
+        headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` },
+        redirect: 'error',
       });
+      const requestId = response.headers.get('x-request-id') ?? undefined;
       if (!response.ok) {
+        const parsed = errorCodeSchema.safeParse(await response.json().catch(() => undefined));
         throw new ScrapyApiError('http', response.status,
-          retryAfter(response.headers.get('retry-after')), response.headers.get('x-request-id') ?? undefined);
+          retryAfter(response.headers.get('retry-after')), requestId,
+          parsed.success ? parsed.data.error.code : undefined);
       }
       const body: unknown = await response.json();
       const parsed = z.array(productSchema).safeParse(body);
-      if (!parsed.success) throw new ScrapyApiError('response');
+      if (!parsed.success || parsed.data.some(row => row.countryCode !== country)) {
+        throw new ScrapyApiError('response', response.status, undefined, requestId);
+      }
       return parsed.data;
     } catch (error) {
       if (error instanceof ScrapyApiError) throw error;
-      throw new ScrapyApiError(controller.signal.aborted ? 'timeout' :
-        error instanceof SyntaxError ? 'response' : 'network');
+      if (controller.signal.aborted) throw new ScrapyApiError('timeout');
+      if (error instanceof SyntaxError) {
+        throw new ScrapyApiError('response', response?.status, undefined,
+          response?.headers.get('x-request-id') ?? undefined);
+      }
+      throw new ScrapyApiError('network');
     } finally {
       clearTimeout(timer);
       await response?.body?.cancel().catch(() => undefined);
