@@ -143,12 +143,14 @@ test('onboarding creates shop and owner in one transaction; the delivery preview
     const response = await request(h.app.getHttpServer())
       .post('/api/v1/shops')
       .set('Cookie', '__Host-neuton-session=test')
-      .send({ name: 'Shop', deliveryRatePerKm: 999 });
+      .send({ name: 'Shop', countryCode: 'es', deliveryRatePerKm: 999 });
     assert.equal(response.status, 201);
     assert.equal(response.body.shop.targetProfitMargin, '30.00');
+    assert.equal(response.body.shop.countryCode, 'ES');
     assert.equal('privateColumn' in response.body.shop, false);
     assert.equal(db.onlyCallTo('insert', 'shopMembers').inTransaction, true);
     assert.equal((db.onlyCallTo('insert', 'shops').values as Record<string, unknown>).deliveryRatePerKm, undefined);
+    assert.equal((db.onlyCallTo('insert', 'shops').values as Record<string, unknown>).countryCode, 'ES');
     const preview = await request(h.app.getHttpServer())
       .get('/api/v1/shop/delivery-preview?distanceKm=2')
       .set(headers);
