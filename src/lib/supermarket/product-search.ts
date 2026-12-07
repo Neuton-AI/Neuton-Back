@@ -36,14 +36,19 @@ export async function getValidNameEnrichment(name: string, search: ProductSearch
 }
 
 export async function getScoredEnrichment(rawName: string, rawMaterialName: string, search: ProductSearch = searchProduct) {
-  const results = await Promise.all([search(rawName, 'name'), search(rawMaterialName, 'name')]);
-  return results.flat().sort((a, b) => b.score - a.score).slice(0, 5);
+  const primary = rawName.trim();
+  const material = rawMaterialName.trim();
+  const query = primary || material;
+  if (!query) return [];
+  const alternative = primary && material && material !== primary ? material : undefined;
+  const results = await search(query, 'name', alternative);
+  return results.slice(0, 5);
 }
 
 export async function enrichReciptItems(extraction: ReceiptExtraction, search: ProductSearch = searchProduct) {
   // Enrichment is optional; an API failure must not discard an extracted receipt.
-  const availableSearch: ProductSearch = async (query, type) => {
-    try { return await search(query, type); } catch { return []; }
+  const availableSearch: ProductSearch = async (query, type, alternative) => {
+    try { return await search(query, type, alternative); } catch { return []; }
   };
   return Promise.all(extraction.items.map(async item => {
     let itemEnrichment = item.rawSku ? await getValidSkuEnrichment(item.rawSku, availableSearch) : [];

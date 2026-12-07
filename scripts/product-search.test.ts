@@ -1,7 +1,7 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { enrichReciptItems, getValidNameEnrichment } from '../src/lib/supermarket/product-search.js';
+import { enrichReciptItems, getScoredEnrichment, getValidNameEnrichment } from '../src/lib/supermarket/product-search.js';
 import { priceResult } from './support/priceResult.js';
 import type { ReceiptExtraction } from '../src/lib/gemini.js';
 
@@ -30,27 +30,42 @@ test('exact name match stops fallback; null and partial names do not qualify', a
   assert.deepEqual(await getValidNameEnrichment('Milk', async () => [priceResult({ itemName: null })]), []);
 });
 
-test('fallback merges both names, orders API scores, and keeps five including duplicate products', async () => {
-  const queries: string[] = [];
-  const raw = [priceResult({ itemCode: 'a', score: 30 }), priceResult({ itemCode: 'b', score: 10 })];
-  const material = [priceResult({ itemCode: 'c', score: 50 }), priceResult({ itemCode: 'a', score: 40 }),
-    priceResult({ itemCode: 'd', score: 20 }), priceResult({ itemCode: 'e', score: 1 })];
-  const result = await enrichReciptItems(receipt(), async (q, type) => {
-    assert.equal(type, 'name'); queries.push(q);
-    return q === 'Receipt milk' ? raw : material;
+test('receipt sends one ranked fallback with both phrases and keeps the first five in API order', async t => {
+  const requests: URL[] = [];
+  const ranked = ['z', 'a', 'c', 'd', 'e', 'f'].map(itemCode => priceResult({ itemCode }));
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    requests.push(url);
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
+    return Response.json(url.searchParams.has('alternativeQuery') ? ranked : []);
   });
-  assert.deepEqual(queries, ['Receipt milk', 'Receipt milk', 'Milk']);
-  assert.deepEqual(result[0]?.itemEnrichment?.map(row => [row.itemCode, row.score]),
-    [['c', 50], ['a', 40], ['a', 30], ['d', 20], ['b', 10]]);
+  const result = await enrichReciptItems(receipt('00123'));
+  assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
+    { country: 'IL', queryType: 'sku', q: '00123' },
+    { country: 'IL', queryType: 'name', q: 'Receipt milk' },
+    { country: 'IL', queryType: 'name', q: 'Receipt milk', alternativeQuery: 'Milk' },
+  ]);
+  assert.deepEqual(result[0]?.itemEnrichment, ranked.slice(0, 5));
 });
 
-test('receipt remains processable when search fails; a successful alternate name still enriches', async () => {
+test('receipt remains processable when searches fail and can enrich after an exact lookup fails', async () => {
   for (const partialSuccess of [false, true]) {
-    const result = await enrichReciptItems(receipt('00123'), async q => {
-      if (partialSuccess && q === 'Milk') return [priceResult()];
+    const result = await enrichReciptItems(receipt('00123'), async (_q, _type, alternative) => {
+      if (partialSuccess && alternative === 'Milk') return [priceResult()];
       throw new Error('API unavailable');
     });
     assert.equal(result[0]?.item.isSkuEnriched, false);
     assert.deepEqual(result[0]?.itemEnrichment, partialSuccess ? [priceResult()] : []);
   }
+});
+
+test('receipt ranked search promotes a material-only phrase and skips empty input', async () => {
+  const search = async (q: string, type?: string, alternate?: string) => {
+    assert.equal(q, 'Milk');
+    assert.equal(type, 'name');
+    assert.equal(alternate, undefined);
+    return [priceResult()];
+  };
+  assert.deepEqual(await getScoredEnrichment(' ', ' Milk ', search), [priceResult()]);
+  assert.deepEqual(await getScoredEnrichment('Milk', ' Milk ', search), [priceResult()]);
+  assert.deepEqual(await getScoredEnrichment('', ' ', async () => assert.fail('Must not search')), []);
 });
