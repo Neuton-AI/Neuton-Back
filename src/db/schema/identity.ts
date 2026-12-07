@@ -58,6 +58,7 @@ export const shops = pgTable('shops', {
   currency: char('currency', { length: 3 }).notNull().default('USD'),
   timezone: text('timezone').notNull().default('UTC'),
   storeAddress: text('store_address'),
+  countryCode: varchar('country_code', { length: 2 }),
   targetProfitMargin: numeric('target_profit_margin', { precision: 5, scale: 2 })
     .notNull()
     .default('0.00'),
@@ -74,6 +75,7 @@ export const shops = pgTable('shops', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   slugUnique: uniqueIndex('shops_slug_unique').on(t.slug),
+  canonicalCountryCode: check('shops_country_code_canonical', sql`${t.countryCode} ~ '^[A-Z]{2}$'`),
 }));
 
 export const shopMembers = pgTable('shop_members', {

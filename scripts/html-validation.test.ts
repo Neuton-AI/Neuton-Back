@@ -160,7 +160,7 @@ test('POST /shops refuses HTML in the shop address', async () => {
     const response = await testApp.app.inject({
       method: 'POST',
       url: '/api/v1/shops',
-      payload: { name: 'Test Shop', storeAddress: '<svg onload=alert(3)>' },
+      payload: { name: 'Test Shop', countryCode: 'IL', storeAddress: '<svg onload=alert(3)>' },
     });
 
     assert.equal(response.statusCode, 400);

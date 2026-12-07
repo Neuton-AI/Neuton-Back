@@ -26,6 +26,7 @@ export function mapShop(row: Shop): ShopDto {
     slug: row.slug,
     lastOrderNumber: row.lastOrderNumber,
     currency: row.currency,
+    countryCode: row.countryCode,
     timezone: row.timezone,
     storeAddress: row.storeAddress,
     targetProfitMargin: row.targetProfitMargin,
@@ -92,6 +93,7 @@ export class ShopsPersistence {
         .values({
           name: body.name,
           slug,
+          countryCode: body.countryCode,
           storeAddress: body.storeAddress ?? null,
           targetProfitMargin: body.targetProfitMargin.toFixed(2),
           hourlyLaborCost: body.hourlyLaborCost.toFixed(2),

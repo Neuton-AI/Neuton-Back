@@ -35,7 +35,7 @@ test(
       await connection`INSERT INTO users(id, email, password_hash) VALUES (${userId}, 'owner@example.test', 'unused-fixture-hash')`;
       const database = drizzle(connection, { schema });
       const persistence = new ShopsPersistence(database);
-      const body = createShopSchema.parse({ name: 'Existing' });
+      const body = createShopSchema.parse({ name: 'Existing', countryCode: 'IL' });
       await assert.rejects(persistence.create(userId, body));
       assert.equal(
         (await connection`SELECT count(*)::int as n FROM shops`)[0]?.n,
@@ -47,9 +47,16 @@ test(
       const first = await persistence.create(userId, body);
       const second = await persistence.create(
         userId,
-        createShopSchema.parse({ name: 'Another' }),
+        createShopSchema.parse({ name: 'Another', countryCode: ' es ' }),
       );
       assert.equal(first.slug, 'existing');
+      assert.equal(first.countryCode, 'IL');
+      assert.equal(second.countryCode, 'ES');
+      assert.equal((await persistence.find(second.id)).countryCode, 'ES');
+      const [legacy] = await database.insert(schema.shops).values({ name: 'Legacy', slug: 'legacy' }).returning();
+      assert.equal(legacy?.countryCode, null);
+      assert.equal(createShopSchema.safeParse({ name: 'Another' }).success, false);
+      assert.equal(createShopSchema.safeParse({ name: 'Another', countryCode: '123' }).success, false);
       assert.equal(
         await generateUniqueSlug('Existing', database, {
           excludeShopId: second.id,

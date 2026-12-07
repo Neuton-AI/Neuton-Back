@@ -34,6 +34,7 @@ export function shopNameMatches(storedName: string, typedName: string) {
 
 export const createShopSchema = z.object({
   name: htmlFree(z.string().trim().min(2).max(120)),
+  countryCode: z.string().trim().regex(/^[A-Za-z]{2}$/, 'Enter a two-letter country code').toUpperCase(),
   storeAddress: htmlFree(z.string().trim().max(300)).optional(),
   targetProfitMargin: z.coerce.number().min(0).max(999).default(35),
   hourlyLaborCost: z.coerce.number().min(0).max(100_000).default(18),
@@ -56,6 +57,7 @@ export interface ShopDto {
   slug: string;
   lastOrderNumber: number;
   currency: string;
+  countryCode: string | null;
   timezone: string;
   storeAddress: string | null;
   targetProfitMargin: string;
