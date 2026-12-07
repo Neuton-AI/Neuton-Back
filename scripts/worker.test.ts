@@ -9,6 +9,7 @@ import type {
   RecipeExtraction,
 } from '../src/lib/gemini.js';
 import type { MediaJobData } from '../src/lib/queue.js';
+import { searchProduct } from '../src/lib/supermarket/product-search.js';
 import {
   findOrCreateInventoryItem,
   processOrderDocument,
@@ -559,25 +560,34 @@ test('recipe: a duplicate name is suffixed instead of failing the job', async ()
   }
 });
 
-test('recipe: both extraction paths apply external fallback before committing the recipe', async () => {
+test('recipe: both extraction paths search the full ingredient phrase before committing', async t => {
+  const rawMaterialName = 'Unsweetened oat milk';
   for (const existing of [false, true]) {
     const { db, deps, job, jobData } = harness({
       responses: {
         'select:recipes': existing ? [[{ id: 'rec-1', status: 'processing' }]] : [[]],
         'insert:recipes': [[{ id: 'rec-1', name: 'Focaccia' }]],
-        'select:recipeIngredients': [[{ id: 'line-1', rawName: 'Flour', rawMaterialName: 'Flour', inventoryItemId: null, generalPriceId: null }]],
+        'select:recipeIngredients': [[{ id: 'line-1', rawName: rawMaterialName, rawMaterialName, inventoryItemId: null, generalPriceId: null }]],
         'insert:generalPrices': [[{ id: 'price-1' }]],
       },
-      extractions: { recipe: { ...RECIPE, ingredients: [RECIPE.ingredients[0]!] } },
+      extractions: { recipe: { ...RECIPE, ingredients: [{ ...RECIPE.ingredients[0]!, rawMaterialName }] } },
     });
-    const queries: string[] = [];
-    deps.searchProduct = async (query) => {
-      queries.push(query);
+    const requests: URL[] = [];
+    const fetchMock = t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+      requests.push(url);
+      assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
       assert.equal(db.transactionCount, 0, 'external searches precede the save transaction');
-      return [priceResult({ itemName: 'Flour', itemPrice: '5', score: 9500, unitQty: 'kg', quantity: '1' })];
-    };
-    await processRecipe(deps, jobData, job);
-    assert.deepEqual(queries, ['flour']);
+      return Response.json([priceResult({ itemName: rawMaterialName, itemPrice: '5', unitQty: 'kg', quantity: '1' })]);
+    });
+    deps.searchProduct = searchProduct;
+    try {
+      await processRecipe(deps, jobData, job);
+    } finally {
+      fetchMock.mock.restore();
+    }
+    assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
+      { country: 'IL', queryType: 'name', q: rawMaterialName },
+    ]);
     assert.equal(db.onlyCallTo('update', 'recipeIngredients').set?.generalPriceId, 'price-1');
     assert.equal(db.onlyCallTo('update', 'recipeIngredients').inTransaction, true);
     assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);

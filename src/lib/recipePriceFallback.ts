@@ -39,14 +39,14 @@ export async function prepareRecipeFallbackPrices(
   const matches: PreparedPrices = new Map();
   for (const ingredient of ingredients) {
     if (ingredient.inventoryItemId || ingredient.generalPriceId) continue;
-    const query = normalizePriceName(ingredient.rawMaterialName);
-    if (!query || matches.has(query)) continue;
+    const query = ingredient.rawMaterialName.trim();
+    const key = normalizePriceName(query);
+    if (!key || matches.has(key)) continue;
     try {
       const product = selectFallbackProduct(await search(query));
-      matches.set(query, product ? normalizeProductPrice(product, query) : null);
-    } catch (error) {
-      console.error('failed to fetch price for', query, error);
-      matches.set(query, null);
+      matches.set(key, product ? normalizeProductPrice(product, key) : null);
+    } catch {
+      matches.set(key, null);
     }
   }
   return matches;

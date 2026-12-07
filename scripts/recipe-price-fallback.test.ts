@@ -33,7 +33,7 @@ test('fallback selects the highest score without name or price ranking filters',
     queries.push(query);
     return [{ ...product, itemPrice: '7' }, product, { ...product, itemName: 'Chocolate milk', score: 9000, itemPrice: '2' }];
   });
-  assert.deepEqual(queries, ['milk']);
+  assert.deepEqual(queries, ['Milk']);
   const saved = db.onlyCallTo('insert', 'generalPrices').values as Record<string, unknown>;
   assert.equal(saved.baseUnitCost, '0.002000');
   assert.equal(saved.baseUnitAmount, '1000.000');
