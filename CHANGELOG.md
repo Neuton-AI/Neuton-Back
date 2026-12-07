@@ -12,6 +12,7 @@
   including known production cost and costing completeness.
 
 ### Changed
+- Receipt and recipe supermarket lookups use authenticated, country-scoped Scrapy search. Ranked receipt suggestions preserve the original receipt phrase and can use an alternate ingredient name.
 - New order input requires a customer and address and validates bounded expected prices and confirmed exclusions.
 - Reviewed orders require a delivery date. Older clients can still omit the date.
 - Order creation uses the final delivery fee or shop default, without distance rates.
