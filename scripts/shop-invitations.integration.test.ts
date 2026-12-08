@@ -47,7 +47,7 @@ async function invitationFixture(observe?: (event: Record<string, unknown>) => v
     };
   }
   async function shop(owner: Awaited<ReturnType<typeof account>>, name: string) {
-    const result = await api.post('/api/v1/shops').set(owner.headers).send({ name }).expect(201);
+    const result = await api.post('/api/v1/shops').set(owner.headers).send({ name, countryCode: 'IL' }).expect(201);
     return result.body.shop.id as string;
   }
   return { app, api, account, shop };

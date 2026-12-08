@@ -116,6 +116,7 @@ test('manual replacement saves selected recipe usage and general-price link with
   const db = new FakeDb({
     'select:recipes': [[{ id: ID }], [{ id: ID }]],
     'insert:generalPrices': [[{ id: PRODUCT_ID }]],
+    'select:generalPrices': [[{ id: PRODUCT_ID }]],
     'update:recipes': [[recipeRow({ id: ID })]],
   });
   h.use({ db: db as never, deleteObject: async () => {} });

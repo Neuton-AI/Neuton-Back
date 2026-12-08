@@ -5,43 +5,52 @@ import { createScrapySearch, ScrapyApiError, type ProductSearch } from './scrapy
 
 export type { ScrapyProduct as PriceResult } from './scrapy-api.js';
 
-const remoteSearch = createScrapySearch({
-  baseUrl: env.SCRAPY_API_BASE_URL,
-  timeoutMs: env.SCRAPY_API_TIMEOUT_MS,
-});
+export function searchProductForCountry(country: string): ProductSearch {
+  const remoteSearch = createScrapySearch({
+    baseUrl: env.SCRAPY_API_BASE_URL,
+    apiKey: env.SCRAPY_API_KEY,
+    country,
+    timeoutMs: env.SCRAPY_API_TIMEOUT_MS,
+  });
 
-export const searchProduct: ProductSearch = async (query, queryType = 'name') => {
-  try {
-    return await remoteSearch(query, queryType);
-  } catch (error) {
-    apiLogger.warn({
-      event: 'supermarket_search_failed', queryType,
-      ...(error instanceof ScrapyApiError ? {
-        reason: error.reason, upstreamStatus: error.upstreamStatus,
-        retryAfterSeconds: error.retryAfterSeconds, upstreamRequestId: error.requestId,
-      } : { reason: 'invalid_query' }),
-    }, 'Supermarket search failed');
-    throw error;
-  }
-};
+  return async (query, queryType = 'name', alternativeQuery) => {
+    try {
+      return await remoteSearch(query, queryType, alternativeQuery);
+    } catch (error) {
+      apiLogger.warn({
+        event: 'supermarket_search_failed', queryType,
+        ...(error instanceof ScrapyApiError ? {
+          reason: error.reason, upstreamStatus: error.upstreamStatus, upstreamCode: error.upstreamCode,
+          retryAfterSeconds: error.retryAfterSeconds, upstreamRequestId: error.requestId,
+        } : { reason: 'invalid_query' }),
+      }, 'Supermarket search failed');
+      throw error;
+    }
+  };
+}
 
-export async function getValidSkuEnrichment(sku: string, search: ProductSearch = searchProduct) {
+export async function getValidSkuEnrichment(sku: string, search: ProductSearch) {
   return (await search(sku, 'sku')).filter(item => item.itemCode === sku);
 }
 
-export async function getValidNameEnrichment(name: string, search: ProductSearch = searchProduct) {
+export async function getValidNameEnrichment(name: string, search: ProductSearch) {
   return (await search(name, 'name')).filter(item => item.itemName?.toLowerCase() === name.toLowerCase());
 }
 
-export async function getScoredEnrichment(rawName: string, rawMaterialName: string, search: ProductSearch = searchProduct) {
-  const results = await Promise.all([search(rawName, 'name'), search(rawMaterialName, 'name')]);
-  return results.flat().sort((a, b) => b.score - a.score).slice(0, 5);
+export async function getScoredEnrichment(rawName: string, rawMaterialName: string, search: ProductSearch) {
+  const primary = rawName.trim();
+  const material = rawMaterialName.trim();
+  const query = primary || material;
+  if (!query) return [];
+  const alternative = primary && material && material !== primary ? material : undefined;
+  const results = await search(query, 'name', alternative);
+  return results.slice(0, 5);
 }
 
-export async function enrichReciptItems(extraction: ReceiptExtraction, search: ProductSearch = searchProduct) {
+export async function enrichReciptItems(extraction: ReceiptExtraction, search: ProductSearch) {
   // Enrichment is optional; an API failure must not discard an extracted receipt.
-  const availableSearch: ProductSearch = async (query, type) => {
-    try { return await search(query, type); } catch { return []; }
+  const availableSearch: ProductSearch = async (query, type, alternative) => {
+    try { return await search(query, type, alternative); } catch { return []; }
   };
   return Promise.all(extraction.items.map(async item => {
     let itemEnrichment = item.rawSku ? await getValidSkuEnrichment(item.rawSku, availableSearch) : [];

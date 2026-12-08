@@ -1,7 +1,8 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { generalPrices, recipeIngredients } from '../db/schema/index.js';
-import { searchProduct, type PriceResult } from './supermarket/product-search.js';
+import type { PriceResult } from './supermarket/product-search.js';
+import type { ProductSearch } from './supermarket/scrapy-api.js';
 import { normalizeProductPrice } from './supermarket/productConversion.js';
 
 export function normalizePriceName(name: string): string {
@@ -34,19 +35,19 @@ type PreparedPrices = Map<string, ReturnType<typeof normalizeProductPrice>>;
 /** Call before opening a transaction; cache successes and failures per extraction. */
 export async function prepareRecipeFallbackPrices(
   ingredients: readonly FallbackIngredient[],
-  search: typeof searchProduct = searchProduct,
+  search: ProductSearch,
 ): Promise<PreparedPrices> {
   const matches: PreparedPrices = new Map();
   for (const ingredient of ingredients) {
     if (ingredient.inventoryItemId || ingredient.generalPriceId) continue;
-    const query = normalizePriceName(ingredient.rawMaterialName);
-    if (!query || matches.has(query)) continue;
+    const query = ingredient.rawMaterialName.trim();
+    const key = normalizePriceName(query);
+    if (!key || matches.has(key)) continue;
     try {
       const product = selectFallbackProduct(await search(query));
-      matches.set(query, product ? normalizeProductPrice(product, query) : null);
-    } catch (error) {
-      console.error('failed to fetch price for', query, error);
-      matches.set(query, null);
+      matches.set(key, product ? normalizeProductPrice(product, key) : null);
+    } catch {
+      matches.set(key, null);
     }
   }
   return matches;
@@ -56,9 +57,11 @@ export async function prepareRecipeFallbackPrices(
 export async function persistRecipeFallbackPrices(
   database: Pick<Database, 'select' | 'insert' | 'update'>,
   shopId: string,
+  countryCode: string | null,
   recipeId: string,
   matches: PreparedPrices,
 ): Promise<void> {
+  if (!countryCode) return;
   const ingredients = await database.select().from(recipeIngredients).where(and(
     eq(recipeIngredients.shopId, shopId), eq(recipeIngredients.recipeId, recipeId),
     isNull(recipeIngredients.inventoryItemId), isNull(recipeIngredients.generalPriceId),
@@ -71,11 +74,7 @@ export async function persistRecipeFallbackPrices(
     if (!price) continue;
     let id = savedIds.get(query);
     if (!id) {
-      const [saved] = await database.insert(generalPrices).values(price)
-        .onConflictDoUpdate({ target: [generalPrices.rawMaterialName, generalPrices.sku], set: price })
-        .returning({ id: generalPrices.id });
-      if (!saved) throw new Error('general price upsert returned no row');
-      id = saved.id;
+      id = await saveScrapyPrice(database, countryCode, price);
       savedIds.set(query, id);
     }
     await database.update(recipeIngredients).set({ generalPriceId: id }).where(and(
@@ -84,4 +83,19 @@ export async function persistRecipeFallbackPrices(
       isNull(recipeIngredients.inventoryItemId), isNull(recipeIngredients.generalPriceId),
     ));
   }
+}
+
+export async function saveScrapyPrice(
+  database: Pick<Database, 'insert'>,
+  countryCode: string,
+  price: NonNullable<ReturnType<typeof normalizeProductPrice>>,
+): Promise<string> {
+  const [saved] = await database.insert(generalPrices).values({ ...price, countryCode })
+    .onConflictDoUpdate({
+      target: [generalPrices.countryCode, generalPrices.rawMaterialName, generalPrices.sku],
+      set: price,
+    })
+    .returning({ id: generalPrices.id });
+  if (!saved) throw new Error('General price upsert returned no row');
+  return saved.id;
 }

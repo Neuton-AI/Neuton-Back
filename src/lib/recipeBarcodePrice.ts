@@ -1,6 +1,7 @@
 import { badRequest, notFound } from './errors.js';
 import { normalizePriceName, selectFallbackProduct } from './recipePriceFallback.js';
-import { getValidSkuEnrichment, searchProduct } from './supermarket/product-search.js';
+import { getValidSkuEnrichment } from './supermarket/product-search.js';
+import type { ProductSearch } from './supermarket/scrapy-api.js';
 import { normalizeProductPrice } from './supermarket/productConversion.js';
 
 type BarcodePriceInput = {
@@ -11,7 +12,7 @@ type BarcodePriceInput = {
 };
 
 /** Resolve an exact SKU, including a zero-padded GTIN-14 equivalent of an EAN-13. */
-export async function prepareBarcodePrice(input: BarcodePriceInput, search = searchProduct) {
+export async function prepareBarcodePrice(input: BarcodePriceInput, search: ProductSearch) {
   let matches = await getValidSkuEnrichment(input.barcode, search);
   if (matches.length === 0 && /^0\d{13}$/.test(input.barcode)) {
     matches = await getValidSkuEnrichment(input.barcode.slice(1), search);

@@ -30,7 +30,7 @@ import type {
   ShopContext,
   ShopRole,
 } from '../../src/modules/identity/contracts.js';
-import { searchProduct } from '../../src/lib/supermarket/product-search.js';
+import { searchProductForCountry } from '../../src/lib/supermarket/product-search.js';
 import { testApplication, httpClient } from './httpClient.js';
 export const SHOP_ID = '22222222-2222-2222-2222-222222222222',
   USER_ID = '33333333-3333-3333-3333-333333333333';
@@ -39,6 +39,7 @@ export const TEST_SHOP: ShopContext = {
   name: 'Test Shop',
   slug: 'test-shop',
   currency: 'USD',
+  countryCode: 'ES',
   timezone: 'UTC',
   storeAddress: null,
   targetProfitMargin: '30.00',
@@ -54,7 +55,8 @@ export interface DomainDeps {
 }
 export async function domainHarness(
   role: string = 'owner',
-  search: typeof searchProduct = searchProduct,
+  search: typeof searchProductForCountry = searchProductForCountry,
+  countryCode = TEST_SHOP.countryCode,
 ) {
   let current: DomainDeps | undefined;
   const database = new Proxy({} as Database, {
@@ -128,7 +130,7 @@ export async function domainHarness(
         findProfile: async () => null,
         findMembership: async (_id: string, shopId: string) =>
           shopId === SHOP_ID ? { shopId, role: role as ShopRole } : null,
-        findShop: async () => TEST_SHOP,
+        findShop: async () => ({ ...TEST_SHOP, countryCode }),
       },
     ],
   ]);

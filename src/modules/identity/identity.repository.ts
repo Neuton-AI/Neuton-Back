@@ -21,6 +21,7 @@ export class DrizzleIdentityRepository extends IdentityRepository {
   override async findShop(shopId: string) {
     const [shop] = await this.db.select({
       id: shops.id, name: shops.name, slug: shops.slug, currency: shops.currency, timezone: shops.timezone,
+      countryCode: shops.countryCode,
       storeAddress: shops.storeAddress, targetProfitMargin: shops.targetProfitMargin, hourlyLaborCost: shops.hourlyLaborCost,
       deliveryBaseFee: shops.deliveryBaseFee, deliveryRatePerKm: shops.deliveryRatePerKm,
     }).from(shops).where(eq(shops.id, shopId)).limit(1);

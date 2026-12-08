@@ -9,7 +9,8 @@ import { convertEditedIngredients } from '../../lib/recipeEdits.js';
 import { costRecipe } from './recipe.costing.js';
 import { prepareManualProduct, type manualProductSchema } from '../../lib/manualProduct.js';
 import { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
-import { searchProduct } from '../../lib/supermarket/product-search.js';
+import { searchProductForCountry } from '../../lib/supermarket/product-search.js';
+import { badRequest } from '../../lib/errors.js';
 import type { z } from 'zod';
 import type { BarcodePriceInput, BarcodePriceDto, CreateRecipeInput, RecipePatchInput, VerifyRecipeInput,
   RecipeQuery, CostedRecipeDto, RecipeDetailDto, RecipeDto } from './contracts.js';
@@ -28,7 +29,7 @@ export class RecipeService {
     private readonly afterCommit?: CommitEffect,
     @Optional()
     @Inject(RECIPE_SEARCH)
-    private readonly search: typeof searchProduct = searchProduct,
+    private readonly searchForCountry: typeof searchProductForCountry = searchProductForCountry,
   ) {}
 
   inTransaction(
@@ -39,7 +40,7 @@ export class RecipeService {
       new RecipePersistence(transaction),
       this.audit,
       afterCommit,
-      this.search,
+      this.searchForCountry,
     );
   }
 
@@ -95,8 +96,10 @@ export class RecipeService {
   ): Promise<{ price: BarcodePriceDto }> {
     requireShopPermission(actor, 'recipes.edit');
     await this.persistence.assertRecipe(actor.shop.id, id);
-    const { price, quantity } = await prepareBarcodePrice(input, this.search);
-    const priceId = await this.persistence.barcodePrice(price);
+    const countryCode = actor.shop.countryCode;
+    if (!countryCode) throw badRequest('Set a country for this shop to look up barcode prices');
+    const { price, quantity } = await prepareBarcodePrice(input, this.searchForCountry(countryCode));
+    const priceId = await this.persistence.barcodePrice(countryCode, price);
     return {
       price: {
         id: priceId,

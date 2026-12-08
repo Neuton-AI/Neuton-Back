@@ -135,7 +135,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     assert.equal(edited.status, 200);
     assert.equal('passwordHash' in edited.body.profile, false);
 
-    const shop = await api.post('/api/v1/shops').set(headers(current)).send({ name: email });
+    const shop = await api.post('/api/v1/shops').set(headers(current)).send({ name: email, countryCode: 'IL' });
     assert.equal(shop.status, 201);
     shopId = shop.body.shop.id as string;
     const missingShop = await api.get('/api/v1/shop').set('Cookie', current.cookie).expect(400);
@@ -184,7 +184,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const unicodePassword = '😀'.repeat(64);
     const foreign = await authenticated(await api.post('/api/v1/auth/signup').set(headers(await anonymous()))
       .send({ email: otherEmail, password: unicodePassword }));
-    const foreignShop = await api.post('/api/v1/shops').set(headers(foreign)).send({ name: otherEmail }).expect(201);
+    const foreignShop = await api.post('/api/v1/shops').set(headers(foreign)).send({ name: otherEmail, countryCode: 'ES' }).expect(201);
     foreignShopId = foreignShop.body.shop.id as string;
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${foreignShopId}, ${user.id}, 'member')`;
     const multiShop = await read(current).expect(200).expect('Cache-Control', 'no-store');

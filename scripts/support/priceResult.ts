@@ -6,7 +6,7 @@ export function priceResult(overrides: Partial<PriceResult> = {}): PriceResult {
     itemName: 'Milk', manufactureName: '', manufactureCountry: '',
     manufactureItemDescription: '', unitQty: '', quantity: '', unitOfMeasure: '',
     bIsWeighted: '', qtyInPackage: '', itemPrice: '6', unitOfMeasurePrice: '',
-    allowDiscount: '', itemStatus: '', chainId: 'shufersal', score: 5000,
+    allowDiscount: '', itemStatus: '', chainId: 'shufersal', countryCode: 'IL', score: 5000,
     ...overrides,
   };
 }

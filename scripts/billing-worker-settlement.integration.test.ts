@@ -105,7 +105,7 @@ test('a redelivered receipt settles once across a month boundary and downgrade',
       select ${shopId}, 'Existing recipe ' || i, 'verified' from generate_series(1, 4) i`;
     const recipeDeps = {
       ...deps,
-      searchProduct: async () => [],
+      searchProductForCountry: () => async () => [],
       extractRecipe: async () => ({
         name: 'Extracted recipe', description: null, prepTimeMinutes: null, yieldQuantity: 1,
         yieldUnit: 'portion', allergens: [], steps: [],

@@ -5,12 +5,12 @@ import test from 'node:test';
 import { FakeDb } from './support/fakeDb.js';
 import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
 import { priceResult } from './support/priceResult.js';
-import type { searchProduct } from '../src/lib/supermarket/product-search.js';
+import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
+import type { ProductSearch } from '../src/lib/supermarket/scrapy-api.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
 import type { Database } from '../src/db/client.js';
 import type { recipes } from '../src/db/schema/index.js';
 import { prepareBarcodePrice } from '../src/lib/recipeBarcodePrice.js';
-import { ScrapyApiError } from '../src/lib/supermarket/scrapy-api.js';
 
 const ID = '66666666-6666-6666-6666-666666666666';
 const PRICE_ID = '77777777-7777-7777-7777-777777777777';
@@ -61,8 +61,8 @@ test('GTIN fallback rejects substring matches and different digits without strip
   }
 });
 
-async function harness(responses: Record<string, unknown[]> = {}, search: typeof searchProduct = async () => [product], role = 'owner') {
-  const app = await buildCatalogApp(role, search);
+async function harness(responses: Record<string, unknown[]> = {}, search: ProductSearch | null = async () => [product], role = 'owner', countryCode: string | null = 'ES') {
+  const app = await buildCatalogApp(role, search ? () => search : searchProductForCountry, countryCode);
   const db = new FakeDb(responses);
   app.use({ db: db as never, deleteObject: async () => {} });
   return { ...app, db };
@@ -111,15 +111,42 @@ test('barcode pricing rejects missing exact matches and invalid products without
   }
 });
 
-test('barcode API unavailability returns 503 rather than product-not-found and performs no writes', async () => {
-  const h = await harness({ 'select:recipes': [[{ id: ID }]] }, async () => {
-    throw new ScrapyApiError('http', 429, 7);
+test('barcode pricing retries an empty padded SKU in the same authenticated market', async t => {
+  const padded = `0${BARCODE}`;
+  const requests: URL[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    requests.push(url);
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
+    return Response.json(url.searchParams.get('q') === BARCODE ? [{ ...product, countryCode: 'ES' }] : []);
   });
+  const h = await harness({
+    'select:recipes': [[{ id: ID }]], 'insert:generalPrices': [[{ id: PRICE_ID }]],
+  }, null);
+  try {
+    const response = await h.app.inject({
+      method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
+      payload: { barcode: padded, ...ingredient },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().price.sku, BARCODE);
+    assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
+      { country: 'ES', queryType: 'sku', q: padded },
+      { country: 'ES', queryType: 'sku', q: BARCODE },
+    ]);
+  } finally { await h.close(); }
+});
+
+test('barcode API unavailability returns 503 without retrying a padded SKU', async t => {
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json(
+    { error: { code: 'UNAVAILABLE' } }, { status: 503 },
+  ));
+  const h = await harness({ 'select:recipes': [[{ id: ID }]] }, null);
   try {
     const response = await h.app.inject({ method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
-      payload: { barcode: BARCODE, ...ingredient } });
+      payload: { barcode: `0${BARCODE}`, ...ingredient } });
     assert.equal(response.statusCode, 503, response.body);
     assert.equal(response.json().error.code, 'SUPERMARKET_UNAVAILABLE');
+    assert.equal(mock.mock.callCount(), 1);
     assert.equal(h.db.callsTo('insert', 'generalPrices').length, 0);
   } finally { await h.close(); }
 });
@@ -129,7 +156,7 @@ test('scanned product normalization ignores the previous ingredient identity and
     const h = await harness({
       'select:recipes': [[{ id: ID }]],
       'insert:generalPrices': [[{ id: PRICE_ID }]],
-    });
+    }, async () => [product]);
     try {
       const response = await h.app.inject({
         method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
@@ -144,6 +171,7 @@ test('scanned product normalization ignores the previous ingredient identity and
       assert.equal(price.baseUnitCost, '0.006000');
       assert.equal(price.id, PRICE_ID);
       assert.deepEqual(h.db.onlyCallTo('insert', 'generalPrices').values, {
+        countryCode: 'ES',
         rawName: price.rawName, rawMaterialName: price.rawMaterialName, sku: BARCODE,
         rawSrcUnit: 'l', srcUnit: 'l', baseUnit: 'ml',
         baseUnitAmount: '1000.000', baseUnitCost: '0.006000',
@@ -169,6 +197,7 @@ test('barcode pricing checks recipe ownership and mutation role before search or
 test('recipe edits atomically persist metadata and original ingredient fields with fresh converted quantities', async () => {
   const h = await harness({
     'select:recipes': [[{ id: ID }]], 'update:recipes': [[recipeRow({ id: ID, name: 'Edited recipe' })]],
+    'select:generalPrices': [[{ id: PRICE_ID }]],
   });
   try {
     const response = await h.app.inject({
@@ -187,6 +216,20 @@ test('recipe edits atomically persist metadata and original ingredient fields wi
       ...ingredient, shopId: SHOP_ID, recipeId: ID, generalPriceId: PRICE_ID, inventoryItemId: null,
       quantity: '0.250', baseUnit: 'ml', baseUnitAmount: '250.000',
     }]);
+  } finally { await h.close(); }
+});
+
+test('barcode pricing requires a shop country before contacting Scrapy', async () => {
+  const h = await harness({ 'select:recipes': [[{ id: ID }]] }, async () => {
+    assert.fail('A shop with no country should never search');
+  }, 'owner', null);
+  try {
+    const response = await h.app.inject({
+      method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
+      payload: { barcode: BARCODE, ...ingredient },
+    });
+    assert.equal(response.statusCode, 400, response.body);
+    assert.equal(h.db.callsTo('insert', 'generalPrices').length, 0);
   } finally { await h.close(); }
 });
 
@@ -249,6 +292,7 @@ test('scanned package pricing costs only the recipe amount and feeds recipe tota
   const h = await harness({
     'select:recipes': [[{ id: ID }], [{ id: ID }]],
     'insert:generalPrices': [[{ id: PRICE_ID }]],
+    'select:generalPrices': [[{ id: PRICE_ID }]],
     'update:recipes': [[recipeRow({ id: ID })]],
   });
   try {

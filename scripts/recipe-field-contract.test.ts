@@ -25,8 +25,9 @@ test('recipe extraction schema is valid JSON and preserves ordered steps and ren
 test('general prices expose only the agreed columns and receipt-compatible decimals', () => {
   const columns = getTableConfig(generalPrices).columns;
   assert.deepEqual(columns.map((column) => column.name).sort(), [
-    'id', 'created_at', 'raw_name', 'sku', 'raw_material_name', 'raw_src_unit', 'src_unit', 'base_unit', 'base_unit_amount', 'base_unit_cost',
+    'id', 'created_at', 'raw_name', 'sku', 'country_code', 'raw_material_name', 'raw_src_unit', 'src_unit', 'base_unit', 'base_unit_amount', 'base_unit_cost',
   ].sort());
+  assert.equal(generalPrices.countryCode.notNull, false);
   assert.equal(generalPrices.baseUnitAmount.getSQLType(), 'numeric(24, 3)');
   assert.equal(recipeIngredients.baseUnitAmount.getSQLType(), 'numeric(24, 3)');
   assert.equal(generalPrices.baseUnitCost.getSQLType(), 'numeric(18, 6)');

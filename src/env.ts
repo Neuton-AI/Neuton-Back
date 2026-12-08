@@ -51,10 +51,8 @@ const envSchema = z.object({
     .enum(['development', 'production', 'test'])
     .default('development'),
 
-  SCRAPY_API_BASE_URL: z.string().url().refine(value => {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
-  }, 'Expected an HTTP(S) URL without credentials').default('http://localhost:3000'),
+  SCRAPY_API_BASE_URL: z.string().url().default('http://localhost:3000'),
+  SCRAPY_API_KEY: z.string().trim().min(1, 'SCRAPY_API_KEY is required'),
   SCRAPY_API_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(5000),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
@@ -187,6 +185,18 @@ const envSchema = z.object({
 });
 
 const parsed = envSchema.superRefine((settings, context) => {
+  if (URL.canParse(settings.SCRAPY_API_BASE_URL)) {
+    const scrapyUrl = new URL(settings.SCRAPY_API_BASE_URL);
+    const localHttp = settings.NODE_ENV !== 'production' && scrapyUrl.protocol === 'http:'
+      && ['localhost', '127.0.0.1', '[::1]'].includes(scrapyUrl.hostname);
+    if (scrapyUrl.username || scrapyUrl.password || (scrapyUrl.protocol !== 'https:' && !localHttp)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['SCRAPY_API_BASE_URL'],
+        message: 'Expected HTTPS without credentials, or a localhost HTTP URL for development or tests',
+      });
+    }
+  }
   if (settings.PADDLE_SANDBOX_WEBHOOK_SECRET && settings.PADDLE_SANDBOX_WEBHOOK_SECRET === settings.PADDLE_LIVE_WEBHOOK_SECRET) {
     context.addIssue({ code: 'custom', path: ['PADDLE_LIVE_WEBHOOK_SECRET'], message: 'Paddle webhook secrets must be distinct' });
   }

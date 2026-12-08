@@ -134,7 +134,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
       user: { id: userId, email: `owner-${userId}@example.com`, fullName: null, avatarUrl: null },
       shop: {
         id: shopId, name: 'Activation shop', slug: shopId, currency: 'USD', timezone: 'UTC',
-        storeAddress: null, targetProfitMargin: '0.00', hourlyLaborCost: '0.00',
+        countryCode: null, storeAddress: null, targetProfitMargin: '0.00', hourlyLaborCost: '0.00',
         deliveryBaseFee: '0.00', deliveryRatePerKm: '0.00',
       },
       role: 'owner' as const, requestId: randomUUID(), traceId: randomUUID(), log,

@@ -12,7 +12,7 @@ import { env } from '../../env.js';
 import { workerLogger } from '../../lib/logger/index.js';
 import {
   enrichReciptItems,
-  searchProduct,
+  searchProductForCountry,
 } from '../../lib/supermarket/product-search.js';
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
 import { prepareRecipeFallbackPrices } from '../../lib/recipePriceFallback.js';
@@ -52,7 +52,7 @@ export interface WorkerDeps {
   getObjectBytes: (key: string) => Promise<Uint8Array>;
   extractReceipt: typeof extractReceipt;
   extractRecipe: typeof extractRecipe;
-  searchProduct: typeof searchProduct;
+  searchProductForCountry: typeof searchProductForCountry;
   createSourcePreview?: (source: UploadSource, bytes: Uint8Array) => Promise<SourcePreview>;
 }
 
@@ -61,7 +61,7 @@ export const defaultWorkerDeps: WorkerDeps = {
   getObjectBytes,
   extractReceipt,
   extractRecipe,
-  searchProduct,
+  searchProductForCountry,
   createSourcePreview: async (source, bytes) => {
     const preview = await createDocumentPreview(bytes, source.contentType);
     const storagePath = previewStoragePath(source.storagePath);
@@ -114,7 +114,8 @@ export async function processReceipt(
     throw new Error('Cannot process receipt without storagePath');
   }
 
-  if (!(await recipeShop(deps, data.shopId))) return;
+  const shop = await recipeShop(deps, data.shopId);
+  if (!shop) return;
   const jobLogger = workerLogger.child(jobLogContext(data, job));
   const startedAt = new Date();
   const deadline = new Date(
@@ -144,10 +145,9 @@ export async function processReceipt(
     throw new Error('Gemini returned no parsable receipt extraction');
   }
 
-  const receiptItemsWithEnrichment = await enrichReciptItems(
-    extraction,
-    deps.searchProduct,
-  );
+  const receiptItemsWithEnrichment = shop.countryCode
+    ? await enrichReciptItems(extraction, deps.searchProductForCountry(shop.countryCode))
+    : extraction.items.map(item => ({ item, itemEnrichment: [] }));
   const itemsWithUnitsAmounts = setUnitsData(receiptItemsWithEnrichment);
 
   await updateReceiptProgress(
@@ -216,13 +216,15 @@ export async function processRecipe(
     data.shopId,
     convertedRecipe.ingredients,
   );
-  const fallbackPrices = await prepareRecipeFallbackPrices(
-    convertedRecipe.ingredients.map((ingredient, index) => ({
-      ...ingredient,
-      inventoryItemId: linkedIngredientIds[index] ?? null,
-    })),
-    deps.searchProduct,
-  );
+  const fallbackPrices = shop.countryCode
+    ? await prepareRecipeFallbackPrices(
+      convertedRecipe.ingredients.map((ingredient, index) => ({
+        ...ingredient,
+        inventoryItemId: linkedIngredientIds[index] ?? null,
+      })),
+      deps.searchProductForCountry(shop.countryCode),
+    )
+    : new Map();
 
   await saveRecipe(
     deps,

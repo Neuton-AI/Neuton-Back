@@ -18,6 +18,8 @@ process.env.NEUTON_SKIP_ENV_FILES = '1';
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = testDatabaseUrl ?? 'postgresql://unused@127.0.0.1:1/unused';
 process.env.DIRECT_DATABASE_URL = disposableUrl(process.env.DIRECT_DATABASE_URL) ?? process.env.DATABASE_URL;
+process.env.SCRAPY_API_BASE_URL = 'https://scrapy.invalid';
+process.env.SCRAPY_API_KEY = 'synthetic-scrapy-key';
 
 const PLACEHOLDERS: Record<string, string> = {
   UPSTASH_REDIS_URL: 'redis://localhost:6379',

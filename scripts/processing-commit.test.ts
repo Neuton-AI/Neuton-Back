@@ -71,7 +71,7 @@ test('processing success waits for the durable processed marker to commit', asyn
         currency: 'USD',
         items: [],
       }),
-      searchProduct: async () => [],
+      searchProductForCountry: () => async () => [],
     } as unknown as WorkerDeps;
     return new DocumentProcessingService(deps).run(
       {

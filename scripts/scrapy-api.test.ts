@@ -2,29 +2,40 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createScrapySearch, ScrapyApiError } from '../src/lib/supermarket/scrapy-api.js';
 
-const product = { chainId: 'rami-levy', itemCode: '00123', itemName: 'Milk',
+const product = { countryCode: 'IL', chainId: 'rami-levy', itemCode: '00123', itemName: 'Milk',
   manufactureName: null, itemPrice: '6.0000', quantity: '1', unitQty: 'l', score: 9500 };
 
-test('search sends explicit type and ten per chain, preserving camelCase rows and API order', async () => {
+const config = { baseUrl: 'http://localhost:3000', apiKey: 'synthetic-scrapy-key', country: 'iL' };
+
+test('search sends authentication and canonical country, preserving camelCase rows and API order', async () => {
   const urls: URL[] = [];
-  const search = createScrapySearch({ baseUrl: 'http://localhost:3000', fetch: async url => {
+  const search = createScrapySearch({ ...config, fetch: async (url, init) => {
     urls.push(new URL(String(url)));
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
+    assert.equal(init.redirect, 'error');
     return Response.json([product, { ...product, itemCode: '00456', score: 1 }]);
   } });
-  const rows = await search('  חלב & milk  ');
+  const rows = await search('  חלב & milk  ', 'name', '  Whole milk  ');
   assert.deepEqual(rows, [product, { ...product, itemCode: '00456', score: 1 }]);
-  await search('00123', 'sku');
+  await search('00123', 'sku', 'ignored');
+  await search('Milk', 'name', ' Milk ');
+  await search('Oat milk', 'name', ' ');
   assert.equal(urls[0]?.pathname, '/v1/search');
   assert.equal(urls[0]?.searchParams.get('q'), 'חלב & milk');
   assert.equal(urls[0]?.searchParams.get('queryType'), 'name');
   assert.equal(urls[1]?.searchParams.get('q'), '00123');
   assert.equal(urls[1]?.searchParams.get('queryType'), 'sku');
-  assert.ok(urls.every(url => url.searchParams.get('limitPerChain') === '10'));
+  assert.equal(urls[0]?.searchParams.get('alternativeQuery'), 'Whole milk');
+  assert.ok(urls.slice(1).every(url => !url.searchParams.has('alternativeQuery')));
+  for (const url of urls) {
+    assert.deepEqual(url.searchParams.getAll('country'), ['IL']);
+    assert.equal(url.searchParams.has('limitPerChain'), false);
+  }
 });
 
 test('empty input avoids HTTP and successful empty searches remain empty', async () => {
   let requests = 0;
-  const search = createScrapySearch({ baseUrl: 'http://localhost:3000', fetch: async () => {
+  const search = createScrapySearch({ ...config, fetch: async () => {
     requests++; return Response.json([]);
   } });
   assert.deepEqual(await search(' '), []);
@@ -37,19 +48,27 @@ test('nullable raw columns are retained while malformed responses fail explicitl
   for (const body of [[{ ...product, itemName: null, itemPrice: null, quantity: null, unitQty: null }],
     [product], { items: [product] }, [{ ...product, score: '9500' }],
     [{ ...product, itemCode: 123 }], [{ ...product, itemPrice: 6 }]]) {
-    const search = createScrapySearch({ baseUrl: 'http://localhost:3000', fetch: async () => Response.json(body) });
+    const search = createScrapySearch({ ...config, fetch: async () => Response.json(body) });
     if (Array.isArray(body) && (body[0] === product || body[0]?.itemName === null)) {
       assert.deepEqual(await search('Milk'), body);
     } else await assert.rejects(search('Milk'), { code: 'SUPERMARKET_UNAVAILABLE' });
   }
 });
 
+test('a missing or foreign row market rejects the whole response', async () => {
+  for (const countryCode of [undefined, 'ES', 'il']) {
+    const search = createScrapySearch({ ...config, fetch: async () =>
+      Response.json([product, { ...product, countryCode }]) });
+    await assert.rejects(search('Milk'), { reason: 'response', code: 'SUPERMARKET_UNAVAILABLE' });
+  }
+});
+
 test('HTTP failures preserve diagnostics without masquerading as zero matches or retrying', async () => {
-  for (const status of [400, 429, 503]) {
+  for (const status of [400, 401, 429, 503]) {
     let requests = 0;
-    const search = createScrapySearch({ baseUrl: 'http://localhost:3000', fetch: async () => {
+    const search = createScrapySearch({ ...config, fetch: async () => {
       requests++;
-      return Response.json({ error: { code: 'UPSTREAM_ERROR', message: 'untrusted' } },
+      return Response.json({ error: { code: status === 400 ? 'UNSUPPORTED_COUNTRY' : 'UPSTREAM_ERROR', message: 'untrusted' } },
         { status, headers: { 'retry-after': '7', 'x-request-id': 'request-123' } });
     } });
     await assert.rejects(search('Milk'), (error: unknown) => {
@@ -58,6 +77,7 @@ test('HTTP failures preserve diagnostics without masquerading as zero matches or
       assert.equal(error.upstreamStatus, status);
       assert.equal(error.retryAfterSeconds, 7);
       assert.equal(error.requestId, 'request-123');
+      assert.equal(error.upstreamCode, status === 400 ? 'UNSUPPORTED_COUNTRY' : undefined);
       assert.equal(error.message.includes('untrusted'), false);
       return true;
     });
@@ -68,7 +88,7 @@ test('HTTP failures preserve diagnostics without masquerading as zero matches or
 test('timeouts bound both response headers and stalled bodies', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const stallBody of [false, true]) {
-    const search = createScrapySearch({ baseUrl: 'http://localhost:3000', timeoutMs: 50,
+    const search = createScrapySearch({ ...config, timeoutMs: 50,
       fetch: async (_url, init) => {
         if (stallBody) return new Response(new ReadableStream({ start(controller) {
           init.signal!.addEventListener('abort', () => controller.error(init.signal!.reason), { once: true });
@@ -90,8 +110,9 @@ test('transport failures and invalid JSON are errors, and oversized queries neve
     [async () => { throw new Error('connection refused'); }, 'network'],
     [async () => new Response('{broken'), 'response'],
   ] as const) {
-    const search = createScrapySearch({ baseUrl: 'http://localhost:3000', fetch });
+    const search = createScrapySearch({ ...config, fetch });
     await assert.rejects(search('Milk'), { reason, statusCode: 503 });
     await assert.rejects(search('x'.repeat(201)), { statusCode: 400 });
+    await assert.rejects(search('Milk', 'name', 'x'.repeat(201)), { statusCode: 400 });
   }
 });

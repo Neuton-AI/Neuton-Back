@@ -50,7 +50,7 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
   await db.execute(sql`INSERT INTO shops(id,name,slug,target_profit_margin,hourly_labor_cost)
     VALUES (${shopId}::uuid,'Profit fixture',${shopId},30,1)`);
   const app = await buildSyncApplication(db, {
-    id: shopId, name: 'Profit fixture', slug: shopId, currency: 'USD', timezone: 'UTC', storeAddress: null,
+    id: shopId, name: 'Profit fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
     targetProfitMargin: '30', hourlyLaborCost: '1', deliveryBaseFee: '0', deliveryRatePerKm: '0',
   }, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
@@ -154,7 +154,7 @@ test('fully costed orders save profit on create and line edits and preserve it w
   await db.execute(sql`INSERT INTO users(id,email) VALUES (${userId}::uuid,${`${userId}@example.test`})`);
   await db.execute(sql`INSERT INTO shops(id,name,slug) VALUES (${shopId}::uuid,'Complete profit fixture',${shopId})`);
   const app = await buildSyncApplication(db, {
-    id: shopId, name: 'Complete profit fixture', slug: shopId, currency: 'USD', timezone: 'UTC', storeAddress: null,
+    id: shopId, name: 'Complete profit fixture', slug: shopId, currency: 'USD', countryCode: null, timezone: 'UTC', storeAddress: null,
     targetProfitMargin: '0', hourlyLaborCost: '0', deliveryBaseFee: '0', deliveryRatePerKm: '0',
   }, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
