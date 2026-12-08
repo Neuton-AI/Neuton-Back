@@ -327,7 +327,7 @@ export class OrdersService {
     requireShopPermission(actor, 'orders.cancel');
     if (!this.transaction) throw new Error('Order cancellation requires a transaction');
     const outcome = await cancelProcessingOrder(this.transaction, { shopId: actor.shop.id, orderId: id,
-      userId: actor.user.id, ipAddress: actor.ipAddress, traceId: actor.traceId }, decision);
+      userId: actor.user.id, ipAddress: actor.ipAddress }, decision);
     if (outcome === 'deleted') return { outcome, orderId: id };
     const { order } = await this.readDetail(actor, id);
     return { outcome, order, stockAdded: order.stockAdded };
