@@ -113,10 +113,10 @@ test('undo delivery is scoped, versioned, audited, and replayable', {
     await database.insert(users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'unused-fixture-hash' });
     await database.insert(shops).values({ id: shopId, name: shop.name, slug: shopId });
     await database.insert(shops).values({ id: otherShopId, name: 'Other shop', slug: otherShopId });
-    await database.insert(orders).values({ id: otherOrderId, shopId: otherShopId, orderNumber: 1, status: 'delivered' });
+    await database.insert(orders).values({ id: otherOrderId, shopId: otherShopId, orderNumber: 1, status: 'delivered', profitSnapshot: '0.00' });
     const [before] = await database.insert(orders).values({
       id: orderId, shopId, orderNumber: 1, status: 'delivered',
-      totalAmount: '200.00', totalCost: '70.00', deliveryFee: '8.00', deliveryDate: '2026-11-23',
+      totalAmount: '200.00', totalCost: '70.00', deliveryFee: '8.00', deliveryDate: '2026-11-23', profitSnapshot: '122.00',
     }).returning();
     const [document] = await database.execute(sql`SELECT updated_at FROM document_versions WHERE id = ${orderId}`);
     const base = Number(document!.updated_at);
@@ -201,7 +201,7 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
     await connection`CREATE TEMP TABLE orders (LIKE public.orders INCLUDING DEFAULTS)`;
     for (const competitor of ['cancelled', 'delivered', 'deleted'] as const) {
       await connection`DELETE FROM orders`;
-      await connection`INSERT INTO orders(id,order_number,shop_id) VALUES (${ORDER_ID},1,${SHOP_ID})`;
+      await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
       const selected = deferred();
       const resume = deferred();
       app.use({ db: {
@@ -230,7 +230,7 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
 
     // Transaction-bound services queue audit/log effects for the owner of the outer commit.
     await connection`DELETE FROM orders`;
-    await connection`INSERT INTO orders(id,order_number,shop_id) VALUES (${ORDER_ID},1,${SHOP_ID})`;
+    await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
     const service = app.app.get(OrdersService);
     const effects: (() => Promise<void>)[] = [];
     const auditCount = app.audits.length;

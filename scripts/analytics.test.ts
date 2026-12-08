@@ -507,8 +507,8 @@ test('recent-orders: each row carries its own net profit', async () => {
   const h = await harness({
     'select:orders': [
       [
-        orderRow({ id: 'order-1', totalAmount: '120.00', deliveryFee: '10.00', totalCost: '50.00' }),
-        orderRow({ id: 'order-2', totalAmount: '40.00', deliveryFee: '5.00', totalCost: '60.00' }),
+        orderRow({ id: 'order-1', totalAmount: '120.00', deliveryFee: '10.00', totalCost: '50.00', profitSnapshot: '60.00' }),
+        orderRow({ id: 'order-2', totalAmount: '40.00', deliveryFee: '5.00', totalCost: '60.00', profitSnapshot: '-25.00' }),
       ],
     ],
   });
@@ -618,7 +618,7 @@ test('only Owner receives financial dashboard data while staff can read low stoc
     await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
     await database.insert(schema.shops).values([shop, { id: foreignShopId, name: 'Foreign shop', slug: foreignShopId }]);
     const order = { status: 'processing' as const, orderNumber: 1, orderDate: new Date(),
-      totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00', appliedProfitMargin: '35.00' };
+      totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00', appliedProfitMargin: '35.00', profitSnapshot: '110.00' };
     await database.insert(schema.orders).values([
       { ...order, id: orderId, shopId, customerName: 'Customer' },
       { ...order, shopId: foreignShopId, customerName: 'Foreign customer' },

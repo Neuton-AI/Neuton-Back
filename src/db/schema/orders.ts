@@ -44,8 +44,7 @@ export const orders = pgTable('orders', {
   totalCost: numeric('total_cost', { precision: 10, scale: 2 }).notNull().default('0.00'),
   totalAmount: numeric('total_amount', { precision: 10, scale: 2 }).notNull().default('0.00'),
   /** Partial-order profit freezes calculation precision lost by 2dp line costs. */
-  profitSnapshot: numeric('profit_snapshot', { precision: 10, scale: 2 }),
-  documentUrl: text('document_url'),
+  profitSnapshot: numeric('profit_snapshot', { precision: 10, scale: 2 }).notNull(),
   status: text('status').notNull().default('processing'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -95,8 +94,8 @@ export const orderItems = pgTable('order_items', {
    */
   recipeName: text('recipe_name'),
   quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull().default('1'),
-  /** Frozen at creation; null preserves unknown legacy provenance. */
-  costComplete: boolean('cost_complete'),
+  /** Frozen when the line is written. */
+  costComplete: boolean('cost_complete').notNull(),
   unitCost: numeric('unit_cost', { precision: 10, scale: 2 }).notNull().default('0.00'),
   unitPrice: numeric('unit_price', { precision: 10, scale: 2 }).notNull().default('0.00'),
 }, (t) => ({

@@ -7,7 +7,9 @@ import {
   mediaJobId,
   QUEUE_NAME,
   type MediaJobData,
+  type ReceivedMediaJob,
 } from './lib/queue.js';
+import { MEDIA_KINDS } from './db/schema/enums.js';
 import { env } from './env.js';
 import { workerLogger, loggerFactory } from './lib/logger/index.js';
 import {
@@ -26,17 +28,17 @@ import {
   type WorkerDeps,
   recordTerminalFailure,
 } from './modules/processing/processing.service.js';
+import type { ProcessingJob } from './modules/processing/contracts.js';
 export {
   processReceipt,
   processRecipe,
-  processOrderDocument,
   loadDocumentInput,
   findOrCreateInventoryItem,
   recordTerminalFailure,
   defaultWorkerDeps,
   type WorkerDeps,
 } from './modules/processing/processing.service.js';
-function jobLogContext(data: MediaJobData, job: Job<MediaJobData>) {
+function jobLogContext(data: ReceivedMediaJob, job: ProcessingJob) {
   return {
     entryPoint: 'worker',
     requestId: job.id,
@@ -48,21 +50,29 @@ function jobLogContext(data: MediaJobData, job: Job<MediaJobData>) {
   };
 }
 
+function hasCurrentKind(data: ReceivedMediaJob): data is MediaJobData {
+  return MEDIA_KINDS.some((kind) => kind === data.kind);
+}
+
 /**
  * Routes a job to its handler and translates failures into BullMQ semantics.
  * Permanent errors stop the retry schedule and surface a shop-safe message.
  * Also enforces an overall processing deadline and respects the circuit breaker.
  */
 export async function runJob(
-  data: MediaJobData,
-  job: Job<MediaJobData>,
+  data: ReceivedMediaJob,
+  job: ProcessingJob,
   deps: WorkerDeps = defaultWorkerDeps,
 ): Promise<void> {
+  if (data.kind === 'order') {
+    throw new UnrecoverableError('Order document processing has been retired');
+  }
   const jobLogger = workerLogger.child(jobLogContext(data, job));
   if (!data.uploadId)
     throw new UnrecoverableError('Legacy upload jobs are no longer supported');
-  if (!['receipt', 'recipe', 'product', 'order'].includes(data.kind))
+  if (!hasCurrentKind(data)) {
     throw new UnrecoverableError(`Unsupported job kind: ${String(data.kind)}`);
+  }
   jobLogger.info('job started');
 
   // Check circuit breaker before starting
@@ -114,7 +124,8 @@ export async function runJob(
   jobLogger.info('job completed');
 }
 
-export async function recordFinalJobFailure(deps: WorkerDeps, job: Job<MediaJobData>, error: Error) {
+export async function recordFinalJobFailure(deps: WorkerDeps, job: Pick<Job<ReceivedMediaJob>, 'data' | 'getState'>, error: Error) {
+  if (!hasCurrentKind(job.data)) return;
   // BullMQ emits failed during retries too. Only a job in the failed set is terminal.
   if (job.data.uploadId && await job.getState() === 'failed') await recordTerminalFailure(deps, job.data, error);
 }
@@ -149,7 +160,7 @@ function isEntrypoint(): boolean {
 }
 
 function startWorker(): void {
-  const worker = new Worker<MediaJobData>(
+  const worker = new Worker<ReceivedMediaJob>(
     QUEUE_NAME,
     (job) => runJob(job.data, job),
     {
@@ -198,7 +209,7 @@ function startWorker(): void {
       if (released.length) workerLogger.info({ count: released.length }, 'abandoned upload holds released');
       await reportBillingSignals(db, workerLogger.child({ entryPoint: 'scheduler', requestId: randomUUID() }));
       await recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
-        const job = await Job.fromId<MediaJobData>(worker, id);
+        const job = await Job.fromId<ReceivedMediaJob>(worker, id);
         return job ? job.getState() : 'unknown';
       });
     }).catch((error: unknown) => {

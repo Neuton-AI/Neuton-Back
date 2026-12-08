@@ -51,7 +51,7 @@ test('order verification cannot overwrite a concurrent cancellation, verificatio
     await connection`CREATE TEMP TABLE orders (LIKE public.orders INCLUDING DEFAULTS)`;
     for (const competitor of ['cancelled', 'delivered', 'deleted'] as const) {
       await connection`DELETE FROM orders`;
-      await connection`INSERT INTO orders(id,order_number,shop_id) VALUES (${ORDER_ID},1,${SHOP_ID})`;
+      await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
       const selected = deferred();
       const resume = deferred();
       app.use({ db: {

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
-import { orders, orderItems, orderItemRecipeName, orderPayments, finishedStock, recipes, shops, mediaUploads, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
+import { orders, orderItems, orderItemRecipeName, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
 import type { Order } from '../../db/schema/orders.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import { orderProfitCorrection } from '../../lib/orderProfit.js';
@@ -26,7 +26,6 @@ export function mapOrder(order: Order): OrderDto {
     appliedProfitMargin: order.appliedProfitMargin,
     totalCost: order.totalCost,
     totalAmount: order.totalAmount,
-    documentUrl: order.documentUrl,
     status: order.status,
     createdAt: order.createdAt.toISOString(),
     deletedAt: order.deletedAt?.toISOString() ?? null,
@@ -114,7 +113,7 @@ export class OrdersPersistence {
     return history;
   }
   async detailLines(shopId: string, id: string) {
-    const items = await this.database
+    return this.database
       .select({
         id: orderItems.id,
         recipeId: orderItems.recipeId,
@@ -131,20 +130,6 @@ export class OrdersPersistence {
       .leftJoin(recipes, and(eq(recipes.id, orderItems.recipeId), eq(recipes.shopId, shopId)))
       .where(and(eq(orderItems.orderId, id), eq(orderItems.shopId, shopId)))
       .orderBy(asc(orderItems.id));
-    const uploads = await this.database.select({ sources: mediaUploads.sources }).from(mediaUploads)
-      .where(and(eq(mediaUploads.orderId, id), eq(mediaUploads.shopId, shopId)))
-      .orderBy(asc(mediaUploads.createdAt));
-    return {
-      items,
-      sources: uploads.flatMap(upload => upload.sources.map(source => ({
-        sourceId: source.sourceId,
-        storagePath: source.storagePath,
-        contentType: source.contentType,
-        originalFilename: source.originalFilename,
-        byteSize: source.byteSize,
-        ...(source.preview ? { preview: source.preview } : {}),
-      }))),
-    };
   }
   async stockAdded(shopId: string, orderId: string) {
     return this.database.select({ ...getTableColumns(finishedStock) }).from(finishedStock)
@@ -184,7 +169,6 @@ export class OrdersPersistence {
           totalCost: money(totals.totalCost),
           totalAmount: money(totals.totalAmount),
           profitSnapshot: money(totals.netProfit),
-          documentUrl: body.documentUrl ?? null,
           // The client can never set the lifecycle state on create:
           // every order starts as `processing`.
           status: 'processing',
@@ -216,7 +200,7 @@ export class OrdersPersistence {
     added: PricedOrderItem[],
     removedIds: string[],
     totals: OrderTotals,
-    profitSnapshot: string | null,
+    profitSnapshot: string,
   ) {
     const changed = await this.database.update(orders).set({
       customerName: body.customerName,

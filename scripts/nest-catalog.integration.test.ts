@@ -188,8 +188,10 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     }
 
     const orderId = randomUUID();
-    await connection`INSERT INTO orders (id,shop_id,order_number,status) VALUES (${orderId},${SHOP_ID},1,'delivered')`;
-    await connection`INSERT INTO order_items (shop_id,order_id,recipe_id,recipe_name,unit_price) VALUES (${SHOP_ID},${orderId},${verifiedId},'Original sales name',19)`;
+    await connection`INSERT INTO orders (id,shop_id,order_number,status,profit_snapshot)
+      VALUES (${orderId},${SHOP_ID},1,'delivered',0)`;
+    await connection`INSERT INTO order_items (shop_id,order_id,recipe_id,recipe_name,unit_price,cost_complete)
+      VALUES (${SHOP_ID},${orderId},${verifiedId},'Original sales name',19,false)`;
     const admin = await buildNestCatalogApp(database, 'admin');
     try {
       const api = request(admin.app.getHttpServer());

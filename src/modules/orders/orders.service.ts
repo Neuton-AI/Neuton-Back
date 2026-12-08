@@ -74,7 +74,7 @@ export class OrdersService {
   }
   private async readDetail(actor: ActorContext, id: string): Promise<OrderDetailOutput> {
     const order = await this.persistence.find(actor.shop.id, id);
-    const [{ items, sources }, history, stock] = await Promise.all([
+    const [items, history, stock] = await Promise.all([
       this.persistence.detailLines(actor.shop.id, id),
       this.persistence.paymentHistory(actor.shop.id, [id]),
       order.cancellationMadeItems === true ? this.persistence.stockAdded(actor.shop.id, id) : [],
@@ -92,7 +92,6 @@ export class OrdersService {
           unitCost: item.unitCost,
           unitPrice: item.unitPrice,
         })),
-        sources,
         netProfit: readOrderProfit(order),
         paymentSummary: summarizeOrderPayments(order.status, order.totalAmount, payments),
         paymentHistory: payments.map(payment => ({
@@ -213,7 +212,7 @@ export class OrdersService {
       throw badRequest('Delivery date must be on or after the order date.');
     }
 
-    const { items } = await this.persistence.detailLines(shop.id, id);
+    const items = await this.persistence.detailLines(shop.id, id);
     const byId = new Map(items.map(line => [line.id, line]));
     const retained = body.items.filter(line => 'lineId' in line).map(line => {
       const item = byId.get(line.lineId);
@@ -328,7 +327,7 @@ export class OrdersService {
     requireShopPermission(actor, 'orders.cancel');
     if (!this.transaction) throw new Error('Order cancellation requires a transaction');
     const outcome = await cancelProcessingOrder(this.transaction, { shopId: actor.shop.id, orderId: id,
-      userId: actor.user.id, ipAddress: actor.ipAddress, traceId: actor.traceId }, decision);
+      userId: actor.user.id, ipAddress: actor.ipAddress }, decision);
     if (outcome === 'deleted') return { outcome, orderId: id };
     const { order } = await this.readDetail(actor, id);
     return { outcome, order, stockAdded: order.stockAdded };

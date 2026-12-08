@@ -57,7 +57,7 @@ test('one session keeps shop roles separate and observes a committed downgrade o
     await database.insert(schema.orders).values([
       { id: orderId, shopId, status: 'processing', orderNumber: 1, totalAmount: '96.00',
         totalCost: '32.00', appliedProfitMargin: '30.00', deliveryFee: '4.00', profitSnapshot: '57.50' },
-      { id: otherOrderId, shopId: otherShopId, status: 'processing', orderNumber: 1, totalAmount: '21.00' },
+      { id: otherOrderId, shopId: otherShopId, status: 'processing', orderNumber: 1, totalAmount: '21.00', profitSnapshot: '21.00' },
     ]);
     await database.insert(schema.orderItems).values({
       shopId, orderId, recipeId, recipeName: 'Tart', quantity: '2', unitPrice: '46.00', unitCost: '16.00', costComplete: true,

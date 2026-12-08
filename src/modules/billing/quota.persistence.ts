@@ -96,7 +96,6 @@ async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) 
 
 // The caller holds the upload row lock across renewal, expiry, and queue admission.
 export async function refreshUploadHold(transaction: DatabaseTransaction, upload: Upload) {
-  if (upload.kind === 'order') return;
   const hold = await readUploadHold(transaction, upload);
   if (upload.processedAt || hold?.committedAt) return hold?.leaseToken;
   if (!hold) return reserveUploadCapacity(transaction, upload.shopId, usageKind(upload.kind), upload.id);
@@ -113,7 +112,6 @@ export async function refreshUploadHold(transaction: DatabaseTransaction, upload
 }
 
 export async function matchesUploadHold(transaction: DatabaseTransaction, upload: Upload, token?: string, expiredBefore?: Date) {
-  if (upload.kind === 'order') return true;
   if (!token) return false;
   const hold = await readUploadHold(transaction, upload);
   return hold?.leaseUntil != null && hold.leaseToken === token &&
@@ -152,6 +150,7 @@ export async function findExpiredQueuedUploads(database: Database, now: Date) {
       u.sources->0->>'originalFilename' AS "originalFilename"
     FROM document_usage d JOIN media_uploads u ON u.id = d.document_id AND u.shop_id = d.shop_id
     WHERE d.lease_until <= ${now.toISOString()}::timestamptz AND u.queued_at IS NOT NULL AND u.processed_at IS NULL
+      AND u.kind IN ('receipt', 'recipe', 'product')
     ORDER BY d.lease_until LIMIT 25
   `);
 }

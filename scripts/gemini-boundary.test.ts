@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 
 process.env.GEMINI_MODELS = 'boundary-first,boundary-fallback';
-const { extractReceipt, extractRecipe, extractOrder } = await import('../src/lib/gemini.js');
+const { extractReceipt, extractRecipe } = await import('../src/lib/gemini.js');
 const document = { mimeType: 'image/png', data: 'dGVzdA==' };
 
 function provider(t: TestContext, payloads: unknown[]) {
@@ -44,17 +44,13 @@ test('receipt divides normalized currency values and never returns non-finite pr
   assert.equal(receipt.items[2]?.baseUnit, null);
 });
 
-for (const [kind, extract, collection] of [
-  ['recipe', extractRecipe, 'ingredients'], ['order', extractOrder, 'items'],
-] as const) {
-  for (const invalid of [null, [], { [collection]: {} }, { [collection]: [null] }]) {
-    test(`${kind} falls back after invalid structure ${JSON.stringify(invalid)}`, async (t) => {
-      const calls = provider(t, [invalid, { name: 'Bread', customerName: 'Customer', [collection]: [] }]);
-      const result = await extract(document);
-      assert.ok(result);
-      assert.equal(calls(), 2);
-    });
-  }
+for (const invalid of [null, [], { ingredients: {} }, { ingredients: [null] }]) {
+  test(`recipe falls back after invalid structure ${JSON.stringify(invalid)}`, async (t) => {
+    const calls = provider(t, [invalid, { name: 'Bread', ingredients: [] }]);
+    const result = await extractRecipe(document);
+    assert.ok(result);
+    assert.equal(calls(), 2);
+  });
 }
 
 test('exhausted structurally invalid model responses reject the extraction', async (t) => {
@@ -63,12 +59,12 @@ test('exhausted structurally invalid model responses reject the extraction', asy
   assert.equal(calls(), 2);
 });
 
-test('recipe and order preserve tolerant scalar normalization and optional collections', async (t) => {
+test('recipe preserves tolerant scalar normalization and optional collections', async (t) => {
   provider(t, [{ name: '<b>Bread</b>', prepTimeMinutes: '30', ingredients: [{ quantity: '2' }] }, {}]);
   const recipe = await extractRecipe(document);
   assert.equal(recipe?.name, 'Bread');
   assert.equal(recipe?.prepTimeMinutes, 30);
   assert.equal(recipe?.ingredients[0]?.rawName, 'Unknown ingredient');
   assert.deepEqual(recipe?.steps, []);
-  assert.deepEqual((await extractOrder(document))?.items, []);
+  assert.deepEqual((await extractRecipe(document))?.ingredients, []);
 });

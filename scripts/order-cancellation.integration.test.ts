@@ -49,10 +49,10 @@ test('cancellation syncs both outcomes, rejects stale decisions, and replays a d
     await database.insert(schema.shops).values(shop);
     await database.insert(schema.recipes).values({ id: recipe, shopId, name: 'Cake', isActive: false });
     await database.insert(schema.orders).values([deleted, retained, paid, edited, delivered, racing, racingDelivery].map((id, i) => ({
-      id, shopId, orderNumber: i + 1, customerName: 'Saved customer', totalAmount: '200.00',
+      id, shopId, orderNumber: i + 1, customerName: 'Saved customer', totalAmount: '200.00', profitSnapshot: '200.00',
     })));
     await database.insert(schema.orderItems).values([{ id: line, orderId: retained }, { id: editLine, orderId: edited }]
-      .map(value => ({ ...value, shopId, recipeId: recipe, recipeName: 'Saved cake', quantity: '2.750', unitCost: '18.73' })));
+      .map(value => ({ ...value, shopId, recipeId: recipe, recipeName: 'Saved cake', quantity: '2.750', unitCost: '18.73', costComplete: true })));
 
     const deletedBase = await version(deleted);
     const requestId = randomUUID();

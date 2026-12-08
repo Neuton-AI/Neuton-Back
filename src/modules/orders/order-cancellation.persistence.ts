@@ -1,38 +1,13 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { finishedStock, mediaUploads, orderItems, orderPayments, orders, recipes } from '../../db/schema/index.js';
+import { finishedStock, orderItems, orderPayments, orders, recipes } from '../../db/schema/index.js';
 import { recordAudit } from '../../lib/audit.js';
-import { previewStoragePath, sourceStoragePaths } from '../../lib/documentPreviews.js';
 import { badRequest, conflict, notFound } from '../../lib/errors.js';
-import { scheduleObjectDeletions } from '../../lib/storageCleanup.js';
 import type { OrdersTransaction } from './orders.persistence.js';
 import type { CancellationDecision } from './contracts.js';
 
-async function unsharedPaths(tx: OrdersTransaction, shopId: string, paths: string[]) {
-  if (!paths.length) return [];
-  const candidates = sql.join(paths.map(path => sql`${path}`), sql`, `);
-  const previewSuffix = previewStoragePath('');
-  const rows = await tx.execute<{ path: string }>(sql`
-    SELECT candidate.path FROM unnest(ARRAY[${candidates}]::text[]) AS candidate(path)
-    WHERE NOT EXISTS (
-      SELECT 1 FROM media_uploads upload
-      CROSS JOIN LATERAL jsonb_array_elements(upload.sources) AS source(value)
-      WHERE upload.shop_id = ${shopId} AND candidate.path IN (
-        source.value->>'storagePath', (source.value->>'storagePath') || ${previewSuffix},
-        source.value->'preview'->>'storagePath'
-      )
-    ) AND NOT EXISTS (
-      SELECT 1 FROM receipts WHERE shop_id = ${shopId}
-        AND candidate.path IN (storage_path, storage_path || ${previewSuffix})
-    ) AND NOT EXISTS (
-      SELECT 1 FROM recipes WHERE shop_id = ${shopId}
-        AND candidate.path IN (storage_path, storage_path || ${previewSuffix})
-    )`);
-  return rows.map(row => row.path);
-}
-
 export async function cancelProcessingOrder(
   tx: OrdersTransaction,
-  actor: { shopId: string; userId: string; traceId: string; orderId: string; ipAddress?: string },
+  actor: { shopId: string; userId: string; orderId: string; ipAddress?: string },
   decision: CancellationDecision,
 ): Promise<'cancelled' | 'deleted'> {
   const { shopId, orderId } = actor;
@@ -66,12 +41,7 @@ export async function cancelProcessingOrder(
     .where(eq(orderPayments.orderId, orderId)).limit(1);
   let outcome: 'cancelled' | 'deleted' = 'cancelled';
   if (!decision.madeItems && !receipt) {
-    const uploads = await tx.select({ sources: mediaUploads.sources }).from(mediaUploads)
-      .where(and(eq(mediaUploads.shopId, shopId), eq(mediaUploads.orderId, orderId), eq(mediaUploads.kind, 'order')));
-    const paths = new Set(uploads.flatMap(upload => upload.sources.flatMap(sourceStoragePaths))
-      .filter(path => path.startsWith(`${shopId}/orders/`)));
     await tx.delete(orders).where(orderScope);
-    await scheduleObjectDeletions(tx, { shopId, traceId: actor.traceId, paths: await unsharedPaths(tx, shopId, [...paths]) });
     outcome = 'deleted';
   } else {
     await tx.update(orders).set({ status: 'cancelled', cancellationMadeItems: decision.madeItems,

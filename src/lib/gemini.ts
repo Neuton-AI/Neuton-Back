@@ -4,7 +4,7 @@ import { geminiLogger } from './logger/index.js';
 import type { LogContext } from './logger/types.js';
 import { isPermanentError, isUnknownModelError } from './jobErrors.js';
 import { stripHtml } from './safeText.js';
-import type { MediaKind } from './queue.js';
+import type { MediaKind } from '../db/schema/enums.js';
 import type { BaseUnits } from './supermarket/conversion.js';
 
 /**
@@ -83,12 +83,6 @@ export interface RecipeExtraction {
   ingredients: RecipeIngredient[];
 }
 
-export interface OrderExtraction {
-  customerName: string | null;
-  destinationAddress: string | null;
-  items: { name: string; quantity: number | null; unitPrice: number | null }[];
-}
-
 const RECEIPT_SCHEMA = `{
   "type": "object",
   "properties": {
@@ -156,27 +150,6 @@ export const RECIPE_SCHEMA = `{
   "required": ["name", "ingredients", "steps", "prepTimeMinutes","yieldQuantity", "yieldUnit", "allergens"]
 }`;
 
-const ORDER_SCHEMA = `{
-  "type": "object",
-  "properties": {
-    "customerName": { "type": "string" },
-    "destinationAddress": { "type": "string" },
-    "items": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "name": { "type": "string" },
-          "quantity": { "type": "number" },
-          "unitPrice": { "type": "number" }
-        },
-        "required": ["name"]
-      }
-    }
-  },
-  "required": ["items"]
-}`;
-
 const EXTRACT_RECEIPT_PROMPT = `Extract this shopping receipt.
 Return all the data in the receipt that we need in our response schema.
 the rawMaterialName is the raw material the item is made of without any additional words, no units no weigths or any additional information.
@@ -204,11 +177,6 @@ const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
       'Extract this finished food or packaged product photo. Return a short product name, description, approximate preparation time in minutes and the ingredient list you can infer. Use null for anything you cannot read. Never invent values.',
     schema: RECIPE_SCHEMA,
   },
-  order: {
-    instruction:
-      'Extract this customer order document or catering order sheet. Return the customer name, the destination address if printed, and each ordered line with its quantity and unit price. Use null for anything you cannot read. Never invent values.',
-    schema: ORDER_SCHEMA,
-  },
 };
 
 const client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
@@ -235,7 +203,7 @@ export function asNumber(value: unknown): number | null {
 
 function asString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  // Model output is untrusted — a receipt or order image can carry markup the
+  // Model output is untrusted — a document image can carry markup the
   // model happily echoes back, so it is stripped here, at the trust boundary,
   // before any extraction value can reach a table (issue #116).
   const cleaned = stripHtml(value).trim();
@@ -485,29 +453,6 @@ export function parseRecipeExtraction(value: unknown): RecipeExtraction {
         rawSrcUnit: asString(item.rawSrcUnit),
         baseUnit: null,
         baseUnitAmount: null,
-      };
-    }),
-  };
-}
-
-export async function extractOrder(
-  inlineData: DocumentInput,
-  context?: LogContext,
-): Promise<OrderExtraction | null> {
-  return runStructured('order', documentParts(inlineData), parseOrderExtraction, context);
-}
-
-function parseOrderExtraction(value: unknown): OrderExtraction {
-  const raw = extractionObject(value);
-  const items = extractionItems(raw.items, true);
-  return {
-    customerName: asString(raw.customerName),
-    destinationAddress: asString(raw.destinationAddress),
-    items: items.map((item) => {
-      return {
-        name: asString(item.name) ?? 'Unknown item',
-        quantity: asNumber(item.quantity),
-        unitPrice: asNumber(item.unitPrice),
       };
     }),
   };
