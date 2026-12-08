@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { db } from '../src/db/client.js';
-import { mediaUploads, receipts, recipes, shops, users } from '../src/db/schema/index.js';
+import { mediaUploads, orders, receipts, recipes, shops, users } from '../src/db/schema/index.js';
 import { buildNestPhase2App, SHOP_ID, USER_ID } from './support/nestPhase2App.js';
 import { buildNestCatalogApp } from './support/nestCatalogApp.js';
 
@@ -126,6 +126,28 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
       const job = { id: `upload-${data.uploadId}`, data, updateProgress: async () => {} };
       await runJob(data, job as unknown as Job<MediaJobData>, worker);
     }
+    for (const upload of [receipt, recipe]) {
+      const original = upload.sources[0];
+      const preview = { storagePath: `${original.storagePath}.webp`, contentType: 'image/webp' as const, width: 64, height: 64 };
+      await db.update(mediaUploads).set({ sources: [{
+        ...source, sourceId: original.sourceId, storagePath: original.storagePath, preview,
+      }] }).where(eq(mediaUploads.id, upload.uploadId));
+      for (const app of apps) {
+        await post(app, 'download-url', { path: preview.storagePath }).expect(200);
+      }
+    }
+    const [order] = await db.insert(orders).values({ shopId: SHOP_ID, orderNumber: 1, profitSnapshot: '0' }).returning();
+    const orderPath = `${SHOP_ID}/orders/original.jpg`;
+    const orderPreview = { storagePath: `${SHOP_ID}/orders/preview.webp`, contentType: 'image/webp' as const, width: 64, height: 64 };
+    const [retiredUpload] = await db.insert(mediaUploads).values({
+      shopId: SHOP_ID, orderId: order!.id, kind: 'order',
+      sources: [{ ...source, sourceId: randomUUID(), storagePath: orderPath, preview: orderPreview }],
+    }).returning();
+    await post(apps[2]!, 'download-url', { path: orderPath }).expect(404);
+    await post(apps[2]!, 'download-url', { path: orderPreview.storagePath }).expect(404);
+    await post(apps[2]!, 'presign', { uploadId: retiredUpload!.id }).expect(404);
+    await post(apps[2]!, 'complete', { uploadId: retiredUpload!.id }).expect(404);
+
     const receiptStatus = await request(member.app.getHttpServer())
       .get(`/api/v1/receipts/${receipt.receiptId}/status`).set(headers).expect(200);
     assert.equal(receiptStatus.body.status, 'unverified');

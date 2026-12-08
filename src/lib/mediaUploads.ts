@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database } from '../db/client.js';
-import { mediaUploads, orders, receipts, recipes, type UploadSource } from '../db/schema/index.js';
+import { mediaUploads, receipts, recipes, type UploadSource } from '../db/schema/index.js';
 import { badRequest, conflict, notFound, tooLarge } from './errors.js';
 import { htmlFree } from './safeText.js';
 import { assertContentType, buildStoragePath, createPresignedUploadUrl, getObjectMetadata } from './storage.js';
@@ -64,11 +64,8 @@ export const uploadDocumentBinding = {
   recipe: sql`${mediaUploads.kind} IN ('recipe', 'product') AND ${mediaUploads.receiptId} IS NULL
     AND EXISTS (SELECT 1 FROM ${recipes} WHERE ${recipes.id} = ${mediaUploads.recipeId}
       AND ${recipes.shopId} = ${mediaUploads.shopId})`,
-  order: sql`${mediaUploads.kind} = 'order' AND ${mediaUploads.receiptId} IS NULL AND ${mediaUploads.recipeId} IS NULL
-    AND EXISTS (SELECT 1 FROM ${orders} WHERE ${orders.id} = ${mediaUploads.orderId}
-      AND ${orders.shopId} = ${mediaUploads.shopId} AND ${orders.deletedAt} IS NULL)`,
 };
-const boundDocument = sql`(${uploadDocumentBinding.receipt} OR ${uploadDocumentBinding.recipe} OR ${uploadDocumentBinding.order})`;
+const boundDocument = sql`(${uploadDocumentBinding.receipt} OR ${uploadDocumentBinding.recipe})`;
 
 export async function findUpload(db: Pick<Database, 'select'>, shopId: string, uploadId: string, lock = false): Promise<Upload> {
   const query = db.select().from(mediaUploads)
