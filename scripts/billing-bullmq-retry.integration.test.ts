@@ -3,11 +3,48 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import postgres from 'postgres';
-import { Queue, Worker } from 'bullmq';
+import { Queue, QueueEvents, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { MediaJobData } from '../src/lib/queue.js';
 
 const redisUrl = process.env.NEUTON_TEST_REDIS_URL;
+
+test('BullMQ fails a retired order job on its first attempt', {
+  skip: !redisUrl && 'set NEUTON_TEST_REDIS_URL to a disposable Redis instance',
+  timeout: 15_000,
+}, async () => {
+  assert.match(redisUrl!, /^redis:\/\/127\.0\.0\.1:\d+$/);
+  const { runJob, defaultWorkerDeps } = await import('../src/worker.js');
+  const name = `retired-order-${randomUUID()}`;
+  const redis = new Redis(redisUrl!, { maxRetriesPerRequest: null });
+  const queue = new Queue<MediaJobData>(name, { connection: redis });
+  const events = new QueueEvents(name, { connection: redis });
+  let attempts = 0;
+  const deps = {
+    ...defaultWorkerDeps,
+    getObjectBytes: async () => assert.fail('retired job must not read storage'),
+  };
+  const worker = new Worker<MediaJobData>(name, (job) => {
+    attempts++;
+    return runJob(job.data, job, deps);
+  }, { connection: redis });
+  try {
+    await events.waitUntilReady();
+    const job = await queue.add('retired-order', {
+      kind: 'order', uploadId: randomUUID(), shopId: randomUUID(), uploadedBy: null,
+      storagePath: 'unused', contentType: 'image/jpeg', originalFilename: 'order.jpg',
+    }, { attempts: 3, delay: 50 });
+    await assert.rejects(job.waitUntilFinished(events, 10_000), /Order document processing has been retired/);
+    assert.equal(await job.getState(), 'failed');
+    assert.equal(attempts, 1);
+  } finally {
+    await worker.close();
+    await events.close();
+    await queue.obliterate({ force: true });
+    await queue.close();
+    redis.disconnect();
+  }
+});
 
 test('BullMQ keeps a receipt reservation through automatic retry and releases on final failure', {
   skip: skipWithoutDisposableDatabase || (!redisUrl && 'set NEUTON_TEST_REDIS_URL to a disposable Redis instance'),

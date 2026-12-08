@@ -14,6 +14,7 @@ import {
   processOrderDocument,
   processRecipe,
   processReceipt,
+  recordFinalJobFailure,
   recordTerminalFailure,
   runJob,
   type WorkerDeps,
@@ -1028,16 +1029,20 @@ function groupedHarness(options: Parameters<typeof harness>[0] = {}): Harness {
   }
   return h;
 }
-test('runJob: routes every media kind to its handler', async () => {
-  const orderRun = groupedHarness({
-    responses: { 'select:orders': [[{ ...ORDER }]], 'select:recipes': [[]] },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Focaccia', quantity: 1, unitPrice: null }] } },
-  });
-  await runJob(orderRun.jobData, orderRun.job, orderRun.deps);
-  assert.equal(orderRun.db.callsTo('select', 'recipes').length, 1, 'order documents read the catalog');
-  assert.equal(orderRun.db.callsTo('insert', 'orderItems').length, 0, 'an unmatched catalog writes no lines');
+test('runJob: retired order payloads stop before storage, extraction and failure settlement', async () => {
+  const { db, deps, extracted, job, jobData } = groupedHarness({ data: { kind: 'order', orderId: ORDER.id } });
+  deps.getObjectBytes = async () => assert.fail('retired payload must not read storage');
+  job.getState = async () => assert.fail('retired payload must not enter failure settlement');
+  const expected = { name: 'UnrecoverableError', message: 'Order document processing has been retired' };
 
+  await assert.rejects(() => runJob(jobData, job, deps), expected);
+  await assert.rejects(() => runJob({ ...jobData, uploadId: undefined }, job, deps), expected);
+  await recordFinalJobFailure(deps, job, new UnrecoverableError(expected.message));
+  assert.deepEqual(db.calls, []);
+  assert.deepEqual(extracted, []);
+});
+
+test('runJob: routes supported media kinds to their handlers', async () => {
   // `product` shares the recipe pipeline.
   const productRun = groupedHarness({
     responses: { 'insert:recipes': [[{ id: 'rec-1', name: 'Bread' }]] },

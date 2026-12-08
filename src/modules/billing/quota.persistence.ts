@@ -152,6 +152,7 @@ export async function findExpiredQueuedUploads(database: Database, now: Date) {
       u.sources->0->>'originalFilename' AS "originalFilename"
     FROM document_usage d JOIN media_uploads u ON u.id = d.document_id AND u.shop_id = d.shop_id
     WHERE d.lease_until <= ${now.toISOString()}::timestamptz AND u.queued_at IS NOT NULL AND u.processed_at IS NULL
+      AND u.kind IN ('receipt', 'recipe', 'product')
     ORDER BY d.lease_until LIMIT 25
   `);
 }

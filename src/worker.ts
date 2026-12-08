@@ -58,11 +58,15 @@ export async function runJob(
   job: Job<MediaJobData>,
   deps: WorkerDeps = defaultWorkerDeps,
 ): Promise<void> {
+  if (data.kind === 'order') {
+    throw new UnrecoverableError('Order document processing has been retired');
+  }
   const jobLogger = workerLogger.child(jobLogContext(data, job));
   if (!data.uploadId)
     throw new UnrecoverableError('Legacy upload jobs are no longer supported');
-  if (!['receipt', 'recipe', 'product', 'order'].includes(data.kind))
+  if (!['receipt', 'recipe', 'product'].includes(data.kind)) {
     throw new UnrecoverableError(`Unsupported job kind: ${String(data.kind)}`);
+  }
   jobLogger.info('job started');
 
   // Check circuit breaker before starting
@@ -115,6 +119,7 @@ export async function runJob(
 }
 
 export async function recordFinalJobFailure(deps: WorkerDeps, job: Job<MediaJobData>, error: Error) {
+  if (job.data.kind === 'order') return;
   // BullMQ emits failed during retries too. Only a job in the failed set is terminal.
   if (job.data.uploadId && await job.getState() === 'failed') await recordTerminalFailure(deps, job.data, error);
 }
