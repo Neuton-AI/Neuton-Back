@@ -9,40 +9,111 @@ import type { MediaJobData, ReceivedMediaJob } from '../src/lib/queue.js';
 
 const redisUrl = process.env.NEUTON_TEST_REDIS_URL;
 
-test('BullMQ fails a retired order job on its first attempt', {
-  skip: !redisUrl && 'set NEUTON_TEST_REDIS_URL to a disposable Redis instance',
-  timeout: 15_000,
+test('BullMQ drains the old worker and retires waiting, delayed and retried orders alongside a recipe', {
+  skip: skipWithoutDisposableDatabase || (!redisUrl && 'set NEUTON_TEST_REDIS_URL to a disposable Redis instance'),
+  timeout: 60_000,
 }, async () => {
   assert.match(redisUrl!, /^redis:\/\/127\.0\.0\.1:\d+$/);
-  const { runJob, defaultWorkerDeps } = await import('../src/worker.js');
+  const { db, sql } = await import('../src/db/client.js');
+  const { runJob, defaultWorkerDeps, recordFinalJobFailure } = await import('../src/worker.js');
+  const { completeDocument, mediaUploadServices, presignDocument } = await import('../src/lib/mediaUploads.js');
+  const { readShopUsage } = await import('../src/modules/billing/usage.persistence.js');
   const name = `retired-order-${randomUUID()}`;
   const redis = new Redis(redisUrl!, { maxRetriesPerRequest: null });
   const queue = new Queue<ReceivedMediaJob>(name, { connection: redis });
   const events = new QueueEvents(name, { connection: redis });
-  let attempts = 0;
-  const deps = {
-    ...defaultWorkerDeps,
-    getObjectBytes: async () => assert.fail('retired job must not read storage'),
+  const shopId = randomUUID();
+  const userId = randomUUID();
+  const legacy: ReceivedMediaJob = {
+    kind: 'order', uploadId: randomUUID(), shopId, uploadedBy: userId,
+    storagePath: `${shopId}/orders/stale.jpg`, contentType: 'image/jpeg', originalFilename: 'order.jpg',
   };
-  const worker = new Worker<ReceivedMediaJob>(name, (job) => {
-    attempts++;
-    return runJob(job.data, job, deps);
+  let signalOldActive!: () => void;
+  let finishOld!: () => void;
+  const oldActive = new Promise<void>((resolve) => { signalOldActive = resolve; });
+  const oldJobMayFinish = new Promise<void>((resolve) => { finishOld = resolve; });
+  const oldWorker = new Worker<ReceivedMediaJob>(name, async (job) => {
+    if (job.name === 'already-failed') throw new Error('Failure before retirement');
+    assert.equal(job.name, 'active-at-cutoff');
+    signalOldActive();
+    await oldJobMayFinish;
   }, { connection: redis });
+  let currentWorker: Worker<ReceivedMediaJob> | undefined;
+  const deps = {
+    ...defaultWorkerDeps, db, createSourcePreview: undefined,
+    getObjectBytes: async (path: string) => {
+      assert.ok(path.startsWith(`${shopId}/recipes/`), 'only current recipe objects may be read');
+      return new Uint8Array([1, 2]);
+    },
+    extractRecipe: async () => ({
+      name: 'Captured bread', description: null, prepTimeMinutes: 20, yieldQuantity: 1,
+      yieldUnit: 'loaf', allergens: [], steps: [],
+      ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null }],
+    }),
+  };
   try {
     await events.waitUntilReady();
-    const job = await queue.add('retired-order', {
-      kind: 'order', uploadId: randomUUID(), shopId: randomUUID(), uploadedBy: null,
-      storagePath: 'unused', contentType: 'image/jpeg', originalFilename: 'order.jpg',
-    }, { attempts: 3, delay: 50 });
-    await assert.rejects(job.waitUntilFinished(events, 10_000), /Order document processing has been retired/);
-    assert.equal(await job.getState(), 'failed');
-    assert.equal(attempts, 1);
+    const retried = await queue.add('already-failed', legacy, { attempts: 1 });
+    await assert.rejects(retried.waitUntilFinished(events, 10_000), /Failure before retirement/);
+    const active = await queue.add('active-at-cutoff', legacy);
+    await oldActive;
+    assert.equal(await active.getState(), 'active');
+    const stopped = oldWorker.close();
+    finishOld();
+    await stopped;
+    assert.equal(await active.getState(), 'completed');
+
+    const waiting = await queue.add('waiting', legacy, { attempts: 3 });
+    const delayed = await queue.add('delayed', legacy, { attempts: 3, delay: 60_000 });
+    assert.equal(await waiting.getState(), 'waiting');
+    assert.equal(await delayed.getState(), 'delayed');
+    await retried.retry('failed', { resetAttemptsMade: true, resetAttemptsStarted: true });
+    await delayed.promote();
+
+    await sql`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Cutover shop', ${shopId})`;
+    await sql`INSERT INTO users (id, email) VALUES (${userId}, ${`${userId}@example.test`})`;
+    const actor = { shopId, userId, role: 'owner' as const, currency: 'USD' };
+    const uploads = {
+      ...mediaUploadServices, db,
+      createPresignedUploadUrl: async (path: string) => path,
+      getObjectMetadata: async () => ({ contentType: 'image/jpeg', byteSize: 2 }),
+      enqueueMediaJob: async (data: MediaJobData) => {
+        const job = await queue.add(data.kind, data);
+        return { queued: true, jobId: String(job.id) };
+      },
+    };
+    const { uploadId } = await presignDocument(uploads, {
+      ...actor, body: { kind: 'recipe', sources: [{ contentType: 'image/jpeg', byteSize: 2 }] },
+    });
+    const { jobId } = await completeDocument(uploads, { ...actor, body: { uploadId } });
+    const recipeJob = await queue.getJob(jobId!);
+    assert.ok(recipeJob);
+
+    currentWorker = new Worker<ReceivedMediaJob>(name, (job) => runJob(job.data, job, deps), { connection: redis });
+    await Promise.all([
+      ...[waiting, delayed, retried].map(async (job) => {
+        await assert.rejects(job.waitUntilFinished(events, 10_000), /Order document processing has been retired/);
+        const failed = await queue.getJob(job.id!);
+        assert.ok(failed);
+        assert.equal(failed.attemptsMade, 1);
+        await recordFinalJobFailure(deps, failed, new Error(failed.failedReason));
+      }),
+      recipeJob.waitUntilFinished(events, 10_000),
+    ]);
+    const [recipe] = await sql`SELECT name, status FROM recipes WHERE shop_id = ${shopId}`;
+    assert.deepEqual(recipe, { name: 'Captured bread', status: 'unverified' });
+    assert.deepEqual((await readShopUsage(db, shopId, new Date())).recipes, { limit: 5, used: 1, reserved: 0 });
+    assert.equal((await sql`SELECT id FROM orders WHERE shop_id = ${shopId}`).length, 0);
   } finally {
-    await worker.close();
+    finishOld();
+    await oldWorker.close();
+    await currentWorker?.close();
     await events.close();
     await queue.obliterate({ force: true });
     await queue.close();
     redis.disconnect();
+    await sql`DELETE FROM shops WHERE id = ${shopId}`;
+    await sql`DELETE FROM users WHERE id = ${userId}`;
   }
 });
 
