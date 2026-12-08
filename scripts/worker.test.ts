@@ -18,7 +18,7 @@ import {
   runJob,
   type WorkerDeps,
 } from '../src/worker.js';
-import { FakeDb, type FakeResponses } from './support/fakeDb.js';
+import { availableRecipeQuota, FakeDb, type FakeResponses } from './support/fakeDb.js';
 
 const SHOP_ID = '11111111-1111-1111-1111-111111111111';
 const STORAGE_PATH = `${SHOP_ID}/receipts/abc123.jpg`;
@@ -63,7 +63,7 @@ function harness(options: {
   extractions?: ExtractionStubs;
   data?: Partial<MediaJobData>;
 } = {}): Harness {
-  const db = new FakeDb(shopResponses(options.responses));
+  const db = new FakeDb({ ...availableRecipeQuota, ...shopResponses(options.responses) });
   const extracted: Harness['extracted'] = [];
   const jobData: MediaJobData = {
     shopId: SHOP_ID,

@@ -2,7 +2,7 @@ import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Job } from 'bullmq';
-import { FakeDb } from './support/fakeDb.js';
+import { availableRecipeQuota, FakeDb } from './support/fakeDb.js';
 import { completeDocument, presignDocument, validateSourceLimits, MAX_SOURCE_BYTES, type MediaUploadDeps } from '../src/lib/mediaUploads.js';
 import { documentParts, MULTI_SOURCE_INSTRUCTION } from '../src/lib/gemini.js';
 import { loadDocumentInput, runJob, type WorkerDeps } from '../src/worker.js';
@@ -30,7 +30,7 @@ function upload(overrides = {}) {
     receiptId: 'receipt-id', recipeId: null, orderId: null, queuedAt: null, processedAt: null, ...overrides };
 }
 function harness(row = upload()) {
-  const db = new FakeDb({ 'select:mediaUploads': [[row]] });
+  const db = new FakeDb({ ...availableRecipeQuota, 'select:mediaUploads': [[row]] });
   const enqueued: MediaJobData[] = [];
   const deps: MediaUploadDeps = {
     db: db as unknown as MediaUploadDeps['db'],

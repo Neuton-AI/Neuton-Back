@@ -12,8 +12,9 @@
  * was used.
  */
 import * as schema from '../../src/db/schema/index.js';
+import type { SQL } from 'drizzle-orm';
 
-export type DbOperation = 'select' | 'insert' | 'update' | 'delete';
+export type DbOperation = 'select' | 'insert' | 'update' | 'delete' | 'execute';
 
 export interface RecordedCall {
   op: DbOperation;
@@ -34,6 +35,14 @@ export interface RecordedCall {
 }
 
 export type FakeResponses = Record<string, unknown[]>;
+
+export const availableRecipeQuota: FakeResponses = {
+  'execute:sql': [
+    [],
+    [{ startsAt: '2026-12-01T00:00:00Z', endsAt: '2027-01-01T00:00:00Z', timezone: 'UTC' }],
+    [{ plan: 'free', savedRecipes: 0, reservedRecipes: 0, processedReceipts: 0, reservedReceipts: 0 }],
+  ],
+};
 
 const TABLE_NAMES = new Map<object, string>();
 for (const [exportName, value] of Object.entries(schema)) {
@@ -204,6 +213,10 @@ export class FakeDb {
 
   delete(table: unknown): FakeQuery {
     return new FakeQuery(this, 'delete', tableName(table));
+  }
+
+  async execute(query: SQL): Promise<unknown> {
+    return this.settle({ op: 'execute', table: 'sql', values: query });
   }
 
   transactionIsolation?: string;

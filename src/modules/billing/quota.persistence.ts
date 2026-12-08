@@ -49,9 +49,7 @@ export async function reserveUploadCapacity(
 ) {
   await lockShopQuota(transaction, shopId);
   const now = new Date();
-  if (env.BILLING_QUOTAS_ENABLED) {
-    assertCapacity(await readShopUsage(transaction, shopId, now), kind === 'receipt' ? 'receipts' : 'recipes');
-  }
+  assertCapacity(await readShopUsage(transaction, shopId, now), kind === 'receipt' ? 'receipts' : 'recipes');
   let periodStart: Date | null = null;
   if (kind === 'receipt') {
     const period = await receiptPeriod(transaction, shopId, now);
@@ -72,7 +70,6 @@ export async function reserveUploadCapacity(
 export async function assertRecipeExtractionCapacity(
   transaction: DatabaseTransaction, shopId: string, uploadId?: string,
 ) {
-  if (!env.BILLING_QUOTAS_ENABLED) return;
   if (uploadId) {
     const [admitted] = await transaction.select({ id: documentUsage.documentId }).from(documentUsage)
       .where(uploadUsageScope(shopId, 'recipe', uploadId)).limit(1);

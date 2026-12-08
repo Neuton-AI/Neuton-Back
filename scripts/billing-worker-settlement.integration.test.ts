@@ -6,8 +6,6 @@ import postgres from 'postgres';
 import type { Job } from 'bullmq';
 import type { MediaJobData } from '../src/lib/queue.js';
 
-process.env.BILLING_QUOTAS_ENABLED = 'true';
-
 test('a redelivered grouped receipt settles once in its reservation month and survives deletion', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {

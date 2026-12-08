@@ -4,8 +4,6 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import postgres from 'postgres';
 
-process.env.BILLING_QUOTAS_ENABLED = 'true';
-
 test('grouped presign reserves one shop slot and shares recipe capacity with manual creates', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {

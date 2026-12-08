@@ -157,7 +157,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       await refreshUploadHold(tx, existing);
       return existing;
     }
-    if (env.BILLING_QUOTAS_ENABLED && body.kind !== 'order') {
+    if (body.kind !== 'order') {
       await reserveUploadCapacity(tx, input.shopId, body.kind === 'receipt' ? 'receipt' : 'recipe', id);
     }
     let receiptId: string | null = null;

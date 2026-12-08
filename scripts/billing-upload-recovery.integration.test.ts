@@ -6,8 +6,6 @@ import postgres from 'postgres';
 import type { Job } from 'bullmq';
 import type { MediaJobData } from '../src/lib/queue.js';
 
-process.env.BILLING_QUOTAS_ENABLED = 'true';
-
 test('expired presigns compete for capacity again, and retired jobs cannot touch a new attempt', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
