@@ -40,7 +40,6 @@ test('a deleted shop stops a media job before it reads or writes the document', 
     getObjectBytes: async () => { throw new Error('read'); },
     extractReceipt: async () => { throw new Error('read'); },
     extractRecipe: async () => { extracted = true; throw new Error('read'); },
-    extractOrder: async () => { throw new Error('read'); },
     searchProduct: async () => [],
   }, data, { updateProgress: async () => undefined });
   assert.equal(extracted, false);

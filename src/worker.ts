@@ -29,7 +29,6 @@ import {
 export {
   processReceipt,
   processRecipe,
-  processOrderDocument,
   loadDocumentInput,
   findOrCreateInventoryItem,
   recordTerminalFailure,

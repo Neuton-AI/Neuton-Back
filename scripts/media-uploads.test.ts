@@ -106,7 +106,6 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
       db,
       getObjectBytes: async () => new Uint8Array(source.byteSize),
       searchProduct: async () => [],
-      extractOrder: async () => null,
       extractReceipt: async () => ({
         merchantName: 'Capture Market', receiptDate: null, totalAmount: 4, taxAmount: null, currency: 'USD',
         items: [{
