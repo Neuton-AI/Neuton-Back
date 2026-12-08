@@ -12,7 +12,9 @@ Reads use the snapshot when present. For pre-snapshot partial records, only save
 
 The shared SQL profit/correction expressions feed order list/detail (and sync downloads), current/previous dashboard totals, daily graph, recent orders, and average/median order profitability. They correlate lines by order and shop and use the existing order-items order-ID index. Top-item reporting preserves its existing saved two-decimal complete-line accounting and excludes partial-line margins. Revenue, delivery and known production-cost totals remain separate facts; profit corrections do not inflate reported costs. Currency results are rounded so floating-point subtraction cannot turn a frozen zero into residual profit.
 
-The document-processing writer replaces lines and totals atomically and clears any old profit snapshot in that same transaction. Its existing complete-cost guard remains in force. Changes to current recipe names, status, costs or shop pricing do not recalculate saved profit.
+Adding, removing or changing order lines saves the recalculated profit in the same transaction as the edited lines and totals. Retained lines use their saved prices and costs, and added lines use the accepted catalog pricing. Metadata edits preserve saved profit. Changing only the delivery fee adjusts the charged total by the fee difference and preserves saved profit. Catalog changes alone leave order history intact.
+
+The document-processing writer replaces lines and totals atomically and clears any old profit snapshot in that same transaction. Its existing complete-cost guard remains in force.
 
 ## Order API responses
 

@@ -3,6 +3,32 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test, { after } from 'node:test';
+import type { UpdateOrderInput } from '../src/modules/orders/contracts.js';
+import type { buildSyncApplication } from './support/syncApp.js';
+
+async function orderSnapshot(
+  app: Awaited<ReturnType<typeof buildSyncApplication>>,
+  headers: Record<string, string>,
+  id: string,
+) {
+  const response = await app.inject({ method: 'GET', url: `/api/v1/orders/${id}`,
+    headers: { ...headers, 'x-sync-snapshot': 'true' } });
+  assert.equal(response.statusCode, 200, response.body);
+  return response.json();
+}
+
+async function editOrder(
+  app: Awaited<ReturnType<typeof buildSyncApplication>>,
+  headers: Record<string, string>,
+  snapshot: { order: { id: string }; syncVersion: number },
+  payload: Pick<UpdateOrderInput, 'items' | 'customerName'> & { deliveryFee: string },
+) {
+  const response = await app.inject({ method: 'PATCH', url: `/api/v1/orders/${snapshot.order.id}`, payload,
+    headers: { ...headers, 'x-sync-id': randomUUID(), 'x-sync-base-version': String(snapshot.syncVersion),
+      'x-sync-version': String(snapshot.syncVersion + 100) } });
+  assert.equal(response.statusCode, 200, response.body);
+  return response.json();
+}
 
 after(async () => {
   if (!skipWithoutDisposableDatabase) {
@@ -97,6 +123,19 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
     assert.equal(list.statusCode, 200, list.body);
     for (const order of list.json().orders.filter((order: { id: string }) => ids.includes(order.id))) assert.equal(order.netProfit, 2.3);
     assert.deepEqual(await db.execute(sql`SELECT to_jsonb(orders) AS row FROM orders WHERE shop_id=${shopId}::uuid ORDER BY order_number`), before);
+
+    const id = ids[0]!;
+    const snapshot = await orderSnapshot(app, headers, id);
+    const renamed = await editOrder(app, headers, snapshot, {
+      customerName: 'Ada Lovelace', deliveryFee: '1.00',
+      items: snapshot.order.items.map((line: { id: string; quantity: string }) => ({
+        lineId: line.id, quantity: Number(line.quantity),
+      })),
+    });
+    assert.equal(renamed.order.netProfit, 2.3);
+    assert.equal(renamed.order.items.find((line: { recipeId: string }) => line.recipeId === completeId).name, 'Complete');
+    const [saved] = await db.execute(sql`SELECT profit_snapshot FROM orders WHERE id=${id}::uuid`);
+    assert.deepEqual(saved, { profit_snapshot: '2.30' });
   } finally {
     await app.close();
     await db.execute(sql`DELETE FROM shops WHERE id=${shopId}::uuid`);
@@ -104,13 +143,14 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
   }
 });
 
-test('fully costed orders save positive, zero and negative profit on creation', {
+test('fully costed orders save profit on create and line edits and preserve it when only the fee changes', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const [{ db }, { sql }, { buildSyncApplication }] = await Promise.all([
     import('../src/db/client.js'), import('drizzle-orm'), import('./support/syncApp.js'),
   ]);
   const shopId = randomUUID(), userId = randomUUID(), recipeId = randomUUID(), inventoryId = randomUUID();
+  const addedRecipeId = randomUUID();
   await db.execute(sql`INSERT INTO users(id,email) VALUES (${userId}::uuid,${`${userId}@example.test`})`);
   await db.execute(sql`INSERT INTO shops(id,name,slug) VALUES (${shopId}::uuid,'Complete profit fixture',${shopId})`);
   const app = await buildSyncApplication(db, {
@@ -121,15 +161,18 @@ test('fully costed orders save positive, zero and negative profit on creation', 
   try {
     await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
       VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,60,60)`);
-    await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,yield_quantity,prep_time_minutes,target_margin_pct)
-      VALUES (${recipeId}::uuid,${shopId}::uuid,'Complete','verified',1,0,66.67)`);
-    await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
-      VALUES (${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
+    await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,yield_quantity,prep_time_minutes,target_margin_pct) VALUES
+      (${recipeId}::uuid,${shopId}::uuid,'Complete','verified',1,0,66.67),
+      (${addedRecipeId}::uuid,${shopId}::uuid,'Added','verified',1,0,25)`);
+    await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount) VALUES
+      (${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1),
+      (${shopId}::uuid,${addedRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
     const cases = [
       { price: { expectedUnitPrice: '100.00' }, total: '105.00', profit: '40.00' },
       { price: { unitPrice: 60 }, total: '65.00', profit: '0.00' },
       { price: { unitPrice: 50 }, total: '55.00', profit: '-10.00' },
     ];
+    let reviewedOrderId: string | undefined;
     for (const { price, total, profit } of cases) {
       const created = await app.inject({ method: 'POST', url: '/api/v1/orders', headers, payload: {
         customerName: 'Ada', destinationAddress: 'Main St', orderDate: '2026-11-19T12:00:00Z',
@@ -145,7 +188,53 @@ test('fully costed orders save positive, zero and negative profit on creation', 
       assert.deepEqual(stored, {
         profit_snapshot: profit, total_amount: total, total_cost: '60.00', delivery_fee: '5.00', cost_complete: true,
       });
+      if (price.expectedUnitPrice !== undefined) reviewedOrderId = id;
     }
+
+    assert.ok(reviewedOrderId);
+    const snapshot = await orderSnapshot(app, headers, reviewedOrderId);
+    const lineId: string = snapshot.order.items[0].id;
+    const feeEdit = await editOrder(app, headers, snapshot, {
+      deliveryFee: '8.00', items: [{ lineId, quantity: 1 }],
+    });
+    assert.equal(feeEdit.order.totalAmount, '108.00');
+    assert.equal(feeEdit.order.netProfit, 40);
+    const [savedFeeEdit] = await db.execute(sql`
+      SELECT profit_snapshot, total_amount, total_cost, delivery_fee FROM orders WHERE id=${reviewedOrderId}::uuid
+    `);
+    assert.deepEqual(savedFeeEdit, {
+      profit_snapshot: '40.00', total_amount: '108.00', total_cost: '60.00', delivery_fee: '8.00',
+    });
+
+    await db.execute(sql`UPDATE inventory_items SET base_unit_average_cost=80 WHERE id=${inventoryId}::uuid`);
+    const lineEdit = await editOrder(app, headers, feeEdit, {
+      deliveryFee: '8.00',
+      items: [{ lineId, quantity: 2 }, { recipeId: addedRecipeId, quantity: 1, expectedUnitPrice: '100.00' }],
+    });
+    assert.equal(lineEdit.order.netProfit, 100);
+    const addedLineId: string = lineEdit.order.items.find((line: { recipeId: string }) => line.recipeId === addedRecipeId).id;
+    const savedLines = await db.execute(sql`
+      SELECT profit_snapshot, total_amount, total_cost, quantity, unit_cost, unit_price, cost_complete
+      FROM orders JOIN order_items ON order_items.order_id = orders.id
+      WHERE orders.id=${reviewedOrderId}::uuid ORDER BY quantity DESC
+    `);
+    const lineEditHeader = { profit_snapshot: '100.00', total_amount: '308.00', total_cost: '200.00' };
+    assert.deepEqual([...savedLines], [
+      { ...lineEditHeader, quantity: '2.000', unit_cost: '60.00', unit_price: '100.00', cost_complete: true },
+      { ...lineEditHeader, quantity: '1.000', unit_cost: '80.00', unit_price: '100.00', cost_complete: true },
+    ]);
+
+    const removal = await editOrder(app, headers, lineEdit, {
+      deliveryFee: '8.00', items: [{ lineId: addedLineId, quantity: 1 }],
+    });
+    assert.equal(removal.order.netProfit, 20);
+    const savedRemoval = await db.execute(sql`
+      SELECT profit_snapshot, total_amount, total_cost, order_items.id AS line_id
+      FROM orders JOIN order_items ON order_items.order_id = orders.id WHERE orders.id=${reviewedOrderId}::uuid
+    `);
+    assert.deepEqual([...savedRemoval], [
+      { profit_snapshot: '20.00', total_amount: '108.00', total_cost: '80.00', line_id: addedLineId },
+    ]);
   } finally {
     await app.close();
     await db.execute(sql`DELETE FROM shops WHERE id=${shopId}::uuid`);
