@@ -93,11 +93,11 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
     }
     const legacyId = randomUUID(), oldPartialId = randomUUID(), priorId = randomUUID();
     await db.execute(sql`INSERT INTO orders(id,shop_id,order_number,order_date,total_amount,total_cost,delivery_fee,profit_snapshot) VALUES
-      (${legacyId}::uuid,${shopId}::uuid,3,'2026-11-19T12:00:00Z',20,8,2,null),
-      (${oldPartialId}::uuid,${shopId}::uuid,4,'2026-11-19T12:00:00Z',1,0.25,0,null),
+      (${legacyId}::uuid,${shopId}::uuid,3,'2026-11-19T12:00:00Z',20,8,2,10),
+      (${oldPartialId}::uuid,${shopId}::uuid,4,'2026-11-19T12:00:00Z',1,0.25,0,0),
       (${priorId}::uuid,${shopId}::uuid,5,'2026-10-10T12:00:00Z',6.99,4.70,0,2.30)`);
     await db.execute(sql`INSERT INTO order_items(shop_id,order_id,recipe_id,recipe_name,quantity,unit_price,unit_cost,cost_complete) VALUES
-      (${shopId}::uuid,${legacyId}::uuid,${completeId}::uuid,'Complete',1,1,1,null),
+      (${shopId}::uuid,${legacyId}::uuid,${completeId}::uuid,'Complete',1,1,1,true),
       (${shopId}::uuid,${oldPartialId}::uuid,${partialId}::uuid,'Partial',1,1,0.25,false),
       (${shopId}::uuid,${priorId}::uuid,${completeId}::uuid,'Complete',3,2,1.23,true)`);
     const before = await db.execute(sql`SELECT to_jsonb(orders) AS row FROM orders WHERE shop_id=${shopId}::uuid ORDER BY order_number`);

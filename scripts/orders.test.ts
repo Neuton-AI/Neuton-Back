@@ -38,6 +38,7 @@ const orderRow = {
   appliedProfitMargin: null,
   totalCost: '4.00',
   totalAmount: '10.00',
+  profitSnapshot: '6.00',
   status: 'processing',
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   deletedAt: null,

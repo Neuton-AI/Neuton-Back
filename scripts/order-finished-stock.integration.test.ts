@@ -18,12 +18,12 @@ test('finished stock belongs to a saved line and legacy cancellations keep an un
       const line = randomUUID();
       const crossShopLine = randomUUID();
       await tx`INSERT INTO shops (id, name, slug) VALUES (${shop}, 'Stock', ${shop}), (${other}, 'Other', ${other})`;
-      const [legacy] = await tx`INSERT INTO orders (id, shop_id, order_number, status) VALUES (${order}, ${shop}, 1, 'cancelled')
+      const [legacy] = await tx`INSERT INTO orders (id, shop_id, order_number, status, profit_snapshot) VALUES (${order}, ${shop}, 1, 'cancelled', 0)
         RETURNING cancellation_made_items, cancelled_at, cancelled_by_user_id`;
       assert.deepEqual(legacy, { cancellation_made_items: null, cancelled_at: null, cancelled_by_user_id: null });
       await tx`INSERT INTO recipes (id, shop_id, name) VALUES (${recipe}, ${shop}, 'Bread'), (${otherRecipe}, ${other}, 'Cake')`;
-      await tx`INSERT INTO order_items (id, shop_id, order_id, recipe_id, quantity) VALUES
-        (${line}, ${shop}, ${order}, ${recipe}, 3.75), (${crossShopLine}, ${other}, ${order}, ${otherRecipe}, 3)`;
+      await tx`INSERT INTO order_items (id, shop_id, order_id, recipe_id, quantity, cost_complete) VALUES
+        (${line}, ${shop}, ${order}, ${recipe}, 3.75, true), (${crossShopLine}, ${other}, ${order}, ${otherRecipe}, 3, false)`;
       const addStock = (source: string, shopId: string, recipeId: string, added: number, remaining: number) => tx.savepoint(save => save`
         INSERT INTO finished_stock (shop_id, recipe_id, source_order_item_id, quantity_added, quantity_remaining, unit_cost)
         VALUES (${shopId}, ${recipeId}, ${source}, ${added}, ${remaining}, 12.34) RETURNING quantity_remaining, cost_complete`);

@@ -25,7 +25,7 @@ import type { Order } from '../src/db/schema/orders.js';
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
 const RECIPE_ID = '11111111-1111-1111-1111-111111111111';
 const storedOrder: Order = {
-  profitSnapshot: null,
+  profitSnapshot: '6.00',
   cancellationMadeItems: null,
   cancelledAt: null,
   cancelledByUserId: null,

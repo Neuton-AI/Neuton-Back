@@ -200,7 +200,7 @@ export class OrdersPersistence {
     added: PricedOrderItem[],
     removedIds: string[],
     totals: OrderTotals,
-    profitSnapshot: string | null,
+    profitSnapshot: string,
   ) {
     const changed = await this.database.update(orders).set({
       customerName: body.customerName,

@@ -102,7 +102,7 @@ test('POST /orders stores plain text verbatim — the guard rejects, it never re
       destinationAddress,
       orderDate: new Date('2026-01-01T00:00:00.000Z'),
       deliveryDate: null,
-      profitSnapshot: null,
+      profitSnapshot: '6.55',
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       deletedAt: null,
       cancellationMadeItems: null,

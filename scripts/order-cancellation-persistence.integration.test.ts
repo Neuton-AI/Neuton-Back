@@ -24,7 +24,9 @@ test('cancellation keeps paid or produced orders and does not schedule object de
   try {
     await connection`INSERT INTO shops (id, name, slug, last_order_number) VALUES (${shopId}, 'Cancellation', ${shopId}, 4)`;
     await connection`INSERT INTO users (id, email) VALUES (${userId}, ${`${userId}@example.test`})`;
-    await database.insert(schema.orders).values(orderIds.map((id, index) => ({ id, shopId, orderNumber: index + 1, totalAmount: '200.00' })));
+    await database.insert(schema.orders).values(orderIds.map((id, index) => ({
+      id, shopId, orderNumber: index + 1, totalAmount: '200.00', profitSnapshot: '200.00',
+    })));
     await database.insert(schema.recipes).values({ id: recipe, shopId, name: 'Cake renamed', isActive: false });
     await database.insert(schema.orderItems).values({ id: line, shopId, orderId: made, recipeId: recipe,
       quantity: '3.500', unitCost: '12.34', recipeName: 'Original cake', costComplete: false });

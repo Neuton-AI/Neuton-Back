@@ -53,10 +53,10 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
     await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Honey Cake' });
     await database.insert(schema.orders).values([
       { id: orderId, shopId, orderNumber: 1, orderDate: date, status: 'processing',
-        totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00' },
+        totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00', profitSnapshot: '110.00' },
       { id: deliveredId, shopId, orderNumber: 2, orderDate: date, status: 'delivered',
-        totalAmount: '100.00', totalCost: '40.00', deliveryFee: '5.00' },
-      { id: legacyId, shopId, orderNumber: 3, orderDate: date, status: 'cancelled', totalAmount: '999.00' },
+        totalAmount: '100.00', totalCost: '40.00', deliveryFee: '5.00', profitSnapshot: '55.00' },
+      { id: legacyId, shopId, orderNumber: 3, orderDate: date, status: 'cancelled', totalAmount: '999.00', profitSnapshot: '999.00' },
     ]);
     await database.insert(schema.orderItems).values({ id: lineId, orderId, shopId, recipeId,
       recipeName: 'Honey Cake', quantity: '10.000', unitPrice: '19.00', unitCost: '8.00', costComplete: true });

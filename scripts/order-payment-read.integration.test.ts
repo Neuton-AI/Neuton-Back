@@ -28,10 +28,10 @@ test('order list, detail, and sync snapshots agree on payment state and preserve
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   try {
     await connection`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Payment reads', ${shopId}), (${otherShopId}, 'Other shop', ${otherShopId})`;
-    await connection`INSERT INTO orders (id, shop_id, order_number, total_amount, status) VALUES
-      (${paid}, ${shopId}, 1, 200, 'processing'), (${cancelled}, ${shopId}, 2, 200, 'cancelled'),
-      (${legacy}, ${shopId}, 3, 21.15, 'delivered'), (${zero}, ${shopId}, 4, 0, 'processing'),
-      (${foreign}, ${otherShopId}, 1, 90, 'delivered')`;
+    await connection`INSERT INTO orders (id, shop_id, order_number, total_amount, status, profit_snapshot) VALUES
+      (${paid}, ${shopId}, 1, 200, 'processing', 110), (${cancelled}, ${shopId}, 2, 200, 'cancelled', 200),
+      (${legacy}, ${shopId}, 3, 21.15, 'delivered', 21.15), (${zero}, ${shopId}, 4, 0, 'processing', 0),
+      (${foreign}, ${otherShopId}, 1, 90, 'delivered', 90)`;
     await connection`INSERT INTO order_payments (order_id, kind, amount, occurred_at) VALUES
       (${paid}, 'payment', 150, '2026-11-22T12:00:00Z'), (${paid}, 'deposit', 50, '2026-11-21T12:00:00Z'),
       (${cancelled}, 'deposit', 10.01, '2026-11-21T12:00:00Z'), (${foreign}, 'payment', 90, '2026-11-22T12:00:00Z')`;
