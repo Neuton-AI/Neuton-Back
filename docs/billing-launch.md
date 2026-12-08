@@ -31,6 +31,8 @@ The checkout switch controls new purchases. Quota enforcement uses the shop's ef
 
 Activation rehearsal on disposable PostgreSQL ran the cutoff twice, kept an over-limit shop's recipes, left an in-flight receipt unmetered, applied a missed Solo subscription while purchases were off, and turned the purchase switch back on only for that test process.
 
+The worker requires a reservation for recipe and receipt extraction. For an unfinished upload queued before quota enforcement, repeat completion to obtain a reservation under the shop's current plan and dispatch the job with that reservation.
+
 Record the cutoff in a staging database with:
 
 ```powershell
