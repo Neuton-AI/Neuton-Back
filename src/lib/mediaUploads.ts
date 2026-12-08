@@ -144,7 +144,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
         return source.contentType === requested.contentType && source.byteSize === requested.byteSize &&
           source.originalFilename === requested.originalFilename;
       });
-      if (existing.kind !== body.kind || existing.orderId !== null || !sameSources) {
+      if (existing.kind !== body.kind || !sameSources) {
         throw conflict('This upload request ID belongs to a different document');
       }
       signableSources(existing);

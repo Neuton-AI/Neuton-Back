@@ -113,7 +113,6 @@ test('POST /orders stores plain text verbatim — the guard rejects, it never re
       appliedProfitMargin: '30.00',
       totalCost: '3.63',
       totalAmount: '10.18',
-      documentUrl: null,
     } satisfies Order]],
     'insert:orderItems': [[]],
   });

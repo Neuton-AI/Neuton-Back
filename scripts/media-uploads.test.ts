@@ -10,10 +10,11 @@ import type { MediaJobData } from '../src/lib/queue.js';
 import { enqueueMediaJobOn, mediaJobId } from '../src/lib/queue.js';
 import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { db } from '../src/db/client.js';
-import { mediaUploads, orders, receipts, recipes, shops, users } from '../src/db/schema/index.js';
+import { mediaUploads, receipts, recipes, shops, users } from '../src/db/schema/index.js';
+import { getDatabaseErrorCode } from '../src/lib/dbErrors.js';
 import { buildNestPhase2App, SHOP_ID, USER_ID } from './support/nestPhase2App.js';
 import { buildNestCatalogApp } from './support/nestCatalogApp.js';
 
@@ -28,7 +29,7 @@ const sources = [0, 1, 2, 3].map((index) => ({
 }));
 function upload(overrides = {}) {
   return { id: UPLOAD, shopId: SHOP, uploadedBy: USER, kind: 'receipt' as const, sources,
-    receiptId: 'receipt-id', recipeId: null, orderId: null, queuedAt: null, processedAt: null, ...overrides };
+    receiptId: 'receipt-id', recipeId: null, queuedAt: null, processedAt: null, ...overrides };
 }
 function harness(row = upload()) {
   const db = new FakeDb({
@@ -135,17 +136,21 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
         await post(app, 'download-url', { path: preview.storagePath }).expect(200);
       }
     }
-    const [order] = await db.insert(orders).values({ shopId: SHOP_ID, orderNumber: 1, profitSnapshot: '0' }).returning();
+    const retiredUploadId = randomUUID();
     const orderPath = `${SHOP_ID}/orders/original.jpg`;
-    const orderPreview = { storagePath: `${SHOP_ID}/orders/preview.webp`, contentType: 'image/webp' as const, width: 64, height: 64 };
-    const [retiredUpload] = await db.insert(mediaUploads).values({
-      shopId: SHOP_ID, orderId: order!.id, kind: 'order',
-      sources: [{ ...source, sourceId: randomUUID(), storagePath: orderPath, preview: orderPreview }],
-    }).returning();
+    const orderPreview = `${SHOP_ID}/orders/preview.webp`;
+    const retiredColumns = await db.execute(sql`SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND ((table_name = 'orders' AND column_name = 'document_url')
+        OR (table_name = 'media_uploads' AND column_name = 'order_id'))`);
+    assert.equal(retiredColumns.length, 0);
+    const retiredSources = JSON.stringify([{ ...source, sourceId: randomUUID(), storagePath: orderPath }]);
+    await assert.rejects(db.execute(sql`INSERT INTO media_uploads (id, shop_id, kind, sources)
+      VALUES (${retiredUploadId}, ${SHOP_ID}, 'order', ${retiredSources}::jsonb)`),
+    (error) => getDatabaseErrorCode(error) === '23514');
     await post(apps[2]!, 'download-url', { path: orderPath }).expect(404);
-    await post(apps[2]!, 'download-url', { path: orderPreview.storagePath }).expect(404);
-    await post(apps[2]!, 'presign', { uploadId: retiredUpload!.id }).expect(404);
-    await post(apps[2]!, 'complete', { uploadId: retiredUpload!.id }).expect(404);
+    await post(apps[2]!, 'download-url', { path: orderPreview }).expect(404);
+    await post(apps[2]!, 'presign', { uploadId: retiredUploadId }).expect(404);
+    await post(apps[2]!, 'complete', { uploadId: retiredUploadId }).expect(404);
 
     const receiptStatus = await request(member.app.getHttpServer())
       .get(`/api/v1/receipts/${receipt.receiptId}/status`).set(headers).expect(200);

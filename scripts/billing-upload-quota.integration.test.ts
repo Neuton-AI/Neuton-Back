@@ -30,7 +30,6 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
       (${shopId}, 'Upload quota', ${shopId}, 'UTC'), (${otherShopId}, 'Other shop', ${otherShopId}, 'UTC')`;
     await sql`insert into users (id, email) values
       (${userId}, ${`${userId}@example.test`}), (${otherUserId}, ${`${otherUserId}@example.test`})`;
-    await sql`insert into orders (id, shop_id, order_number) values (${orderId}, ${shopId}, 1)`;
     await sql`insert into recipes (shop_id, name, status)
       select ${shopId}, 'Existing recipe ' || i, 'verified' from generate_series(1, 4) i`;
 
@@ -84,9 +83,10 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     const final = await readShopUsage(db, shopId, new Date());
     assert.deepEqual(final.recipes, { limit: 5, used: 4, reserved: 1 });
     await assert.rejects(presign({ kind: 'recipe', sources }), { code: 'QUOTA_EXCEEDED' });
-    await assert.rejects(presign({ kind: 'order', orderId, sources }), { name: 'ZodError' });
-    await assert.rejects(presign({ kind: 'receipt', orderId, sources }), { name: 'ZodError' });
-    const retiredUploads = await sql`select id from media_uploads where order_id = ${orderId}`;
+    const clientRequestId = randomUUID();
+    await assert.rejects(presign({ clientRequestId, kind: 'order', orderId, sources }), { name: 'ZodError' });
+    await assert.rejects(presign({ clientRequestId, kind: 'receipt', orderId, sources }), { name: 'ZodError' });
+    const retiredUploads = await sql`select id from media_uploads where id = ${clientRequestId}`;
     assert.deepEqual([...retiredUploads], []);
     assert.deepEqual(await readShopUsage(db, shopId, new Date()), final);
   } finally {
