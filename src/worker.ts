@@ -116,7 +116,7 @@ export async function runJob(
 
 export async function recordFinalJobFailure(deps: WorkerDeps, job: Job<MediaJobData>, error: Error) {
   // BullMQ emits failed during retries too. Only a job in the failed set is terminal.
-  if (await job.getState() === 'failed') await recordTerminalFailure(deps, job.data, error);
+  if (job.data.uploadId && await job.getState() === 'failed') await recordTerminalFailure(deps, job.data, error);
 }
 
 export async function recoverExpiredQueuedUploads(

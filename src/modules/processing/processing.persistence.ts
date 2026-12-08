@@ -305,7 +305,7 @@ export async function saveRecipe(
   if (existingRecipe) {
     // Update existing row: replace extracted fields + ingredients + set unverified
     await deps.db.transaction(async (tx) => {
-      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId);
+      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId, data.quotaLeaseToken);
       // Re-extraction may yield a name another recipe already holds, so suffix
       // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
       const uniqueName = await resolveUniqueRecipeName(
@@ -377,7 +377,7 @@ export async function saveRecipe(
   } else {
     // Legacy fallback: no row exists, insert directly as 'unverified' with storagePath
     const inserted = await deps.db.transaction(async (tx) => {
-      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId);
+      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId, data.quotaLeaseToken);
       // The (shopId, name) unique index rejects a name already in the shop, so
       // suffix the duplicate ("Recipe Name (2)") instead of failing the job.
       const uniqueName = await resolveUniqueRecipeName(
@@ -623,8 +623,9 @@ export async function recordTerminalFailure(
   const isTimeout =
     error instanceof Error && error.message.includes('deadline exceeded');
   try {
-    if (data.quotaLeaseToken && data.uploadId) {
+    if (data.uploadId) {
       const token = data.quotaLeaseToken;
+      if (!token) return;
       await deps.db.transaction(async (tx) => {
         const upload = await lockGroupedUpload(tx, data);
         if (!upload?.queuedAt || !(await matchesUploadHold(tx, upload, token, expiredBefore))) return;
@@ -635,19 +636,6 @@ export async function recordTerminalFailure(
         await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, upload.id));
       });
       return;
-    }
-    if (data.uploadId) {
-      const [upload] = await deps.db
-        .select({ processedAt: mediaUploads.processedAt })
-        .from(mediaUploads)
-        .where(
-          and(
-            eq(mediaUploads.id, data.uploadId),
-            eq(mediaUploads.shopId, data.shopId),
-          ),
-        )
-        .limit(1);
-      if (!upload || upload.processedAt) return;
     }
     await writeTerminalFailure(deps.db, data, storagePath, message, isTimeout);
   } catch (updateError) {
@@ -733,7 +721,7 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
       ),
     )
     .limit(1);
-  if (!association || association.processedAt) return;
+  if (!association || association.processedAt || association.kind !== data.kind) return;
   const documentTable =
     association.kind === 'receipt'
       ? receipts
@@ -830,7 +818,7 @@ export async function processGroup(
       : upload.sources;
     const processedAt = new Date();
     if (upload.kind !== 'order') {
-      await settleUploadUsage(tx, upload.shopId, upload.kind === 'receipt' ? 'receipt' : 'recipe', upload.id, processedAt);
+      await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
     }
     await tx
       .update(mediaUploads)

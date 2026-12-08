@@ -1016,8 +1016,16 @@ function groupedHarness(options: Parameters<typeof harness>[0] = {}): Harness {
     recipeId: !['receipt','order'].includes(h.jobData.kind) ? documentId : null,
     orderId: h.jobData.kind === 'order' ? documentId : null,
     sources: [{sourceId:id,storagePath:STORAGE_PATH,contentType:'image/jpeg',byteSize:2,originalFilename:'receipt.jpg'}] };
-  h.db.prepend('select','mediaUploads',[upload]).prepend('select','mediaUploads',[upload]).prepend('select','mediaUploads',[upload]);
-  h.db.prepend('select', h.jobData.kind === 'receipt' ? 'receipts' : h.jobData.kind === 'order' ? 'orders' : 'recipes', [{id:documentId}]);
+  for (let read = 0; read < 4; read++) h.db.prepend('select', 'mediaUploads', [upload]);
+  const documentTable = h.jobData.kind === 'receipt' ? 'receipts' : h.jobData.kind === 'order' ? 'orders' : 'recipes';
+  h.db.prepend('select', documentTable, [{ id: documentId }]);
+  if (h.jobData.kind !== 'order') {
+    const token = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const hold = { id, leaseToken: token, leaseUntil: new Date(Date.now() + 60_000) };
+    h.jobData.quotaLeaseToken = token;
+    h.db.prepend('select', 'documentUsage', [hold]).prepend('select', 'documentUsage', [hold]);
+    h.db.prepend('update', 'documentUsage', [{ id }]);
+  }
   return h;
 }
 test('runJob: routes every media kind to its handler', async () => {
@@ -1062,6 +1070,7 @@ test('runJob: a permanent upstream failure stops retrying and records the receip
   const error = Object.assign(new Error('quota'), { status: 402 });
   const { db, deps, job, jobData } = groupedHarness();
   deps.extractReceipt = async () => {
+    db.prepend('select', 'receipts', [{ id: 'document-1' }]);
     throw error;
   };
 
@@ -1106,6 +1115,7 @@ test('runJob: a model-not-found 404 advances to the next model instead of killin
 test('runJob: a permanent failure on a recipe job records failure on the recipe row', async () => {
     const { db, deps, job, jobData } = groupedHarness({ data: { kind: 'recipe' } });
     deps.extractRecipe = async () => {
+      db.prepend('select', 'recipes', [{ id: 'document-1' }]);
       throw Object.assign(new Error('unauthorized'), { status: 401 });
     };
 

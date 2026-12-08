@@ -7,7 +7,7 @@ import { completeDocument, presignDocument, validateSourceLimits, MAX_SOURCE_BYT
 import { documentParts, MULTI_SOURCE_INSTRUCTION } from '../src/lib/gemini.js';
 import { loadDocumentInput, runJob, type WorkerDeps } from '../src/worker.js';
 import type { MediaJobData } from '../src/lib/queue.js';
-import { enqueueMediaJobOn } from '../src/lib/queue.js';
+import { enqueueMediaJobOn, mediaJobId } from '../src/lib/queue.js';
 import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
@@ -20,6 +20,7 @@ import { buildNestCatalogApp } from './support/nestCatalogApp.js';
 const SHOP = '11111111-1111-1111-1111-111111111111';
 const UPLOAD = '22222222-2222-2222-2222-222222222222';
 const USER = '33333333-3333-3333-3333-333333333333';
+const LEASE = '55555555-5555-4555-8555-555555555555';
 const sources = [0, 1, 2, 3].map((index) => ({
   sourceId: `${index + 4}4444444-4444-4444-4444-444444444444`,
   storagePath: `${SHOP}/receipts/${index}.jpg`, contentType: index === 2 ? 'application/pdf' : 'image/jpeg',
@@ -30,13 +31,17 @@ function upload(overrides = {}) {
     receiptId: 'receipt-id', recipeId: null, orderId: null, queuedAt: null, processedAt: null, ...overrides };
 }
 function harness(row = upload()) {
-  const db = new FakeDb({ ...availableRecipeQuota, 'select:mediaUploads': [[row]] });
+  const db = new FakeDb({
+    ...availableRecipeQuota,
+    'select:mediaUploads': [[row]],
+    'select:documentUsage': [[{ leaseToken: LEASE, leaseUntil: new Date(Date.now() + 60_000) }]],
+  });
   const enqueued: MediaJobData[] = [];
   const deps: MediaUploadDeps = {
     db: db as unknown as MediaUploadDeps['db'],
     createPresignedUploadUrl: async (path) => `https://upload.test/${path}`,
     getObjectMetadata: async (path) => ({ byteSize: 2, contentType: sources.find((source) => source.storagePath === path)!.contentType }),
-    enqueueMediaJob: async (data) => { enqueued.push(data); return { queued: true, jobId: `upload-${UPLOAD}` }; },
+    enqueueMediaJob: async (data) => { enqueued.push(data); return { queued: true, jobId: mediaJobId(UPLOAD, data.quotaLeaseToken) }; },
   };
   return { db, deps, enqueued };
 }
@@ -214,7 +219,7 @@ test('completion rejects actual metadata tampering before enqueue', async () => 
 test('repeated completion safely redispatches the same durable job identity', async () => {
   const h = harness(upload({ queuedAt: new Date() }));
   const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
-  assert.equal(result.jobId, `upload-${UPLOAD}`);
+  assert.equal(result.jobId, mediaJobId(UPLOAD, LEASE));
   assert.equal(h.enqueued.length, 1);
 });
 
