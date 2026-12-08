@@ -56,7 +56,7 @@ test('one session keeps shop roles separate and observes a committed downgrade o
     await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Tart' });
     await database.insert(schema.orders).values([
       { id: orderId, shopId, status: 'processing', orderNumber: 1, totalAmount: '96.00',
-        totalCost: '32.00', appliedProfitMargin: '30.00', deliveryFee: '4.00' },
+        totalCost: '32.00', appliedProfitMargin: '30.00', deliveryFee: '4.00', profitSnapshot: '57.50' },
       { id: otherOrderId, shopId: otherShopId, status: 'processing', orderNumber: 1, totalAmount: '21.00' },
     ]);
     await database.insert(schema.orderItems).values({
@@ -71,13 +71,23 @@ test('one session keeps shop roles separate and observes a committed downgrade o
         response.json().memberships.map((entry: { shop: { id: string } }) => [entry.shop.id, entry]),
       );
     };
+    const [saved] = await connection<{ profit_snapshot: string }[]>`SELECT profit_snapshot FROM orders WHERE id = ${orderId}`;
+    const profit = Number(saved?.profit_snapshot);
     const ownerResponse = await snapshot(owner);
     assert.equal(ownerResponse.statusCode, 200, ownerResponse.body);
-    assert.equal(ownerResponse.json().order.netProfit, 60);
+    assert.equal(ownerResponse.json().order.netProfit, profit);
     assert.equal(ownerResponse.json().order.items[0].unitCost, '16.00');
     const ownerDashboard = await get('analytics/dashboard', owner);
     assert.equal(ownerDashboard.statusCode, 200, ownerDashboard.body);
-    assert.equal(ownerDashboard.json().summary.netProfit, 60);
+    assert.equal(ownerDashboard.json().summary.netProfit, profit);
+    for (const route of ['orders', 'analytics/recent-orders']) {
+      const response = await get(route, owner);
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().orders.find((row: { id: string }) => row.id === orderId)?.netProfit, profit);
+    }
+    const ownerDetail = await get(`orders/${orderId}`, owner);
+    assert.equal(ownerDetail.statusCode, 200, ownerDetail.body);
+    assert.equal(ownerDetail.json().order.netProfit, profit);
 
     const checkStaff = async (role: 'admin' | 'member', balance: string) => {
       const memberships = await session();
