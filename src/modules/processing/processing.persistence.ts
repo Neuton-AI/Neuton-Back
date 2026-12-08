@@ -638,9 +638,7 @@ export async function processGroup(
         )
       : upload.sources;
     const processedAt = new Date();
-    if (upload.kind !== 'order') {
-      await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
-    }
+    await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
     await tx
       .update(mediaUploads)
       .set({ processedAt, sources })
