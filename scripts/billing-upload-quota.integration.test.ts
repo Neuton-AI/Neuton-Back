@@ -1,14 +1,21 @@
 import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import postgres from 'postgres';
+import type { MediaJobData } from '../src/lib/queue.js';
+
+after(async () => {
+  if (!testDatabaseUrl) return;
+  const { sql } = await import('../src/db/client.js');
+  await sql.end();
+});
 
 test('grouped presign reserves one shop slot and shares recipe capacity with manual creates', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const sql = postgres(testDatabaseUrl!, { max: 1 });
-  const { db, sql: appSql } = await import('../src/db/client.js');
+  const { db } = await import('../src/db/client.js');
   try {
     const { presignDocument, mediaUploadServices } = await import('../src/lib/mediaUploads.js');
     const { RecipePersistence } = await import('../src/modules/recipes/recipe.persistence.js');
@@ -81,6 +88,85 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     assert.ok(order.uploadId);
     assert.deepEqual(await readShopUsage(db, shopId, new Date()), final);
   } finally {
-    await Promise.all([sql.end(), appSql.end()]);
+    await sql.end();
   }
 });
+
+for (const [plan, recipeLimit, receiptLimit] of [
+  ['free', 5, 10], ['solo', 10, 25], ['team', 200, 100],
+] as const) {
+  test(`${plan} admits only one concurrent request for each last slot`, {
+    skip: skipWithoutDisposableDatabase,
+  }, async () => {
+    const sql = postgres(testDatabaseUrl!, { max: 1 });
+    const { db } = await import('../src/db/client.js');
+    const { presignDocument, mediaUploadServices } = await import('../src/lib/mediaUploads.js');
+    const { RecipePersistence } = await import('../src/modules/recipes/recipe.persistence.js');
+    const { recipeSchema } = await import('../src/modules/recipes/contracts.js');
+    const { readShopUsage, receiptPeriod } = await import('../src/modules/billing/usage.persistence.js');
+    const shopId = randomUUID();
+    const userId = randomUUID();
+    try {
+      await sql`insert into shops (id, name, slug, timezone) values (${shopId}, ${plan}, ${shopId}, 'UTC')`;
+      await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
+      if (plan !== 'free') {
+        await sql`insert into shop_billing (shop_id, plan, access_until)
+          values (${shopId}, ${plan}, now() + interval '1 day')`;
+      }
+      await sql`insert into recipes (shop_id, name, status)
+        select ${shopId}, 'Existing ' || i, 'verified' from generate_series(1, ${recipeLimit - 1}::int) i`;
+      const period = await receiptPeriod(db, shopId, new Date());
+      await sql`insert into receipt_usage_periods (shop_id, starts_at, ends_at, timezone)
+        values (${shopId}, ${period.startsAt}, ${period.endsAt}, ${period.timezone})`;
+      await sql`insert into document_usage (shop_id, kind, document_id, period_start, committed_at)
+        select ${shopId}, 'receipt', gen_random_uuid(), ${period.startsAt}, now()
+        from generate_series(1, ${receiptLimit - 1}::int)`;
+
+      const signed: string[] = [];
+      const jobs: MediaJobData[] = [];
+      const deps = {
+        ...mediaUploadServices, db,
+        createPresignedUploadUrl: async (path: string) => { signed.push(path); return path; },
+        enqueueMediaJob: async (data: MediaJobData) => { jobs.push(data); return { queued: true, jobId: 'unexpected' }; },
+      };
+      const presign = (kind: 'receipt' | 'recipe', clientRequestId = randomUUID()) => presignDocument(deps, {
+        body: { kind, clientRequestId, sources: [{ contentType: 'image/jpeg', byteSize: 2 }] },
+        shopId, userId, currency: 'USD', role: 'owner',
+      });
+      const recipeResults = await Promise.allSettled([
+        new RecipePersistence().createRecipe(shopId, recipeSchema.parse({
+          name: 'Manual', ingredients: [{ rawName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
+        })),
+        presign('recipe'),
+      ]);
+      assert.equal(recipeResults.filter(result => result.status === 'fulfilled').length, 1);
+      assert.deepEqual(recipeResults.find(result => result.status === 'rejected')?.reason.details,
+        { resource: 'recipes', limit: recipeLimit });
+
+      const receiptIds = [randomUUID(), randomUUID()];
+      const receiptResults = await Promise.allSettled(receiptIds.map(id => presign('receipt', id)));
+      assert.equal(receiptResults.filter(result => result.status === 'fulfilled').length, 1);
+      const rejectedIndex = receiptResults.findIndex(result => result.status === 'rejected');
+      const rejected = receiptResults[rejectedIndex] as PromiseRejectedResult;
+      assert.equal(rejected.reason.statusCode, 409);
+      assert.equal(rejected.reason.code, 'QUOTA_EXCEEDED');
+      assert.deepEqual(rejected.reason.details,
+        { resource: 'receipts', limit: receiptLimit, resetsAt: new Date(period.endsAt).toISOString() });
+      const [rows] = await sql`select
+        (select count(*)::int from receipts where shop_id = ${shopId}) as receipts,
+        (select count(*)::int from media_uploads where id = ${receiptIds[rejectedIndex]!}) as rejected_uploads,
+        (select count(*)::int from document_usage where document_id = ${receiptIds[rejectedIndex]!}) as rejected_holds`;
+      assert.deepEqual(rows, { receipts: 1, rejected_uploads: 0, rejected_holds: 0 });
+      assert.equal(signed.filter(path => path.includes('/receipts/')).length, 1);
+      assert.equal(jobs.length, 0);
+      const usage = await readShopUsage(db, shopId, new Date());
+      assert.equal(usage.plan, plan);
+      assert.equal(usage.recipes.used + usage.recipes.reserved, recipeLimit);
+      assert.deepEqual(usage.receipts, {
+        limit: receiptLimit, used: receiptLimit - 1, reserved: 1, resetsAt: new Date(period.endsAt).toISOString(),
+      });
+    } finally {
+      await sql.end();
+    }
+  });
+}

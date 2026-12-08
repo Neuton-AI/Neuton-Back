@@ -166,6 +166,23 @@ test('document limits allow four sources and reject a fifth, invalid type, or ov
   assert.throws(() => validateSourceLimits([{ ...sources[0]!, contentType: 'text/html' }]), /Unsupported/);
 });
 
+test('an unavailable usage lookup stops admission before signing or creating a receipt', async () => {
+  const h = harness();
+  h.db.prepend('insert', 'mediaUploads', [upload()]);
+  h.db.prepend('execute', 'sql', []);
+  h.db.prepend('execute', 'sql', []);
+  let signed = false;
+  h.deps.createPresignedUploadUrl = async () => { signed = true; return 'https://upload.test'; };
+  await assert.rejects(presignDocument(h.deps, {
+    body: { kind: 'receipt', sources: [{ contentType: 'image/jpeg', byteSize: 2 }] },
+    shopId: SHOP, userId: USER, currency: 'USD', role: 'owner',
+  }), /Usage shop no longer exists/);
+  assert.equal(h.db.onlyCallTo('insert', 'mediaUploads').inTransaction, true);
+  assert.equal(h.db.callsTo('insert', 'receipts').length, 0);
+  assert.equal(h.enqueued.length, 0);
+  assert.equal(signed, false);
+});
+
 test('completion verifies every source then enqueues one ordered document', async () => {
   const h = harness();
   const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
