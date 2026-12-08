@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database } from '../db/client.js';
 import { mediaUploads, orders, receipts, recipes, type UploadSource } from '../db/schema/index.js';
@@ -15,9 +15,9 @@ import type { ShopRole } from '../modules/identity/contracts.js';
 export const MAX_DOCUMENT_SOURCES = 4;
 export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
-const kinds = z.enum(['receipt', 'recipe', 'product', 'order']);
+const kinds = z.enum(['receipt', 'recipe', 'product']);
 const uploadPermissions = {
-  receipt: 'receipts.upload', recipe: 'recipes.create', product: 'recipes.create', order: 'orders.edit',
+  receipt: 'receipts.upload', recipe: 'recipes.create', product: 'recipes.create',
 } as const satisfies Record<z.infer<typeof kinds>, ShopPermission>;
 export const sourceSchema = z.object({
   originalFilename: htmlFree(z.string().trim().max(255)).nullable().optional(),
@@ -28,7 +28,8 @@ export const groupedPresignSchema = z.object({
   clientRequestId: z.string().uuid().optional(),
   kind: kinds,
   sources: z.array(sourceSchema).min(1).max(MAX_DOCUMENT_SOURCES),
-  orderId: z.string().uuid().optional(),
+  // Reject the retired field explicitly since the schema strips unknown keys.
+  orderId: z.never().optional(),
 });
 const renewSchema = z.object({
   uploadId: z.string().uuid(),
@@ -105,6 +106,7 @@ function authorizeUpload(role: ShopRole, kind: unknown) {
   const parsed = kinds.safeParse(kind);
   if (!parsed.success) throw badRequest('Unsupported document kind');
   requireShopPermission({ role }, uploadPermissions[parsed.data]);
+  return parsed.data;
 }
 
 export async function presignDocument(deps: MediaUploadDeps, input: {
@@ -124,14 +126,8 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
   const body = groupedPresignSchema.parse(input.body);
   authorizeUpload(input.role, body.kind);
   validateSourceLimits(body.sources);
-  if (body.kind === 'order' && !body.orderId) throw badRequest('Select an order before uploading its document');
-  if (body.orderId) {
-    const [order] = await deps.db.select({ id: orders.id }).from(orders)
-      .where(and(eq(orders.id, body.orderId), eq(orders.shopId, input.shopId), isNull(orders.deletedAt))).limit(1);
-    if (!order) throw notFound('Order not found');
-  }
   const id = body.clientRequestId ?? randomUUID();
-  const storageKinds = { receipt: 'receipts', recipe: 'recipes', product: 'products', order: 'orders' } as const;
+  const storageKinds = { receipt: 'receipts', recipe: 'recipes', product: 'products' } as const;
   const sources: UploadSource[] = body.sources.map((source) => ({
     sourceId: randomUUID(), originalFilename: source.originalFilename ?? null,
     contentType: assertContentType(source.contentType), byteSize: source.byteSize,
@@ -141,7 +137,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
   const upload = await deps.db.transaction(async (tx) => {
     const [claimed] = await tx.insert(mediaUploads).values({
       id, shopId: input.shopId, uploadedBy: input.userId, kind: body.kind,
-      sources, orderId: body.orderId ?? null,
+      sources,
     }).onConflictDoNothing().returning();
     if (!claimed) {
       const existing = await findUpload(tx, input.shopId, id, true);
@@ -150,16 +146,14 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
         return source.contentType === requested.contentType && source.byteSize === requested.byteSize &&
           source.originalFilename === requested.originalFilename;
       });
-      if (existing.kind !== body.kind || existing.orderId !== (body.orderId ?? null) || !sameSources) {
+      if (existing.kind !== body.kind || existing.orderId !== null || !sameSources) {
         throw conflict('This upload request ID belongs to a different document');
       }
       signableSources(existing);
       await refreshUploadHold(tx, existing);
       return existing;
     }
-    if (body.kind !== 'order') {
-      await reserveUploadCapacity(tx, input.shopId, body.kind === 'receipt' ? 'receipt' : 'recipe', id);
-    }
+    await reserveUploadCapacity(tx, input.shopId, body.kind === 'receipt' ? 'receipt' : 'recipe', id);
     let receiptId: string | null = null;
     let recipeId: string | null = null;
     if (body.kind === 'receipt') {
@@ -172,7 +166,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       }).returning({ id: receipts.id });
       if (!receipt) throw new Error('Receipt insert returned no row');
       receiptId = receipt.id;
-    } else if (body.kind === 'recipe' || body.kind === 'product') {
+    } else {
       const [recipe] = await tx.insert(recipes).values({
         id,
         shopId: input.shopId, name: `${(first.originalFilename ?? 'Document').slice(0, 160)} (${id})`,
@@ -191,11 +185,13 @@ export async function completeDocument(deps: MediaUploadDeps, input: {
   body: unknown; shopId: string; role: ShopRole; traceId?: string;
 }) {
   const body = completeSchema.parse(input.body);
-  const { upload, quotaLeaseToken } = await deps.db.transaction(async (tx) => {
+  const { upload, kind, quotaLeaseToken } = await deps.db.transaction(async (tx) => {
     const upload = await findUpload(tx, input.shopId, body.uploadId, true);
-    authorizeUpload(input.role, upload.kind);
+    const kind = authorizeUpload(input.role, upload.kind);
     assertSourceOwnership(upload);
-    if (upload.queuedAt || upload.processedAt) return { upload, quotaLeaseToken: await refreshUploadHold(tx, upload) };
+    if (upload.queuedAt || upload.processedAt) {
+      return { upload, kind, quotaLeaseToken: await refreshUploadHold(tx, upload) };
+    }
     validateSourceLimits(upload.sources);
     for (const source of upload.sources) {
       let actual: Awaited<ReturnType<typeof getObjectMetadata>>;
@@ -209,17 +205,16 @@ export async function completeDocument(deps: MediaUploadDeps, input: {
     // completion retries safely redispatch this same durable intent and stable job ID.
     const quotaLeaseToken = await refreshUploadHold(tx, upload);
     await tx.update(mediaUploads).set({ queuedAt: new Date() }).where(eq(mediaUploads.id, upload.id));
-    return { upload, quotaLeaseToken };
+    return { upload, kind, quotaLeaseToken };
   });
   const identity = { uploadId: upload.id, receiptId: upload.receiptId, recipeId: upload.recipeId };
   if (upload.processedAt) return { ...identity, queued: true, jobId: mediaJobId(upload.id, quotaLeaseToken) };
   const first = upload.sources[0]!;
   const enqueued = await deps.enqueueMediaJob({
     uploadId: upload.id, shopId: upload.shopId, uploadedBy: upload.uploadedBy,
-    kind: upload.kind, sources: upload.sources, storagePath: first.storagePath,
+    kind, sources: upload.sources, storagePath: first.storagePath,
     contentType: first.contentType, originalFilename: first.originalFilename,
-    ...(quotaLeaseToken ? { quotaLeaseToken } : {}),
-    ...(upload.orderId ? { orderId: upload.orderId } : {}), traceId: input.traceId,
+    ...(quotaLeaseToken ? { quotaLeaseToken } : {}), traceId: input.traceId,
   });
   return { ...identity, ...enqueued };
 }

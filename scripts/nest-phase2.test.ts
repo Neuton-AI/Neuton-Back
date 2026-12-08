@@ -218,6 +218,30 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
     await h.close();
   }
 });
+test('Nest rejects new and existing order uploads before signing or dispatch', async () => {
+  const upload = {
+    id: UPLOAD, shopId: SHOP_ID, uploadedBy: USER_ID, kind: 'order',
+    receiptId: null, recipeId: null, orderId: ID, sources: [source], queuedAt: null,
+  };
+  const db = new FakeDb({ 'select:mediaUploads': [[upload], [upload], [{ ...upload, queuedAt: date }]] });
+  const owner = await buildNestPhase2App(db as unknown as Database);
+  try {
+    const post = (action: string, body: object) => request(owner.app.getHttpServer())
+      .post(`/api/v1/uploads/${action}`).set(headers).send(body);
+    await post('presign', { kind: 'order', orderId: ID, sources: [source] }).expect(400);
+    await post('presign', { kind: 'receipt', orderId: ID, sources: [source] }).expect(400);
+    assert.deepEqual(db.callSequence(), []);
+
+    await post('presign', { uploadId: UPLOAD }).expect(400);
+    await post('complete', { uploadId: UPLOAD }).expect(400);
+    await post('complete', { uploadId: UPLOAD }).expect(400);
+    assert.deepEqual(db.callSequence(), ['select:mediaUploads', 'select:mediaUploads', 'select:mediaUploads']);
+    assert.deepEqual(owner.dispatched, []);
+  } finally {
+    await owner.close();
+  }
+});
+
 test('a Member can complete a receipt but cannot submit a recipe or override the saved kind', async () => {
   const receiptUpload = {
     id: UPLOAD, shopId: SHOP_ID, uploadedBy: USER_ID, kind: 'receipt',

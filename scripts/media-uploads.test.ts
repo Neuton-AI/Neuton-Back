@@ -267,14 +267,6 @@ test('dispatch failure leaves a durable readiness intent for a safe completion r
   assert.ok(h.db.onlyCallTo('update', 'mediaUploads').set?.queuedAt instanceof Date);
 });
 
-test('order documents require an explicit target before creating any rows', async () => {
-  const h = harness();
-  await assert.rejects(presignDocument(h.deps, {
-    body: { kind: 'order', sources }, shopId: SHOP, role: 'owner', userId: USER, currency: 'USD',
-  }), /Select an order/);
-  assert.equal(h.db.calls.length, 0);
-});
-
 test('long recipe filenames preserve their unique upload suffix', async () => {
   const h = harness();
   h.db.push('insert', 'mediaUploads', [upload({ kind: 'recipe', receiptId: null })]);

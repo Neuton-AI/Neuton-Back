@@ -84,8 +84,10 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     const final = await readShopUsage(db, shopId, new Date());
     assert.deepEqual(final.recipes, { limit: 5, used: 4, reserved: 1 });
     await assert.rejects(presign({ kind: 'recipe', sources }), { code: 'QUOTA_EXCEEDED' });
-    const order = await presign({ kind: 'order', orderId, sources });
-    assert.ok(order.uploadId);
+    await assert.rejects(presign({ kind: 'order', orderId, sources }), { name: 'ZodError' });
+    await assert.rejects(presign({ kind: 'receipt', orderId, sources }), { name: 'ZodError' });
+    const retiredUploads = await sql`select id from media_uploads where order_id = ${orderId}`;
+    assert.deepEqual([...retiredUploads], []);
     assert.deepEqual(await readShopUsage(db, shopId, new Date()), final);
   } finally {
     await sql.end();
