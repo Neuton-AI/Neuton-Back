@@ -2,6 +2,7 @@ import {SyncModule} from '../../src/modules/sync/sync.module.js';
 import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import type { Database } from '../../src/db/client.js';
+import { mediaJobId } from '../../src/lib/queue.js';
 import { createHttpApplication } from '../../src/http/application.js';
 import { IdentityModule } from '../../src/modules/identity/identity.module.js';
 import type { ShopRole } from '../../src/modules/identity/contracts.js';
@@ -31,7 +32,7 @@ export async function buildNestPhase2App(
     getObjectMetadata: async () => ({ byteSize: 8, contentType: 'image/jpeg' }),
     enqueueMediaJob: async (data) => {
       dispatched.push(data);
-      return { queued: true, jobId: `upload-${data.uploadId}` };
+      return { queued: true, jobId: mediaJobId(data.uploadId!, data.quotaLeaseToken) };
     },
     createPresignedDownloadUrl: async () => 'https://storage.test/download',
   };

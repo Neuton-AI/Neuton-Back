@@ -9,6 +9,23 @@ import type { MediaJobData } from '../src/lib/queue.js';
 import { FakeDb } from './support/fakeDb.js';
 
 const source = { sourceId: 'source-1', storagePath: 'shop/receipts/scan.png', contentType: 'image/png', originalFilename: 'scan.png', byteSize: 1 };
+const data: MediaJobData = {
+  uploadId: 'upload', shopId: 'shop', uploadedBy: null, kind: 'receipt',
+  storagePath: source.storagePath, contentType: source.contentType, originalFilename: source.originalFilename,
+  quotaLeaseToken: '11111111-1111-4111-8111-111111111111',
+};
+
+function processingDb() {
+  const row = { id: data.uploadId, shopId: data.shopId, kind: data.kind, receiptId: 'receipt',
+    queuedAt: new Date(), processedAt: null, sources: [source] };
+  const db = new FakeDb({
+    'select:mediaUploads': [[row], [row]],
+    'select:receipts': [[{ id: 'receipt' }]],
+    'select:documentUsage': [[{ leaseToken: data.quotaLeaseToken, leaseUntil: new Date() }]],
+    'update:documentUsage': [[{ id: data.uploadId }]],
+  });
+  return { db, row };
+}
 
 test('image previews are bounded WebP, preserve aspect ratio, and save bytes', async () => {
   const input = await sharp({ create: { width: 2400, height: 3600, channels: 3, background: '#ffffff' } }).png().toBuffer();
@@ -48,13 +65,11 @@ test('cleanup includes deterministic preview keys even after metadata rollback',
 });
 
 test('group processing reuses original bytes, persists preview metadata, and redelivery skips generation', async () => {
-  const row = { id: 'upload', kind: 'receipt', receiptId: 'receipt', queuedAt: new Date(), processedAt: null, sources: [source] };
-  const db = new FakeDb({ 'select:mediaUploads': [[row], [row]], 'select:receipts': [[{ id: 'receipt' }]] });
+  const { db, row } = processingDb();
   let reads = 0;
   const preview = { storagePath: previewStoragePath(source.storagePath), contentType: 'image/webp' as const, width: 100, height: 200 };
   const deps = { db, getObjectBytes: async () => { reads++; return new Uint8Array([1]); },
     createSourcePreview: async (_source: unknown, bytes: Uint8Array) => { assert.deepEqual([...bytes], [1]); return preview; } } as unknown as WorkerDeps;
-  const data = { uploadId: 'upload', shopId: 'shop' } as MediaJobData;
   await processGroup(deps, data, async (current) => { await current.getObjectBytes(source.storagePath); });
   assert.equal(reads, 1);
   const saved = db.onlyCallTo('update', 'mediaUploads').set!;
@@ -66,11 +81,10 @@ test('group processing reuses original bytes, persists preview metadata, and red
 });
 
 test('group commits extraction when preview generation fails', async () => {
-  const row = { id: 'upload', kind: 'receipt', receiptId: 'receipt', queuedAt: new Date(), sources: [source] };
-  const db = new FakeDb({ 'select:mediaUploads': [[row], [row]], 'select:receipts': [[{ id: 'receipt' }]] });
+  const { db } = processingDb();
   await processGroup({ db, getObjectBytes: async () => new Uint8Array([1]),
     createSourcePreview: async () => { throw new Error('renderer unavailable'); } } as unknown as WorkerDeps,
-    { uploadId: 'upload', shopId: 'shop' } as MediaJobData, async current => { await current.getObjectBytes(source.storagePath); });
+    data, async current => { await current.getObjectBytes(source.storagePath); });
   const saved = db.onlyCallTo('update', 'mediaUploads').set!;
   assert.deepEqual(saved.sources, [source]);
   assert.ok(saved.processedAt instanceof Date);

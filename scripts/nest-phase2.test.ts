@@ -17,8 +17,10 @@ import { CategoriesModule } from '../src/modules/categories/categories.module.js
 import { ReceiptsModule } from '../src/modules/receipts/receipts.module.js';
 import { UploadsModule } from '../src/modules/uploads/uploads.module.js';
 import { createHttpApplication } from '../src/http/application.js';
+import { mediaJobId } from '../src/lib/queue.js';
 const ID = '55555555-5555-5555-5555-555555555555';
 const UPLOAD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const LEASE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const date = new Date('2026-01-01');
 const receipt: Receipt = {
   id: ID,
@@ -163,6 +165,9 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
       [{ ...upload, queuedAt: date }],
       [{ ...upload, queuedAt: date }],
     ],
+    'select:documentUsage': Array.from({ length: 3 }, () => [
+      { leaseToken: LEASE, leaseUntil: new Date(Date.now() + 60_000) },
+    ]),
   });
   const h = await buildNestPhase2App(db as unknown as Database);
   try {
@@ -197,7 +202,7 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
         .set(headers)
         .send({ uploadId: UPLOAD });
       assert.equal(complete.status, 202);
-      assert.equal(complete.body.jobId, `upload-${UPLOAD}`);
+      assert.equal(complete.body.jobId, mediaJobId(UPLOAD, LEASE));
     }
     assert.equal(h.dispatched.length, 2);
     assert.equal(
@@ -219,7 +224,10 @@ test('a Member can complete a receipt but cannot submit a recipe or override the
     receiptId: ID, recipeId: null, orderId: null, sources: [source], queuedAt: null,
   };
   const recipeUpload = { ...receiptUpload, kind: 'recipe', receiptId: null, recipeId: ID };
-  const db = new FakeDb({ 'select:mediaUploads': [[recipeUpload], [recipeUpload], [receiptUpload]] });
+  const db = new FakeDb({
+    'select:mediaUploads': [[recipeUpload], [recipeUpload], [receiptUpload]],
+    'select:documentUsage': [[{ leaseToken: LEASE, leaseUntil: new Date(Date.now() + 60_000) }]],
+  });
   const member = await buildNestPhase2App(db as unknown as Database, 'member');
   try {
     const post = (action: string, body: object) => request(member.app.getHttpServer())

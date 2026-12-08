@@ -17,6 +17,10 @@ test('real database rejects foreign links on all catalog write paths and accepts
   const h = await buildCatalogApp();
   try {
     await connection.unsafe(`CREATE SCHEMA ${namespace};
+      CREATE TABLE ${namespace}.shops (LIKE public.shops INCLUDING ALL);
+      CREATE TABLE ${namespace}.shop_billing (LIKE public.shop_billing INCLUDING ALL);
+      CREATE TABLE ${namespace}.receipt_usage_periods (LIKE public.receipt_usage_periods INCLUDING ALL);
+      CREATE TABLE ${namespace}.document_usage (LIKE public.document_usage INCLUDING ALL);
       CREATE TABLE ${namespace}.categories (LIKE public.categories INCLUDING ALL);
       CREATE TABLE ${namespace}.inventory_items (LIKE public.inventory_items INCLUDING ALL);
       CREATE TABLE ${namespace}.recipes (LIKE public.recipes INCLUDING ALL);
@@ -29,6 +33,7 @@ test('real database rejects foreign links on all catalog write paths and accepts
     const foreignInventory = randomUUID();
     const ownedInventory = randomUUID();
     const recipe = randomUUID();
+    await connection`INSERT INTO shops(id,name,slug) VALUES (${SHOP_ID},'Catalog shop',${SHOP_ID})`;
     await connection`INSERT INTO categories(id,shop_id,name) VALUES (${foreignCategory},${foreignShop},'Foreign'),(${ownedCategory},${SHOP_ID},'Owned')`;
     await connection`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost)
       VALUES (${foreignInventory},${foreignShop},'Foreign flour','flour','kg','g',1000,0.01),(${ownedInventory},${SHOP_ID},'Owned flour','flour','kg','g',1000,0.01)`;
