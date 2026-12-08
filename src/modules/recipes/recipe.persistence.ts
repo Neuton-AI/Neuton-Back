@@ -11,7 +11,6 @@ import { quantity } from '../../lib/money.js';
 import type { CreateRecipeInput, RecipeDto, RecipeQuery, RecipeSourceDto, RecipePatchInput, PreparedRecipeIngredient, VerifyRecipeInput } from './contracts.js';
 import type { prepareManualProduct } from '../../lib/manualProduct.js';
 import type { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
-import { env } from '../../env.js';
 import { assertRecipeCapacity } from '../billing/quota.persistence.js';
 export const RECIPE_DATABASE = Symbol('RECIPE_DATABASE');
 
@@ -45,7 +44,7 @@ export class RecipePersistence {
   async createRecipe(shopId: string, input: CreateRecipeInput): Promise<RecipeDto> {
     return this.database.transaction(async tx => {
       await assertCatalogLinks(tx, shopId, input);
-      if (env.BILLING_QUOTAS_ENABLED) await assertRecipeCapacity(tx, shopId);
+      await assertRecipeCapacity(tx, shopId);
       const [recipe] = await tx.insert(recipes).values({
         shopId, name: input.name, description: input.description ?? null,
         imageUrl: input.imageUrl ?? null, categoryId: input.categoryId ?? null,

@@ -183,7 +183,7 @@ export class OrdersPersistence {
             : null,
           totalCost: money(totals.totalCost),
           totalAmount: money(totals.totalAmount),
-          profitSnapshot: priced.some(item => item.costComplete === false) ? money(totals.netProfit) : null,
+          profitSnapshot: money(totals.netProfit),
           documentUrl: body.documentUrl ?? null,
           // The client can never set the lifecycle state on create:
           // every order starts as `processing`.

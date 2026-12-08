@@ -2,12 +2,12 @@ import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Job } from 'bullmq';
-import { FakeDb } from './support/fakeDb.js';
+import { availableRecipeQuota, FakeDb } from './support/fakeDb.js';
 import { completeDocument, presignDocument, validateSourceLimits, MAX_SOURCE_BYTES, type MediaUploadDeps } from '../src/lib/mediaUploads.js';
 import { documentParts, MULTI_SOURCE_INSTRUCTION } from '../src/lib/gemini.js';
 import { loadDocumentInput, runJob, type WorkerDeps } from '../src/worker.js';
 import type { MediaJobData } from '../src/lib/queue.js';
-import { enqueueMediaJobOn } from '../src/lib/queue.js';
+import { enqueueMediaJobOn, mediaJobId } from '../src/lib/queue.js';
 import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
@@ -20,6 +20,7 @@ import { buildNestCatalogApp } from './support/nestCatalogApp.js';
 const SHOP = '11111111-1111-1111-1111-111111111111';
 const UPLOAD = '22222222-2222-2222-2222-222222222222';
 const USER = '33333333-3333-3333-3333-333333333333';
+const LEASE = '55555555-5555-4555-8555-555555555555';
 const sources = [0, 1, 2, 3].map((index) => ({
   sourceId: `${index + 4}4444444-4444-4444-4444-444444444444`,
   storagePath: `${SHOP}/receipts/${index}.jpg`, contentType: index === 2 ? 'application/pdf' : 'image/jpeg',
@@ -30,13 +31,17 @@ function upload(overrides = {}) {
     receiptId: 'receipt-id', recipeId: null, orderId: null, queuedAt: null, processedAt: null, ...overrides };
 }
 function harness(row = upload()) {
-  const db = new FakeDb({ 'select:mediaUploads': [[row]] });
+  const db = new FakeDb({
+    ...availableRecipeQuota,
+    'select:mediaUploads': [[row]],
+    'select:documentUsage': [[{ leaseToken: LEASE, leaseUntil: new Date(Date.now() + 60_000) }]],
+  });
   const enqueued: MediaJobData[] = [];
   const deps: MediaUploadDeps = {
     db: db as unknown as MediaUploadDeps['db'],
     createPresignedUploadUrl: async (path) => `https://upload.test/${path}`,
     getObjectMetadata: async (path) => ({ byteSize: 2, contentType: sources.find((source) => source.storagePath === path)!.contentType }),
-    enqueueMediaJob: async (data) => { enqueued.push(data); return { queued: true, jobId: `upload-${UPLOAD}` }; },
+    enqueueMediaJob: async (data) => { enqueued.push(data); return { queued: true, jobId: mediaJobId(UPLOAD, data.quotaLeaseToken) }; },
   };
   return { db, deps, enqueued };
 }
@@ -166,6 +171,23 @@ test('document limits allow four sources and reject a fifth, invalid type, or ov
   assert.throws(() => validateSourceLimits([{ ...sources[0]!, contentType: 'text/html' }]), /Unsupported/);
 });
 
+test('an unavailable usage lookup stops admission before signing or creating a receipt', async () => {
+  const h = harness();
+  h.db.prepend('insert', 'mediaUploads', [upload()]);
+  h.db.prepend('execute', 'sql', []);
+  h.db.prepend('execute', 'sql', []);
+  let signed = false;
+  h.deps.createPresignedUploadUrl = async () => { signed = true; return 'https://upload.test'; };
+  await assert.rejects(presignDocument(h.deps, {
+    body: { kind: 'receipt', sources: [{ contentType: 'image/jpeg', byteSize: 2 }] },
+    shopId: SHOP, userId: USER, currency: 'USD', role: 'owner',
+  }), /Usage shop no longer exists/);
+  assert.equal(h.db.onlyCallTo('insert', 'mediaUploads').inTransaction, true);
+  assert.equal(h.db.callsTo('insert', 'receipts').length, 0);
+  assert.equal(h.enqueued.length, 0);
+  assert.equal(signed, false);
+});
+
 test('completion verifies every source then enqueues one ordered document', async () => {
   const h = harness();
   const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
@@ -197,7 +219,7 @@ test('completion rejects actual metadata tampering before enqueue', async () => 
 test('repeated completion safely redispatches the same durable job identity', async () => {
   const h = harness(upload({ queuedAt: new Date() }));
   const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
-  assert.equal(result.jobId, `upload-${UPLOAD}`);
+  assert.equal(result.jobId, mediaJobId(UPLOAD, LEASE));
   assert.equal(h.enqueued.length, 1);
 });
 

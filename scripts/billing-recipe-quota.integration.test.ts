@@ -4,8 +4,6 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import postgres from 'postgres';
 
-process.env.BILLING_QUOTAS_ENABLED = 'true';
-
 test('only one create wins the final recipe slot and archiving frees it', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {

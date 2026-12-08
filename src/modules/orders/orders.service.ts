@@ -237,7 +237,7 @@ export class OrdersService {
     });
     let profitSnapshot = order.profitSnapshot;
     if (linesChanged) {
-      profitSnapshot = [...retained, ...added].some(line => line.costComplete === false) ? money(totals.netProfit) : null;
+      profitSnapshot = money(totals.netProfit);
     } else {
       // Preserve historical accounting and any sub-cent costing on metadata-only edits.
       totals.totalCost = toNumber(order.totalCost);

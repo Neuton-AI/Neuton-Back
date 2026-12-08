@@ -204,7 +204,7 @@ export interface OrderTotalsInput {
 
 /** Known partial costs remain in totals; partial-cost sales contribute no profit. */
 export function calculateOrderTotals(input: OrderTotalsInput) {
-  const totalCost = input.items.reduce(
+  const productionCost = input.items.reduce(
     (sum, item) => sum + item.quantity * item.unitCost,
     0,
   );
@@ -214,6 +214,7 @@ export function calculateOrderTotals(input: OrderTotalsInput) {
   );
   const totalAmount = round(itemsSubtotal + input.deliveryFee, 2);
   const deliveryFee = round(input.deliveryFee, 2);
+  const totalCost = round(productionCost, 2);
   let netProfit = round(totalAmount - deliveryFee - totalCost, 2);
   if (input.items.some(item => item.costComplete === false)) {
     const completeItems = input.items.filter(item => item.costComplete !== false);
@@ -223,7 +224,7 @@ export function calculateOrderTotals(input: OrderTotalsInput) {
   }
 
   return {
-    totalCost: round(totalCost, 2),
+    totalCost,
     totalAmount,
     deliveryFee,
     netProfit,

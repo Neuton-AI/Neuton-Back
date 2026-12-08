@@ -8,7 +8,6 @@ import { Redis } from 'ioredis';
 import type { MediaJobData } from '../src/lib/queue.js';
 
 const redisUrl = process.env.NEUTON_TEST_REDIS_URL;
-process.env.BILLING_QUOTAS_ENABLED = 'true';
 
 test('BullMQ keeps a receipt reservation through automatic retry and releases on final failure', {
   skip: skipWithoutDisposableDatabase || (!redisUrl && 'set NEUTON_TEST_REDIS_URL to a disposable Redis instance'),

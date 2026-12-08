@@ -169,7 +169,6 @@ const envSchema = z.object({
   CIRCUIT_BREAKER_RESET_MS: z.coerce.number().int().positive().default(60_000),
   /** Allow the queue to be used when Redis is unreachable (dev convenience). */
   QUEUE_OPTIONAL: boolish.default(false),
-  BILLING_QUOTAS_ENABLED: boolish.default(false),
   BILLING_CHECKOUT_ENABLED: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     boolish.default(true),

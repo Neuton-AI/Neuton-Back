@@ -6,13 +6,15 @@ Every sale contributes its full charged amount to revenue and its known cost to 
 
 The pricing provider calculates known unit cost to four decimals, while historical order lines store two-decimal costs. Recomputing a mixed order from those lines can change its complete-line profit: a complete line priced at 2.00 with raw cost 1.2345 and quantity 3 contributes 2.30 at creation, but its stored 1.23 unit cost would imply 2.31.
 
-New orders containing any partial line therefore freeze the calculated two-decimal profit in nullable `orders.profit_snapshot`, in the same transaction as their lines and totals. An explicit zero is a known snapshot. This internal field does not appear as a new public DTO field. Widening historical line storage would not recover already-lost precision and would change existing complete-line top-item accounting, so the existing line precision is retained.
+Order creation saves the calculated two-decimal profit in `orders.profit_snapshot` in the same transaction as line completeness and totals. Fully costed orders use the saved total charged less the saved delivery fee and production cost. Mixed orders sum the margins of fully costed lines at pricing precision and round the sum once. Saved profit can be positive, zero or negative. The API exposes it through the existing financial fields. Order lines retain their two-decimal cost storage and top-item reporting uses that stored precision.
 
 Reads use the snapshot when present. For pre-snapshot partial records, only saved two-decimal line evidence is available: exclude false-completeness line profit and retain complete/unknown line margins. Exact original four-decimal mixed profit cannot be recovered from those legacy records. Complete/unknown orders without a partial line retain their stored header formula. No financial row is backfilled or rewritten by migration 0041.
 
 The shared SQL profit/correction expressions feed order list/detail (and sync downloads), current/previous dashboard totals, daily graph, recent orders, and average/median order profitability. They correlate lines by order and shop and use the existing order-items order-ID index. Top-item reporting preserves its existing saved two-decimal complete-line accounting and excludes partial-line margins. Revenue, delivery and known production-cost totals remain separate facts; profit corrections do not inflate reported costs. Currency results are rounded so floating-point subtraction cannot turn a frozen zero into residual profit.
 
-The document-processing writer replaces lines and totals atomically and clears any old profit snapshot in that same transaction. Its existing complete-cost guard remains in force. Changes to current recipe names, status, costs or shop pricing do not recalculate saved profit.
+Adding, removing or changing order lines saves the recalculated profit in the same transaction as the edited lines and totals. Retained lines use their saved prices and costs, and added lines use the accepted catalog pricing. Metadata edits preserve saved profit. Changing only the delivery fee adjusts the charged total by the fee difference and preserves saved profit. Catalog changes alone leave order history intact.
+
+The document-processing writer replaces lines and totals atomically and clears any old profit snapshot in that same transaction. Its existing complete-cost guard remains in force.
 
 ## Order API responses
 

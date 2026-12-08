@@ -157,7 +157,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       await refreshUploadHold(tx, existing);
       return existing;
     }
-    if (env.BILLING_QUOTAS_ENABLED && body.kind !== 'order') {
+    if (body.kind !== 'order') {
       await reserveUploadCapacity(tx, input.shopId, body.kind === 'receipt' ? 'receipt' : 'recipe', id);
     }
     let receiptId: string | null = null;
@@ -195,7 +195,7 @@ export async function completeDocument(deps: MediaUploadDeps, input: {
     const upload = await findUpload(tx, input.shopId, body.uploadId, true);
     authorizeUpload(input.role, upload.kind);
     assertSourceOwnership(upload);
-    if (upload.queuedAt) return { upload, quotaLeaseToken: await refreshUploadHold(tx, upload, true) };
+    if (upload.queuedAt || upload.processedAt) return { upload, quotaLeaseToken: await refreshUploadHold(tx, upload) };
     validateSourceLimits(upload.sources);
     for (const source of upload.sources) {
       let actual: Awaited<ReturnType<typeof getObjectMetadata>>;
