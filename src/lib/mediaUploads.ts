@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database } from '../db/client.js';
+import { MEDIA_KINDS } from '../db/schema/enums.js';
 import { mediaUploads, receipts, recipes, type UploadSource } from '../db/schema/index.js';
 import { badRequest, conflict, notFound, tooLarge } from './errors.js';
 import { htmlFree } from './safeText.js';
@@ -15,7 +16,7 @@ import type { ShopRole } from '../modules/identity/contracts.js';
 export const MAX_DOCUMENT_SOURCES = 4;
 export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
-const kinds = z.enum(['receipt', 'recipe', 'product']);
+const kinds = z.enum(MEDIA_KINDS);
 const uploadPermissions = {
   receipt: 'receipts.upload', recipe: 'recipes.create', product: 'recipes.create',
 } as const satisfies Record<z.infer<typeof kinds>, ShopPermission>;

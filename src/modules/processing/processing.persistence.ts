@@ -4,7 +4,6 @@ import { db, type Database } from '../../db/client.js';
 import type { DatabaseTransaction } from '../../db/types.js';
 import { prepareSourcePreviews } from '../../lib/documentPreviews.js';
 import {
-  orders,
   receiptItems,
   receipts,
   recipes,
@@ -462,7 +461,7 @@ export async function recordTerminalFailure(
         if (!upload?.queuedAt || !(await matchesUploadHold(tx, upload, token, expiredBefore))) return;
         const source = upload.sources[0];
         if (!source) throw new Error('Upload has no sources');
-        await writeTerminalFailure(tx, { ...data, kind: upload.kind }, source.storagePath, message, isTimeout);
+        await writeTerminalFailure(tx, data, source.storagePath, message, isTimeout);
         await releaseUploadHold(tx, upload, token);
         await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, upload.id));
       });
@@ -553,14 +552,9 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
     )
     .limit(1);
   if (!association || association.processedAt || association.kind !== data.kind) return;
-  const documentTable =
-    association.kind === 'receipt'
-      ? receipts
-      : association.kind === 'order'
-        ? orders
-        : recipes;
-  const documentId =
-    association.receiptId ?? association.recipeId ?? association.orderId;
+  const isReceipt = data.kind === 'receipt';
+  const documentTable = isReceipt ? receipts : recipes;
+  const documentId = isReceipt ? association.receiptId : association.recipeId;
   if (!documentId) throw new Error('Upload has no associated document');
   // Deletion and processing share document -> upload lock order.
   const [document] = await tx
@@ -587,10 +581,8 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
     .limit(1)
     .for('update');
   if (!upload || upload.processedAt) return;
-  if (
-    (upload.receiptId ?? upload.recipeId ?? upload.orderId) !== documentId ||
-    upload.kind !== association.kind
-  ) {
+  const currentDocumentId = isReceipt ? upload.receiptId : upload.recipeId;
+  if (currentDocumentId !== documentId || upload.kind !== data.kind) {
     throw new Error('Upload document association changed during processing');
   }
   return upload;
@@ -622,12 +614,10 @@ export async function processGroup(
       },
       {
         ...data,
-        kind: upload.kind,
         sources: upload.sources,
         storagePath: first.storagePath,
         contentType: first.contentType,
         originalFilename: first.originalFilename,
-        orderId: upload.orderId ?? undefined,
       },
     );
     const createPreview = deps.createSourcePreview;

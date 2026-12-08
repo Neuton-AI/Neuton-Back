@@ -769,14 +769,6 @@ test('terminal failure: the recipe failure reason is capped so it always fits th
   assert.match(stored, /\.\.\.$/);
 });
 
-test('terminal failure: an order job still touches no row (orders have no status workflow)', async () => {
-  const { db, deps, jobData } = harness({ data: { kind: 'order' } });
-
-  await recordTerminalFailure(deps, jobData, new Error('boom'));
-
-  assert.equal(db.calls.length, 0);
-});
-
 test('terminal failure: a failing update is swallowed so the job still reports its own error', async () => {
   const { db, deps, jobData } = harness();
   db.failOn('update', 'receipts', new Error('connection reset'));
@@ -794,33 +786,32 @@ function groupedHarness(options: Parameters<typeof harness>[0] = {}): Harness {
   const h = harness(options);
   const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   h.jobData.uploadId = id;
-  const documentId = h.jobData.orderId ?? 'document-1';
+  const documentId = 'document-1';
+  const isReceipt = h.jobData.kind === 'receipt';
   const upload = { id, shopId: SHOP_ID, kind: h.jobData.kind, queuedAt: new Date(), processedAt: null,
-    receiptId: h.jobData.kind === 'receipt' ? documentId : null,
-    recipeId: !['receipt','order'].includes(h.jobData.kind) ? documentId : null,
-    orderId: h.jobData.kind === 'order' ? documentId : null,
+    receiptId: isReceipt ? documentId : null,
+    recipeId: isReceipt ? null : documentId,
     sources: [{sourceId:id,storagePath:STORAGE_PATH,contentType:'image/jpeg',byteSize:2,originalFilename:'receipt.jpg'}] };
   for (let read = 0; read < 4; read++) h.db.prepend('select', 'mediaUploads', [upload]);
-  const documentTable = h.jobData.kind === 'receipt' ? 'receipts' : h.jobData.kind === 'order' ? 'orders' : 'recipes';
+  const documentTable = isReceipt ? 'receipts' : 'recipes';
   h.db.prepend('select', documentTable, [{ id: documentId }]);
-  if (h.jobData.kind !== 'order') {
-    const token = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-    const hold = { id, leaseToken: token, leaseUntil: new Date(Date.now() + 60_000) };
-    h.jobData.quotaLeaseToken = token;
-    h.db.prepend('select', 'documentUsage', [hold]).prepend('select', 'documentUsage', [hold]);
-    h.db.prepend('update', 'documentUsage', [{ id }]);
-  }
+  const token = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const hold = { id, leaseToken: token, leaseUntil: new Date(Date.now() + 60_000) };
+  h.jobData.quotaLeaseToken = token;
+  h.db.prepend('select', 'documentUsage', [hold]).prepend('select', 'documentUsage', [hold]);
+  h.db.prepend('update', 'documentUsage', [{ id }]);
   return h;
 }
 test('runJob: retired order payloads stop before storage, extraction and failure settlement', async () => {
-  const { db, deps, extracted, job, jobData } = groupedHarness({ data: { kind: 'order', orderId: 'order-1' } });
+  const { db, deps, extracted, job, jobData } = harness();
+  const retired = { ...jobData, kind: 'order', orderId: 'order-1', uploadId: 'retired-upload' };
   deps.getObjectBytes = async () => assert.fail('retired payload must not read storage');
   job.getState = async () => assert.fail('retired payload must not enter failure settlement');
   const expected = { name: 'UnrecoverableError', message: 'Order document processing has been retired' };
 
-  await assert.rejects(() => runJob(jobData, job, deps), expected);
-  await assert.rejects(() => runJob({ ...jobData, uploadId: undefined }, job, deps), expected);
-  await recordFinalJobFailure(deps, job, new UnrecoverableError(expected.message));
+  await assert.rejects(() => runJob(retired, job, deps), expected);
+  await assert.rejects(() => runJob({ ...retired, uploadId: undefined }, job, deps), expected);
+  await recordFinalJobFailure(deps, { data: retired, getState: job.getState }, new UnrecoverableError(expected.message));
   assert.deepEqual(db.calls, []);
   assert.deepEqual(extracted, []);
 });
@@ -848,8 +839,7 @@ test('runJob: routes supported media kinds to their handlers', async () => {
 
 test('runJob: an unknown kind is rejected', async () => {
   const { deps, job, jobData } = groupedHarness();
-  // The kind is deliberately off-union: the route must reject it at runtime.
-  const bogus = { ...jobData, kind: 'invoice' } as unknown as MediaJobData;
+  const bogus = { ...jobData, kind: 'invoice' };
 
   await assert.rejects(() => runJob(bogus, job, deps), /Unsupported job kind: invoice/);
 });

@@ -4,9 +4,7 @@ import { geminiLogger } from './logger/index.js';
 import type { LogContext } from './logger/types.js';
 import { isPermanentError, isUnknownModelError } from './jobErrors.js';
 import { stripHtml } from './safeText.js';
-import type { MediaKind } from './queue.js';
-
-type ExtractionKind = Exclude<MediaKind, 'order'>;
+import type { MediaKind } from '../db/schema/enums.js';
 import type { BaseUnits } from './supermarket/conversion.js';
 
 /**
@@ -165,7 +163,7 @@ for example: "Butter unsalted sweet" becomes "Butter", "Ribeye 15% fat seasoned"
 Use null for anything you cannot read. Never invent values.
 `;
 
-const PROMPTS: Record<ExtractionKind, { instruction: string; schema: string }> = {
+const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
   receipt: {
     instruction: EXTRACT_RECEIPT_PROMPT,
     schema: RECEIPT_SCHEMA,
@@ -313,7 +311,7 @@ export async function walkModels<T>(
  * an unusable answer is just another reason to advance to the next model.
  */
 async function runStructured<T>(
-  kind: ExtractionKind,
+  kind: MediaKind,
   parts: Part[],
   normalize: (value: unknown) => T,
   context?: LogContext,

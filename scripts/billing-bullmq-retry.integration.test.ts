@@ -5,7 +5,7 @@ import test from 'node:test';
 import postgres from 'postgres';
 import { Queue, QueueEvents, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
-import type { MediaJobData } from '../src/lib/queue.js';
+import type { MediaJobData, ReceivedMediaJob } from '../src/lib/queue.js';
 
 const redisUrl = process.env.NEUTON_TEST_REDIS_URL;
 
@@ -17,14 +17,14 @@ test('BullMQ fails a retired order job on its first attempt', {
   const { runJob, defaultWorkerDeps } = await import('../src/worker.js');
   const name = `retired-order-${randomUUID()}`;
   const redis = new Redis(redisUrl!, { maxRetriesPerRequest: null });
-  const queue = new Queue<MediaJobData>(name, { connection: redis });
+  const queue = new Queue<ReceivedMediaJob>(name, { connection: redis });
   const events = new QueueEvents(name, { connection: redis });
   let attempts = 0;
   const deps = {
     ...defaultWorkerDeps,
     getObjectBytes: async () => assert.fail('retired job must not read storage'),
   };
-  const worker = new Worker<MediaJobData>(name, (job) => {
+  const worker = new Worker<ReceivedMediaJob>(name, (job) => {
     attempts++;
     return runJob(job.data, job, deps);
   }, { connection: redis });
