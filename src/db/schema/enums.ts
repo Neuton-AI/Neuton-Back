@@ -59,7 +59,7 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const INVENTORY_UNITS = ['kg', 'g', 'l', 'ml', 'unit', 'pack'] as const;
 export type InventoryUnit = (typeof INVENTORY_UNITS)[number];
 
-export const MEDIA_KINDS = ['receipt', 'recipe', 'product', 'order'] as const;
+export const MEDIA_KINDS = ['receipt', 'recipe', 'product'] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
 /**

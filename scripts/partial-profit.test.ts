@@ -30,6 +30,16 @@ test('complete and unknown legacy costing keep their previous accounting', () =>
   assert.equal(complete.netProfit, 2.3);
 });
 
+test('fully costed profit uses the production cost rounded for storage', () => {
+  const totals = calculateOrderTotals({
+    items: [{ quantity: 1, unitCost: 1.005, unitPrice: 2, costComplete: true }],
+    deliveryFee: 1,
+  });
+  assert.equal(totals.totalAmount, 3);
+  assert.equal(totals.totalCost, 1.01);
+  assert.equal(totals.netProfit, 0.99);
+});
+
 test('a frozen zero profit stays exactly zero through decimal header arithmetic', () => {
   const order = { totalAmount: '0.30', deliveryFee: '0.10', totalCost: '0.20', profitSnapshot: '0.00', profitCorrection: '0' };
   assert.equal(readOrderProfit(order), 0);

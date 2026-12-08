@@ -49,9 +49,7 @@ export async function reserveUploadCapacity(
 ) {
   await lockShopQuota(transaction, shopId);
   const now = new Date();
-  if (env.BILLING_QUOTAS_ENABLED) {
-    assertCapacity(await readShopUsage(transaction, shopId, now), kind === 'receipt' ? 'receipts' : 'recipes');
-  }
+  assertCapacity(await readShopUsage(transaction, shopId, now), kind === 'receipt' ? 'receipts' : 'recipes');
   let periodStart: Date | null = null;
   if (kind === 'receipt') {
     const period = await receiptPeriod(transaction, shopId, now);
@@ -70,23 +68,24 @@ export async function reserveUploadCapacity(
 }
 
 export async function assertRecipeExtractionCapacity(
-  transaction: DatabaseTransaction, shopId: string, uploadId?: string,
+  transaction: DatabaseTransaction, shopId: string, uploadId?: string, token?: string,
 ) {
-  if (!env.BILLING_QUOTAS_ENABLED) return;
-  if (uploadId) {
-    const [admitted] = await transaction.select({ id: documentUsage.documentId }).from(documentUsage)
-      .where(uploadUsageScope(shopId, 'recipe', uploadId)).limit(1);
-    if (admitted) return;
-  }
-  await assertRecipeCapacity(transaction, shopId);
+  if (!uploadId) return assertRecipeCapacity(transaction, shopId);
+  if (!token) throw new Error('Recipe upload reservation is missing');
+  const [admitted] = await transaction.select({ id: documentUsage.documentId }).from(documentUsage)
+    .where(and(uploadUsageScope(shopId, 'recipe', uploadId), eq(documentUsage.leaseToken, token),
+      isNotNull(documentUsage.leaseUntil))).limit(1);
+  if (!admitted) throw new Error('Recipe upload reservation is no longer active');
 }
 
 export async function settleUploadUsage(
-  transaction: DatabaseTransaction, shopId: string, kind: UsageKind, uploadId: string, now: Date,
+  transaction: DatabaseTransaction, upload: Upload, token: string | undefined, now: Date,
 ) {
-  // Legacy receipts admitted before metering have no reservation to settle.
-  await transaction.update(documentUsage).set({ committedAt: now, leaseUntil: null })
-    .where(and(uploadUsageScope(shopId, kind, uploadId), isNotNull(documentUsage.leaseUntil)));
+  if (!token) throw new Error('Upload reservation is missing');
+  const [settled] = await transaction.update(documentUsage).set({ committedAt: now, leaseUntil: null })
+    .where(and(uploadUsageScope(upload.shopId, usageKind(upload.kind), upload.id), eq(documentUsage.leaseToken, token),
+      isNotNull(documentUsage.leaseUntil))).returning({ id: documentUsage.documentId });
+  if (!settled) throw new Error('Upload reservation could not be settled');
 }
 
 async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) {
@@ -96,10 +95,10 @@ async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) 
 }
 
 // The caller holds the upload row lock across renewal, expiry, and queue admission.
-export async function refreshUploadHold(transaction: DatabaseTransaction, upload: Upload, dispatch = false) {
-  if (upload.kind === 'order') return;
+export async function refreshUploadHold(transaction: DatabaseTransaction, upload: Upload) {
   const hold = await readUploadHold(transaction, upload);
-  if (!hold || hold.committedAt || (upload.queuedAt && !dispatch)) return hold?.leaseToken;
+  if (upload.processedAt || hold?.committedAt) return hold?.leaseToken;
+  if (!hold) return reserveUploadCapacity(transaction, upload.shopId, usageKind(upload.kind), upload.id);
 
   const now = new Date();
   if (hold.leaseUntil && (hold.leaseUntil > now || upload.queuedAt)) {
@@ -113,10 +112,9 @@ export async function refreshUploadHold(transaction: DatabaseTransaction, upload
 }
 
 export async function matchesUploadHold(transaction: DatabaseTransaction, upload: Upload, token?: string, expiredBefore?: Date) {
-  if (upload.kind === 'order') return true;
+  if (!token) return false;
   const hold = await readUploadHold(transaction, upload);
-  if (!hold) return token === undefined;
-  return hold.leaseUntil !== null && hold.leaseToken === token &&
+  return hold?.leaseUntil != null && hold.leaseToken === token &&
     (!expiredBefore || hold.leaseUntil <= expiredBefore);
 }
 
@@ -152,6 +150,7 @@ export async function findExpiredQueuedUploads(database: Database, now: Date) {
       u.sources->0->>'originalFilename' AS "originalFilename"
     FROM document_usage d JOIN media_uploads u ON u.id = d.document_id AND u.shop_id = d.shop_id
     WHERE d.lease_until <= ${now.toISOString()}::timestamptz AND u.queued_at IS NOT NULL AND u.processed_at IS NULL
+      AND u.kind IN ('receipt', 'recipe', 'product')
     ORDER BY d.lease_until LIMIT 25
   `);
 }

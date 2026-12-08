@@ -1,4 +1,3 @@
-import type { SourcePreview } from '../../db/schema/uploads.js';
 import { z } from 'zod';
 import { htmlFree } from '../../lib/safeText.js';
 import { ORDER_STATUSES } from '../../db/schema/enums.js';
@@ -57,7 +56,7 @@ export const createOrderSchema = z.object({
   deliveryDate: z.string().date().refine(value => !value.startsWith('0000-'), 'Date must have a nonzero year').optional(),
   destinationAddress: htmlFree(z.string().trim().min(1).max(300)),
   deliveryFee: deliveryFeeSchema.optional(),
-  documentUrl: htmlFree(z.string().trim().max(500)).nullable().optional(),
+  documentUrl: z.never().optional(),
   items: z.array(orderItemSchema).min(1).max(100),
   confirmedUnavailableRecipeIds: z.array(z.string().uuid()).max(100).optional(),
 }).superRefine((body, context) => {
@@ -128,7 +127,6 @@ export interface OrderDto {
   appliedProfitMargin: string | null;
   totalCost: string;
   totalAmount: string;
-  documentUrl: string | null;
   status: string;
   createdAt: string;
   deletedAt: string | null;
@@ -184,18 +182,9 @@ export interface ListOrdersOutput {
   })[];
   total: number;
 }
-export interface OrderSourceDto {
-  preview?: SourcePreview;
-  sourceId: string;
-  storagePath: string;
-  contentType: string;
-  originalFilename: string | null;
-  byteSize: number;
-}
 export interface OrderDetailOutput {
   order: OrderDto & {
     items: OrderItemDto[];
-    sources: OrderSourceDto[];
     netProfit: number;
     paymentSummary: OrderPaymentSummary;
     paymentHistory: OrderPaymentDto[];

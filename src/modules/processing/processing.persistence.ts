@@ -1,13 +1,9 @@
 import type { ProcessingJob } from './contracts.js';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import type { DatabaseTransaction } from '../../db/types.js';
 import { prepareSourcePreviews } from '../../lib/documentPreviews.js';
 import {
-  inventoryItems,
-  generalPrices,
-  orderItems,
-  orders,
   receiptItems,
   receipts,
   recipes,
@@ -19,9 +15,7 @@ import { type MediaJobData } from '../../lib/queue.js';
 
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
 import { publicFailureMessage } from '../../lib/jobErrors.js';
-import { isHtmlSafe } from '../../lib/safeText.js';
-import { money, quantity as qty, toNumber, unitCost } from '../../lib/money.js';
-import { calculateRetailPrice, calculateUnitCost } from '../../lib/pricing.js';
+import { money, quantity as qty, unitCost } from '../../lib/money.js';
 import { findOrCreateInventoryItem as findOrCreateInventoryItemOn } from '../../lib/inventory.js';
 
 import { workerLogger } from '../../lib/logger/index.js';
@@ -33,7 +27,6 @@ import {
 import { resolveRecipeInventoryLinks } from '../../lib/recipeInventory.js';
 import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
 
-import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import { type ReceiptProgressStage } from '../../db/schema/receipts.js';
 import { setUnitsData } from '../../lib/supermarket/conversion.js';
 import { validateSourceLimits } from '../../lib/mediaUploads.js';
@@ -42,7 +35,6 @@ import { assertRecipeExtractionCapacity, matchesUploadHold, releaseUploadHold, s
 import type {
   ReceiptExtraction,
   RecipeExtraction,
-  OrderExtraction,
 } from '../../lib/gemini.js';
 import type { Logger } from '../../lib/logger/types.js';
 import type { WorkerDeps } from './processing.service.js';
@@ -306,7 +298,7 @@ export async function saveRecipe(
   if (existingRecipe) {
     // Update existing row: replace extracted fields + ingredients + set unverified
     await deps.db.transaction(async (tx) => {
-      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId);
+      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId, data.quotaLeaseToken);
       // Re-extraction may yield a name another recipe already holds, so suffix
       // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
       const uniqueName = await resolveUniqueRecipeName(
@@ -379,7 +371,7 @@ export async function saveRecipe(
   } else {
     // Legacy fallback: no row exists, insert directly as 'unverified' with storagePath
     const inserted = await deps.db.transaction(async (tx) => {
-      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId);
+      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId, data.quotaLeaseToken);
       // The (shopId, name) unique index rejects a name already in the shop, so
       // suffix the duplicate ("Recipe Name (2)") instead of failing the job.
       const uniqueName = await resolveUniqueRecipeName(
@@ -451,168 +443,6 @@ export async function saveRecipe(
     );
   }
 }
-export async function applyOrderDocument(
-  deps: WorkerDeps,
-  data: MediaJobData,
-  extraction: OrderExtraction,
-  jobLogger: Logger,
-) {
-  if (!data.orderId) return;
-  const orderRows = await deps.db
-    .select()
-    .from(orders)
-    .where(
-      and(
-        eq(orders.id, data.orderId),
-        eq(orders.shopId, data.shopId),
-        isNull(orders.deletedAt),
-      ),
-    )
-    .limit(1);
-  const order = orderRows[0];
-  if (!order) {
-    jobLogger.warn({ orderId: data.orderId }, 'target order not found');
-    return;
-  }
-  // A late extraction must not replace approved snapshots or revive a cancellation.
-  if (order.status !== 'processing') return;
-
-  const recipeRows = await deps.db
-    .select()
-    .from(recipes)
-    .where(and(eq(recipes.shopId, data.shopId), eq(recipes.isActive, true)));
-  const byName = new Map(
-    recipeRows.map((recipe) => [recipe.name.toLowerCase(), recipe]),
-  );
-
-  const shopRows = await deps.db
-    .select({
-      hourlyLaborCost: shops.hourlyLaborCost,
-      targetProfitMargin: shops.targetProfitMargin,
-    })
-    .from(shops)
-    .where(eq(shops.id, data.shopId))
-    .limit(1);
-  const shop = shopRows[0];
-
-  const matched = extraction.items
-    .map((item) => {
-      const recipe = byName.get(item.name.trim().toLowerCase());
-      if (!recipe) return null;
-      const quantity = item.quantity && item.quantity > 0 ? item.quantity : 1;
-      return { recipe, quantity, unitPrice: item.unitPrice };
-    })
-    .filter((row): row is NonNullable<typeof row> => row !== null);
-
-  if (matched.length === 0) {
-    committedLog(deps, jobLogger, 'no order lines matched catalog recipes');
-    return;
-  }
-
-  const ingredientRows = await deps.db
-    .select({
-      recipeId: recipeIngredients.recipeId,
-      quantity: recipeIngredients.baseUnitAmount,
-      averageUnitCost: recipeIngredientUnitCost,
-    })
-    .from(recipeIngredients)
-    .leftJoin(
-      inventoryItems,
-      eq(inventoryItems.id, recipeIngredients.inventoryItemId),
-    )
-    .leftJoin(
-      generalPrices,
-      eq(generalPrices.id, recipeIngredients.generalPriceId),
-    )
-    .where(eq(recipeIngredients.shopId, data.shopId));
-  const byRecipe = new Map<string, typeof ingredientRows>();
-  for (const row of ingredientRows) {
-    byRecipe.set(row.recipeId, [...(byRecipe.get(row.recipeId) ?? []), row]);
-  }
-
-  const priced = matched.map((row) => {
-    const breakdown = calculateUnitCost({
-      ingredients: (byRecipe.get(row.recipe.id) ?? []).map((i) => ({
-        quantity: i.quantity,
-        averageUnitCost: i.averageUnitCost,
-      })),
-      prepTimeMinutes: row.recipe.prepTimeMinutes,
-      hourlyLaborCost: shop?.hourlyLaborCost ?? '0',
-      yieldQuantity: row.recipe.yieldQuantity,
-    });
-    if (!breakdown.costComplete)
-      throw new Error(
-        `Recipe ${row.recipe.name} has incomplete ingredient costs`,
-      );
-    const { retailPrice } = calculateRetailPrice(
-      breakdown.unitCost,
-      shop?.targetProfitMargin ?? '0',
-      row.recipe.targetMarginPct,
-    );
-    return {
-      recipeId: row.recipe.id,
-      // Snapshotted with the line: order history must survive renames (N-107).
-      name: row.recipe.name,
-      quantity: row.quantity,
-      unitCost: breakdown.unitCost,
-      unitPrice: row.unitPrice ?? retailPrice,
-    };
-  });
-
-  await deps.db.transaction(async (tx) => {
-    await tx.delete(orderItems).where(eq(orderItems.orderId, order.id));
-    await tx.insert(orderItems).values(
-      priced.map((row) => ({
-        shopId: data.shopId,
-        orderId: order.id,
-        recipeId: row.recipeId,
-        recipeName: row.name,
-        quantity: qty(row.quantity),
-        unitCost: money(row.unitCost),
-        unitPrice: money(row.unitPrice),
-      })),
-    );
-
-    const totalCost = priced.reduce(
-      (sum, row) => sum + row.quantity * row.unitCost,
-      0,
-    );
-    const subtotal = priced.reduce(
-      (sum, row) => sum + row.quantity * row.unitPrice,
-      0,
-    );
-
-    await tx
-      .update(orders)
-      .set({
-        // Extraction text is written only while it carries no HTML (issue
-        // #116): an image can feed the model markup, and the field it would
-        // land in is rendered to every shop member. Unsafe values leave the
-        // order exactly as it was.
-        ...(extraction.customerName &&
-        !order.customerName &&
-        isHtmlSafe(extraction.customerName)
-          ? { customerName: extraction.customerName }
-          : {}),
-        ...(extraction.destinationAddress &&
-        !order.destinationAddress &&
-        isHtmlSafe(extraction.destinationAddress)
-          ? { destinationAddress: extraction.destinationAddress }
-          : {}),
-        totalCost: money(totalCost),
-        totalAmount: money(subtotal + toNumber(order.deliveryFee)),
-        profitSnapshot: null,
-      })
-      .where(eq(orders.id, order.id));
-  });
-
-  committedLog(
-    deps,
-    jobLogger,
-    { orderId: order.id, lines: priced.length },
-    'order auto-filled',
-  );
-}
 export async function recordTerminalFailure(
   deps: WorkerDeps,
   data: MediaJobData,
@@ -626,31 +456,19 @@ export async function recordTerminalFailure(
   const isTimeout =
     error instanceof Error && error.message.includes('deadline exceeded');
   try {
-    if (data.quotaLeaseToken && data.uploadId) {
+    if (data.uploadId) {
       const token = data.quotaLeaseToken;
+      if (!token) return;
       await deps.db.transaction(async (tx) => {
         const upload = await lockGroupedUpload(tx, data);
         if (!upload?.queuedAt || !(await matchesUploadHold(tx, upload, token, expiredBefore))) return;
         const source = upload.sources[0];
         if (!source) throw new Error('Upload has no sources');
-        await writeTerminalFailure(tx, { ...data, kind: upload.kind }, source.storagePath, message, isTimeout);
+        await writeTerminalFailure(tx, data, source.storagePath, message, isTimeout);
         await releaseUploadHold(tx, upload, token);
         await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, upload.id));
       });
       return;
-    }
-    if (data.uploadId) {
-      const [upload] = await deps.db
-        .select({ processedAt: mediaUploads.processedAt })
-        .from(mediaUploads)
-        .where(
-          and(
-            eq(mediaUploads.id, data.uploadId),
-            eq(mediaUploads.shopId, data.shopId),
-          ),
-        )
-        .limit(1);
-      if (!upload || upload.processedAt) return;
     }
     await writeTerminalFailure(deps.db, data, storagePath, message, isTimeout);
   } catch (updateError) {
@@ -736,15 +554,10 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
       ),
     )
     .limit(1);
-  if (!association || association.processedAt) return;
-  const documentTable =
-    association.kind === 'receipt'
-      ? receipts
-      : association.kind === 'order'
-        ? orders
-        : recipes;
-  const documentId =
-    association.receiptId ?? association.recipeId ?? association.orderId;
+  if (!association || association.processedAt || association.kind !== data.kind) return;
+  const isReceipt = data.kind === 'receipt';
+  const documentTable = isReceipt ? receipts : recipes;
+  const documentId = isReceipt ? association.receiptId : association.recipeId;
   if (!documentId) throw new Error('Upload has no associated document');
   // Deletion and processing share document -> upload lock order.
   const [document] = await tx
@@ -771,10 +584,8 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
     .limit(1)
     .for('update');
   if (!upload || upload.processedAt) return;
-  if (
-    (upload.receiptId ?? upload.recipeId ?? upload.orderId) !== documentId ||
-    upload.kind !== association.kind
-  ) {
+  const currentDocumentId = isReceipt ? upload.receiptId : upload.recipeId;
+  if (currentDocumentId !== documentId || upload.kind !== data.kind) {
     throw new Error('Upload document association changed during processing');
   }
   return upload;
@@ -806,12 +617,10 @@ export async function processGroup(
       },
       {
         ...data,
-        kind: upload.kind,
         sources: upload.sources,
         storagePath: first.storagePath,
         contentType: first.contentType,
         originalFilename: first.originalFilename,
-        orderId: upload.orderId ?? undefined,
       },
     );
     const createPreview = deps.createSourcePreview;
@@ -832,9 +641,7 @@ export async function processGroup(
         )
       : upload.sources;
     const processedAt = new Date();
-    if (upload.kind !== 'order') {
-      await settleUploadUsage(tx, upload.shopId, upload.kind === 'receipt' ? 'receipt' : 'recipe', upload.id, processedAt);
-    }
+    await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
     await tx
       .update(mediaUploads)
       .set({ processedAt, sources })

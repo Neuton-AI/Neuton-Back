@@ -14,7 +14,7 @@ const purchase = 'txn_00000000000000000000000051';
 const renewal = 'txn_00000000000000000000000052';
 const apiKey = 'pdl_live_apikey_fixture';
 Object.assign(process.env, {
-  APP_ORIGIN: origin, BILLING_QUOTAS_ENABLED: 'true',
+  APP_ORIGIN: origin,
   PADDLE_LIVE_API_KEY: apiKey, PADDLE_LIVE_TEAM_PRICE_ID: team, PADDLE_LIVE_SOLO_PRICE_ID: solo,
 });
 

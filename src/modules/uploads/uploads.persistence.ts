@@ -38,14 +38,12 @@ export class UploadsPersistence {
     const shopId = actor.shop.id;
     const canViewReceipts = hasShopPermission(actor.role, 'receipts.view');
     const canViewRecipes = hasShopPermission(actor.role, 'recipes.view');
-    const canViewOrders = hasShopPermission(actor.role, 'orders.view');
     const [upload] = await this.services.db.select({ id: mediaUploads.id }).from(mediaUploads)
       .where(and(
         eq(mediaUploads.shopId, shopId),
         or(
           canViewReceipts ? uploadDocumentBinding.receipt : undefined,
           canViewRecipes ? uploadDocumentBinding.recipe : undefined,
-          canViewOrders ? uploadDocumentBinding.order : undefined,
           sql`false`,
         ),
         sql`(${mediaUploads.sources} @> ${JSON.stringify([{ storagePath: path }])}::jsonb

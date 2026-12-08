@@ -8,7 +8,7 @@ import * as schema from '../src/db/schema/index.js';
 import { getDatabaseErrorCode } from '../src/lib/dbErrors.js';
 import { cancelProcessingOrder } from '../src/modules/orders/order-cancellation.persistence.js';
 
-test('cancellation retains orders with receipts or production and cleans owned files on hard delete', {
+test('cancellation keeps paid or produced orders and does not schedule object deletion', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const connection = postgres(testDatabaseUrl!);
@@ -19,23 +19,18 @@ test('cancellation retains orders with receipts or production and cleans owned f
   const recipe = randomUUID();
   const line = randomUUID();
   const userId = randomUUID();
-  const ownPath = `${shopId}/orders/own.jpg`;
-  const sharedPath = `${shopId}/orders/shared.jpg`;
-  const source = (storagePath: string) => ({ sourceId: randomUUID(), storagePath, contentType: 'image/jpeg', originalFilename: null, byteSize: 42 });
   const cancel = (orderId: string, madeItems: boolean, stockItems: { orderItemId: string; quantity: number }[] = []) =>
-    database.transaction(tx => cancelProcessingOrder(tx, { shopId, userId, traceId: 'test', orderId }, { madeItems, stockItems }));
+    database.transaction(tx => cancelProcessingOrder(tx, { shopId, userId, orderId }, { madeItems, stockItems }));
   try {
     await connection`INSERT INTO shops (id, name, slug, last_order_number) VALUES (${shopId}, 'Cancellation', ${shopId}, 4)`;
     await connection`INSERT INTO users (id, email) VALUES (${userId}, ${`${userId}@example.test`})`;
-    await database.insert(schema.orders).values(orderIds.map((id, index) => ({ id, shopId, orderNumber: index + 1, totalAmount: '200.00' })));
+    await database.insert(schema.orders).values(orderIds.map((id, index) => ({
+      id, shopId, orderNumber: index + 1, totalAmount: '200.00', profitSnapshot: '200.00',
+    })));
     await database.insert(schema.recipes).values({ id: recipe, shopId, name: 'Cake renamed', isActive: false });
     await database.insert(schema.orderItems).values({ id: line, shopId, orderId: made, recipeId: recipe,
       quantity: '3.500', unitCost: '12.34', recipeName: 'Original cake', costComplete: false });
     await database.insert(schema.orderPayments).values({ orderId: paid, kind: 'deposit', amount: '50.00', occurredAt: new Date() });
-    await database.insert(schema.mediaUploads).values([
-      { shopId, orderId: unpaid, kind: 'order', sources: [source(ownPath), source(sharedPath), source('https://example.test/external.jpg')] },
-      { shopId, orderId: paid, kind: 'order', sources: [source(sharedPath)] },
-    ]);
     await assert.rejects(cancel(unpaid, true, [{ orderItemId: line, quantity: 1 }]), { statusCode: 400 });
     await assert.rejects(cancel(made, true, [{ orderItemId: line, quantity: 4 }]), { statusCode: 400 });
     await assert.rejects(cancel(made, true, [{ orderItemId: line, quantity: 1.5 }]), { statusCode: 400 });
@@ -45,7 +40,7 @@ test('cancellation retains orders with receipts or production and cleans owned f
       // Force the real stock insert to fail after the cancellation update.
       await tx.insert(schema.finishedStock).values({ shopId, recipeId: recipe, sourceOrderItemId: line,
         quantityAdded: 1, quantityRemaining: 1, unitCost: '12.34' });
-      return cancelProcessingOrder(tx, { shopId, userId, traceId: 'test', orderId: made }, {
+      return cancelProcessingOrder(tx, { shopId, userId, orderId: made }, {
         madeItems: true, stockItems: [{ orderItemId: line, quantity: 3 }],
       });
     }), error => getDatabaseErrorCode(error) === '23505');
@@ -69,8 +64,7 @@ test('cancellation retains orders with receipts or production and cleans owned f
     const stock = await connection`SELECT recipe_id, quantity_added, quantity_remaining, unit_cost, cost_complete FROM finished_stock WHERE shop_id = ${shopId}`;
     assert.deepEqual([...stock], [{ recipe_id: recipe, quantity_added: 3, quantity_remaining: 3, unit_cost: '12.34', cost_complete: false }]);
     const stored = await connection`SELECT storage_path FROM storage_object_deletions WHERE shop_id = ${shopId} ORDER BY storage_path`;
-    assert.deepEqual(stored.map(row => row.storage_path), [ownPath, `${ownPath}.preview-v1.webp`]);
-    assert.equal((await connection`SELECT id FROM media_uploads WHERE order_id = ${paid}`).length, 1);
+    assert.equal(stored.length, 0);
     assert.equal((await connection`SELECT id FROM order_payments WHERE order_id = ${paid}`).length, 1);
   } finally {
     await connection`DELETE FROM finished_stock WHERE shop_id = ${shopId}`;

@@ -4,7 +4,7 @@ import test from 'node:test';
 import request from 'supertest';
 import type { Database } from '../src/db/client.js';
 import type { Category, InventoryItem, Recipe } from '../src/db/schema/catalog.js';
-import { FakeDb } from './support/fakeDb.js';
+import { availableRecipeQuota, FakeDb } from './support/fakeDb.js';
 import { buildNestCatalogApp, SHOP_ID } from './support/nestCatalogApp.js';
 import { buildCatalogApp } from './support/catalogApp.js';
 
@@ -180,7 +180,7 @@ test('category creation validates input, enforces roles, and maps the committed 
 
 test('recipe creation stays pending, preserves supplied ingredient values, and checks roles and owned links', async () => {
   const created = { ...recipe, status: 'pending', categoryId: null };
-  const database = new FakeDb({ 'insert:recipes': [[created]], 'insert:recipeIngredients': [[]] });
+  const database = new FakeDb({ ...availableRecipeQuota, 'insert:recipes': [[created]], 'insert:recipeIngredients': [[]] });
   const nest = await buildNestCatalogApp(database as unknown as Database);
   const memberDb = new FakeDb();
   const member = await buildNestCatalogApp(memberDb as unknown as Database, 'member');

@@ -27,6 +27,10 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
   let app: Awaited<ReturnType<typeof buildNestCatalogApp>> | undefined;
   try {
     await connection.unsafe(`CREATE SCHEMA ${namespace};
+      CREATE TABLE ${namespace}.shops (LIKE public.shops INCLUDING ALL);
+      CREATE TABLE ${namespace}.shop_billing (LIKE public.shop_billing INCLUDING ALL);
+      CREATE TABLE ${namespace}.receipt_usage_periods (LIKE public.receipt_usage_periods INCLUDING ALL);
+      CREATE TABLE ${namespace}.document_usage (LIKE public.document_usage INCLUDING ALL);
       CREATE TABLE ${namespace}.categories (LIKE public.categories INCLUDING ALL);
       CREATE TABLE ${namespace}.inventory_items (LIKE public.inventory_items INCLUDING ALL);
       CREATE TABLE ${namespace}.recipes (LIKE public.recipes INCLUDING ALL);
@@ -41,6 +45,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       ALTER TABLE ${namespace}.recipe_ingredients ADD FOREIGN KEY (recipe_id) REFERENCES ${namespace}.recipes(id) ON DELETE CASCADE;
       ALTER TABLE ${namespace}.media_uploads ADD FOREIGN KEY (recipe_id) REFERENCES ${namespace}.recipes(id) ON DELETE CASCADE;`);
     const foreignShop = randomUUID();
+    await connection`INSERT INTO shops(id,name,slug) VALUES (${SHOP_ID},'Catalog shop',${SHOP_ID})`;
     await connection`INSERT INTO categories(shop_id,name) VALUES
       (${SHOP_ID},'Zulu'),(${foreignShop},'Foreign'),(${SHOP_ID},'Alpha')`;
     await connection`INSERT INTO inventory_items
@@ -183,8 +188,10 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     }
 
     const orderId = randomUUID();
-    await connection`INSERT INTO orders (id,shop_id,order_number,status) VALUES (${orderId},${SHOP_ID},1,'delivered')`;
-    await connection`INSERT INTO order_items (shop_id,order_id,recipe_id,recipe_name,unit_price) VALUES (${SHOP_ID},${orderId},${verifiedId},'Original sales name',19)`;
+    await connection`INSERT INTO orders (id,shop_id,order_number,status,profit_snapshot)
+      VALUES (${orderId},${SHOP_ID},1,'delivered',0)`;
+    await connection`INSERT INTO order_items (shop_id,order_id,recipe_id,recipe_name,unit_price,cost_complete)
+      VALUES (${SHOP_ID},${orderId},${verifiedId},'Original sales name',19,false)`;
     const admin = await buildNestCatalogApp(database, 'admin');
     try {
       const api = request(admin.app.getHttpServer());

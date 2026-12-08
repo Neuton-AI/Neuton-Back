@@ -146,7 +146,7 @@ test('a cancelled order keeps its number and it is never handed out again', { sk
     assert.equal(issued.orderNumber, 1);
 
     const cancel = (orderId: string, madeItems: boolean) => db.transaction(tx => cancelProcessingOrder(tx,
-      { shopId: SHOP_ID, userId: USER_ID, traceId: 'numbering-test', orderId }, { madeItems, stockItems: [] }));
+      { shopId: SHOP_ID, userId: USER_ID, orderId }, { madeItems, stockItems: [] }));
     assert.equal(await cancel(issued.id, true), 'cancelled');
 
     const [voided] = await db

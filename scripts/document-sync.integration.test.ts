@@ -51,7 +51,8 @@ test(
           payload: { documents: [] },
         });
       await db.execute(sql`insert into shops(id,name,slug) values (${foreignShopId}::uuid,'Foreign shop',${foreignShopId})`);
-      await db.execute(sql`insert into orders(id,shop_id,order_number) values (${foreignDocuments[0].id}::uuid,${foreignShopId}::uuid,1)`);
+      await db.execute(sql`insert into orders(id,shop_id,order_number,profit_snapshot)
+        values (${foreignDocuments[0].id}::uuid,${foreignShopId}::uuid,1,0)`);
       await db.execute(sql`insert into receipts(id,shop_id,storage_path) values
         (${foreignDocuments[1].id}::uuid,${foreignShopId}::uuid,${`${foreignShopId}/fixture.jpg`})`);
       await db.execute(sql`insert into recipes(id,shop_id,name) values (${foreignDocuments[2].id}::uuid,${foreignShopId}::uuid,'Foreign recipe')`);

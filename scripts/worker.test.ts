@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type {
-  OrderExtraction,
   ReceiptExtraction,
   RecipeExtraction,
 } from '../src/lib/gemini.js';
@@ -12,14 +11,14 @@ import type { MediaJobData } from '../src/lib/queue.js';
 import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
 import {
   findOrCreateInventoryItem,
-  processOrderDocument,
   processRecipe,
   processReceipt,
+  recordFinalJobFailure,
   recordTerminalFailure,
   runJob,
   type WorkerDeps,
 } from '../src/worker.js';
-import { FakeDb, type FakeResponses } from './support/fakeDb.js';
+import { availableRecipeQuota, FakeDb, type FakeResponses } from './support/fakeDb.js';
 
 const SHOP_ID = '11111111-1111-1111-1111-111111111111';
 const STORAGE_PATH = `${SHOP_ID}/receipts/abc123.jpg`;
@@ -27,7 +26,6 @@ const STORAGE_PATH = `${SHOP_ID}/receipts/abc123.jpg`;
 interface ExtractionStubs {
   receipt?: ReceiptExtraction | null;
   recipe?: RecipeExtraction | null;
-  order?: OrderExtraction | null;
 }
 
 interface Harness {
@@ -44,7 +42,7 @@ const DEFAULT_SHOP = { hourlyLaborCost: '0', targetProfitMargin: '0.00', country
 /**
  * Every handler now starts by confirming the shop still exists: a shop deleted
  * while its document is queued must stop the work. The handlers read the shop
- * once or twice (orders read it a third time while pricing), so pad whatever a
+ * once or twice, so pad whatever a
  * test scripted with its last row instead of consuming the queue empty.
  */
 function shopResponses(responses: FakeResponses = {}): FakeResponses {
@@ -64,7 +62,7 @@ function harness(options: {
   extractions?: ExtractionStubs;
   data?: Partial<MediaJobData>;
 } = {}): Harness {
-  const db = new FakeDb(shopResponses(options.responses));
+  const db = new FakeDb({ ...availableRecipeQuota, ...shopResponses(options.responses) });
   const extracted: Harness['extracted'] = [];
   const jobData: MediaJobData = {
     shopId: SHOP_ID,
@@ -91,10 +89,6 @@ function harness(options: {
     extractRecipe: async (input) => {
       record(input.mimeType, input.data);
       return options.extractions?.recipe ?? null;
-    },
-    extractOrder: async (input) => {
-      record(input.mimeType, input.data);
-      return options.extractions?.order ?? null;
     },
   };
 
@@ -771,216 +765,6 @@ test('recipe: retrying over an existing row clears a stale failure and resolves 
 });
 
 // ---------------------------------------------------------------------------
-// processOrderDocument
-// ---------------------------------------------------------------------------
-
-const ORDER = {
-  id: 'order-1',
-  status: 'processing',
-  shopId: SHOP_ID,
-  customerName: null,
-  destinationAddress: null,
-  deliveryFee: '5.00',
-  totalCost: '0.00',
-  totalAmount: '0.00',
-};
-
-const CATALOG_RECIPE = {
-  id: 'rec-1',
-  name: 'Focaccia',
-  prepTimeMinutes: 0,
-  yieldQuantity: '1.000',
-  targetMarginPct: null,
-};
-
-test('order: prices matched lines from the catalog and folds in the delivery fee', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: {
-      'select:orders': [[{ ...ORDER, profitSnapshot: '999.00' }]],
-      'select:recipes': [[{ ...CATALOG_RECIPE }]],
-      'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '50.00' }]],
-      'select:recipeIngredients': [[{ recipeId: 'rec-1', quantity: '2.000', averageUnitCost: '3.0000' }]],
-      'insert:orderItems': [[]],
-    },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: {
-      order: {
-        customerName: 'Dana',
-        destinationAddress: '12 Hayarkon',
-        items: [{ name: ' focaccia ', quantity: 2, unitPrice: null }],
-      },
-    },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  const lines = db.onlyCallTo('insert', 'orderItems').values as Array<Record<string, unknown>>;
-  assert.deepEqual(lines, [
-    // `recipeName` rides along with the line so renames never rewrite this
-    // order (N-107).
-    { shopId: SHOP_ID, orderId: 'order-1', recipeId: 'rec-1', recipeName: 'Focaccia', quantity: '2.000', unitCost: '6.00', unitPrice: '9.00' },
-  ]);
-
-  const patch = db.onlyCallTo('update', 'orders').set as Record<string, unknown>;
-  assert.equal(patch.totalCost, '12.00');
-  assert.equal(patch.totalAmount, '23.00');
-  assert.equal(patch.profitSnapshot, null, 'replaced financial lines cannot keep the prior profit snapshot');
-  assert.equal(patch.customerName, 'Dana');
-  assert.equal(patch.destinationAddress, '12 Hayarkon');
-});
-
-test('order: a stated unit price overrides the derived retail price', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: {
-      'select:orders': [[{ ...ORDER }]],
-      'select:recipes': [[{ ...CATALOG_RECIPE }]],
-      'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '50.00' }]],
-      'select:recipeIngredients': [[{ recipeId: 'rec-1', quantity: '200', averageUnitCost: '0.01' }]],
-      'insert:orderItems': [[]],
-    },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Focaccia', quantity: 1, unitPrice: 20 }] } },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  const lines = db.onlyCallTo('insert', 'orderItems').values as Array<Record<string, unknown>>;
-  assert.equal(lines[0]?.unitPrice, '20.00');
-  const patch = db.onlyCallTo('update', 'orders').set as Record<string, unknown>;
-  assert.equal(patch.totalAmount, '25.00');
-});
-
-test('order: an existing customer name is never overwritten by the model', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: {
-      'select:orders': [[{ ...ORDER, customerName: 'Already Known', destinationAddress: 'Kept' }]],
-      'select:recipes': [[{ ...CATALOG_RECIPE }]],
-      'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '50.00' }]],
-      'select:recipeIngredients': [[{ recipeId: 'rec-1', quantity: '200', averageUnitCost: '0.01' }]],
-      'insert:orderItems': [[]],
-    },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: {
-      order: { customerName: 'Dana', destinationAddress: 'New address', items: [{ name: 'Focaccia', quantity: 1, unitPrice: null }] },
-    },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  const patch = db.onlyCallTo('update', 'orders').set as Record<string, unknown>;
-  assert.equal('customerName' in patch, false);
-  assert.equal('destinationAddress' in patch, false);
-});
-
-test('order: extracted text carrying HTML is never written (#116)', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: {
-      'select:orders': [[{ ...ORDER }]],
-      'select:recipes': [[{ ...CATALOG_RECIPE }]],
-      'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '50.00' }]],
-      'select:recipeIngredients': [[{ recipeId: 'rec-1', quantity: '200', averageUnitCost: '0.01' }]],
-      'insert:orderItems': [[]],
-    },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: {
-      // A customer order sheet can be an outsider's document, and the model
-      // echoes what it reads: markup in the image must not land in a column
-      // every shop member renders.
-      order: {
-        customerName: '<script>alert(1)</script>',
-        destinationAddress: '<svg onload=alert(3)>',
-        items: [{ name: 'Focaccia', quantity: 1, unitPrice: null }],
-      },
-    },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  const patch = db.onlyCallTo('update', 'orders').set as Record<string, unknown>;
-  assert.equal('customerName' in patch, false, 'unsafe name leaves the order untouched');
-  assert.equal('destinationAddress' in patch, false, 'unsafe address leaves the order untouched');
-});
-
-test('order: a missing quantity is sold as one', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: {
-      'select:orders': [[{ ...ORDER }]],
-      'select:recipes': [[{ ...CATALOG_RECIPE }]],
-      'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '50.00' }]],
-      'select:recipeIngredients': [[{ recipeId: 'rec-1', quantity: '200', averageUnitCost: '0.01' }]],
-      'insert:orderItems': [[]],
-    },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Focaccia', quantity: 0, unitPrice: null }] } },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  const lines = db.onlyCallTo('insert', 'orderItems').values as Array<Record<string, unknown>>;
-  assert.equal(lines[0]?.quantity, '1.000');
-});
-
-test('order: a document with no target order writes nothing', async () => {
-  const { db, deps, job, jobData } = harness({
-    data: { kind: 'order' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Focaccia', quantity: 1, unitPrice: null }] } },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  // The handler still confirms the shop exists, but a document with no target
-  // order must not read or write any order row.
-  assert.equal(db.callsTo('select', 'orders').length, 0);
-  assert.equal(db.calls.filter((call) => call.op !== 'select').length, 0);
-});
-
-test('order: an unknown order is a no-op, not a crash', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: { 'select:orders': [[]] },
-    data: { kind: 'order', orderId: 'order-missing' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Focaccia', quantity: 1, unitPrice: null }] } },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  assert.equal(db.callsTo('select', 'orders').length, 1);
-  assert.equal(db.transactionCount, 0);
-});
-
-test('order: lines that match no recipe leave the order untouched', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: { 'select:orders': [[{ ...ORDER }]], 'select:recipes': [[]] },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Mystery', quantity: 1, unitPrice: null }] } },
-  });
-
-  await processOrderDocument(deps, jobData, job);
-
-  assert.equal(db.transactionCount, 0);
-  assert.equal(db.callsTo('insert', 'orderItems').length, 0);
-});
-
-test('order: an empty or unusable extraction fails the job', async () => {
-  const empty = harness({
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [] } },
-  });
-  await assert.rejects(
-    () => processOrderDocument(empty.deps, empty.jobData, empty.job),
-    /Gemini returned no parsable order extraction/,
-  );
-
-  const nulled = harness({
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: null },
-  });
-  await assert.rejects(
-    () => processOrderDocument(nulled.deps, nulled.jobData, nulled.job),
-    /Gemini returned no parsable order extraction/,
-  );
-});
-
-// ---------------------------------------------------------------------------
 // recordTerminalFailure
 // ---------------------------------------------------------------------------
 
@@ -1026,14 +810,6 @@ test('terminal failure: the recipe failure reason is capped so it always fits th
   assert.match(stored, /\.\.\.$/);
 });
 
-test('terminal failure: an order job still touches no row (orders have no status workflow)', async () => {
-  const { db, deps, jobData } = harness({ data: { kind: 'order' } });
-
-  await recordTerminalFailure(deps, jobData, new Error('boom'));
-
-  assert.equal(db.calls.length, 0);
-});
-
 test('terminal failure: a failing update is swallowed so the job still reports its own error', async () => {
   const { db, deps, jobData } = harness();
   db.failOn('update', 'receipts', new Error('connection reset'));
@@ -1051,26 +827,37 @@ function groupedHarness(options: Parameters<typeof harness>[0] = {}): Harness {
   const h = harness(options);
   const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   h.jobData.uploadId = id;
-  const documentId = h.jobData.orderId ?? 'document-1';
+  const documentId = 'document-1';
+  const isReceipt = h.jobData.kind === 'receipt';
   const upload = { id, shopId: SHOP_ID, kind: h.jobData.kind, queuedAt: new Date(), processedAt: null,
-    receiptId: h.jobData.kind === 'receipt' ? documentId : null,
-    recipeId: !['receipt','order'].includes(h.jobData.kind) ? documentId : null,
-    orderId: h.jobData.kind === 'order' ? documentId : null,
+    receiptId: isReceipt ? documentId : null,
+    recipeId: isReceipt ? null : documentId,
     sources: [{sourceId:id,storagePath:STORAGE_PATH,contentType:'image/jpeg',byteSize:2,originalFilename:'receipt.jpg'}] };
-  h.db.prepend('select','mediaUploads',[upload]).prepend('select','mediaUploads',[upload]).prepend('select','mediaUploads',[upload]);
-  h.db.prepend('select', h.jobData.kind === 'receipt' ? 'receipts' : h.jobData.kind === 'order' ? 'orders' : 'recipes', [{id:documentId}]);
+  for (let read = 0; read < 4; read++) h.db.prepend('select', 'mediaUploads', [upload]);
+  const documentTable = isReceipt ? 'receipts' : 'recipes';
+  h.db.prepend('select', documentTable, [{ id: documentId }]);
+  const token = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const hold = { id, leaseToken: token, leaseUntil: new Date(Date.now() + 60_000) };
+  h.jobData.quotaLeaseToken = token;
+  h.db.prepend('select', 'documentUsage', [hold]).prepend('select', 'documentUsage', [hold]);
+  h.db.prepend('update', 'documentUsage', [{ id }]);
   return h;
 }
-test('runJob: routes every media kind to its handler', async () => {
-  const orderRun = groupedHarness({
-    responses: { 'select:orders': [[{ ...ORDER }]], 'select:recipes': [[]] },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Focaccia', quantity: 1, unitPrice: null }] } },
-  });
-  await runJob(orderRun.jobData, orderRun.job, orderRun.deps);
-  assert.equal(orderRun.db.callsTo('select', 'recipes').length, 1, 'order documents read the catalog');
-  assert.equal(orderRun.db.callsTo('insert', 'orderItems').length, 0, 'an unmatched catalog writes no lines');
+test('runJob: retired order payloads stop before storage, extraction and failure settlement', async () => {
+  const { db, deps, extracted, job, jobData } = harness();
+  const retired = { ...jobData, kind: 'order', orderId: 'order-1', uploadId: 'retired-upload' };
+  deps.getObjectBytes = async () => assert.fail('retired payload must not read storage');
+  job.getState = async () => assert.fail('retired payload must not enter failure settlement');
+  const expected = { name: 'UnrecoverableError', message: 'Order document processing has been retired' };
 
+  await assert.rejects(() => runJob(retired, job, deps), expected);
+  await assert.rejects(() => runJob({ ...retired, uploadId: undefined }, job, deps), expected);
+  await recordFinalJobFailure(deps, { data: retired, getState: job.getState }, new UnrecoverableError(expected.message));
+  assert.deepEqual(db.calls, []);
+  assert.deepEqual(extracted, []);
+});
+
+test('runJob: routes supported media kinds to their handlers', async () => {
   // `product` shares the recipe pipeline.
   const productRun = groupedHarness({
     responses: { 'insert:recipes': [[{ id: 'rec-1', name: 'Bread' }]] },
@@ -1093,8 +880,7 @@ test('runJob: routes every media kind to its handler', async () => {
 
 test('runJob: an unknown kind is rejected', async () => {
   const { deps, job, jobData } = groupedHarness();
-  // The kind is deliberately off-union: the route must reject it at runtime.
-  const bogus = { ...jobData, kind: 'invoice' } as unknown as MediaJobData;
+  const bogus = { ...jobData, kind: 'invoice' };
 
   await assert.rejects(() => runJob(bogus, job, deps), /Unsupported job kind: invoice/);
 });
@@ -1103,6 +889,7 @@ test('runJob: a permanent upstream failure stops retrying and records the receip
   const error = Object.assign(new Error('quota'), { status: 402 });
   const { db, deps, job, jobData } = groupedHarness();
   deps.extractReceipt = async () => {
+    db.prepend('select', 'receipts', [{ id: 'document-1' }]);
     throw error;
   };
 
@@ -1147,6 +934,7 @@ test('runJob: a model-not-found 404 advances to the next model instead of killin
 test('runJob: a permanent failure on a recipe job records failure on the recipe row', async () => {
     const { db, deps, job, jobData } = groupedHarness({ data: { kind: 'recipe' } });
     deps.extractRecipe = async () => {
+      db.prepend('select', 'recipes', [{ id: 'document-1' }]);
       throw Object.assign(new Error('unauthorized'), { status: 401 });
     };
 
@@ -1190,55 +978,5 @@ test('recipe: both save paths preserve repeated linked lines before verification
     assert.equal(db.callsTo('update', 'inventoryItems').length, 0);
     const recipeWrite = existing ? db.callsTo('update', 'recipes').at(-1)?.set : db.onlyCallTo('insert', 'recipes').values as Record<string, unknown>;
     assert.equal(recipeWrite?.status, 'unverified');
-  }
-});
-
-test('order: unresolved ingredient aborts before replacing historical snapshots', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: {
-      'select:orders': [[{ ...ORDER, totalCost: '42.00' }]],
-      'select:recipes': [[{ ...CATALOG_RECIPE }]],
-      'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '50.00' }]],
-      'select:recipeIngredients': [[{ recipeId: 'rec-1', quantity: '200', averageUnitCost: null }]],
-    },
-    data: { kind: 'order', orderId: 'order-1' },
-    extractions: { order: { customerName: null, destinationAddress: null, items: [{ name: 'Focaccia', quantity: 1, unitPrice: 20 }] } },
-  });
-  await assert.rejects(() => processOrderDocument(deps, jobData, job), /incomplete ingredient costs/);
-  assert.equal(db.callsTo('delete', 'orderItems').length, 0);
-  assert.equal(db.callsTo('insert', 'orderItems').length, 0);
-  assert.equal(db.callsTo('update', 'orders').length, 0);
-});
-
-test('late order extraction cannot replace approved or cancelled snapshots', async () => {
-  for (const status of ['delivered', 'cancelled']) {
-    const h = harness({
-      responses: {
-        'select:orders': [[{ ...ORDER, status }]],
-        'select:recipes': [[{ ...CATALOG_RECIPE }]],
-        'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '50' }]],
-        'select:recipeIngredients': [
-          [
-            {
-              recipeId: CATALOG_RECIPE.id,
-              quantity: '1',
-              averageUnitCost: '1',
-            },
-          ],
-        ],
-      },
-      data: { kind: 'order', orderId: ORDER.id },
-      extractions: {
-        order: {
-          customerName: 'Model',
-          destinationAddress: null,
-          items: [{ name: 'Focaccia', quantity: 1, unitPrice: 1 }],
-        },
-      },
-    });
-    await processOrderDocument(h.deps, h.jobData, h.job);
-    assert.equal(h.db.callsTo('delete', 'orderItems').length, 0);
-    assert.equal(h.db.callsTo('insert', 'orderItems').length, 0);
-    assert.equal(h.db.callsTo('update', 'orders').length, 0);
   }
 });

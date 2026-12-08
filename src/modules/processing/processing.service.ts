@@ -6,7 +6,6 @@ import type { SourcePreview, UploadSource } from '../../db/schema/uploads.js';
 import {
   extractReceipt,
   extractRecipe,
-  extractOrder,
   type DocumentInput,
 } from '../../lib/gemini.js';
 import { env } from '../../env.js';
@@ -27,7 +26,6 @@ import {
   recipeShop,
   recipeLinks,
   saveRecipe,
-  applyOrderDocument,
   committedLog,
   processGroup,
 } from './processing.persistence.js';
@@ -54,7 +52,6 @@ export interface WorkerDeps {
   getObjectBytes: (key: string) => Promise<Uint8Array>;
   extractReceipt: typeof extractReceipt;
   extractRecipe: typeof extractRecipe;
-  extractOrder: typeof extractOrder;
   searchProductForCountry: typeof searchProductForCountry;
   createSourcePreview?: (source: UploadSource, bytes: Uint8Array) => Promise<SourcePreview>;
 }
@@ -64,7 +61,6 @@ export const defaultWorkerDeps: WorkerDeps = {
   getObjectBytes,
   extractReceipt,
   extractRecipe,
-  extractOrder,
   searchProductForCountry,
   createSourcePreview: async (source, bytes) => {
     const preview = await createDocumentPreview(bytes, source.contentType);
@@ -244,36 +240,6 @@ export async function processRecipe(
   );
 }
 
-export async function processOrderDocument(
-  deps: WorkerDeps,
-  data: MediaJobData,
-  job: ProcessingJob,
-) {
-  const storagePath = data.storagePath;
-  if (!storagePath) {
-    throw new Error('Cannot process order document without storagePath');
-  }
-  if (!(await recipeShop(deps, data.shopId))) return;
-  const jobLogger = workerLogger.child(jobLogContext(data, job));
-  const document = await loadDocumentInput(deps, data);
-  const extraction = await deps.extractOrder(
-    document,
-    jobLogContext(data, job),
-  );
-
-  if (!extraction || extraction.items.length === 0) {
-    throw new Error('Gemini returned no parsable order extraction');
-  }
-
-  if (!data.orderId) {
-    jobLogger.warn('order document uploaded without a target order');
-    return;
-  }
-
-  if (!(await recipeShop(deps, data.shopId))) return;
-  await applyOrderDocument(deps, data, extraction, jobLogger);
-}
-
 /**
  * Records the terminal failure on the receipt/recipe row. Without this the UI polls
  * `/receipts/:id/status` or `/recipes/:id` forever on "processing" with no error to show.
@@ -308,8 +274,6 @@ export class DocumentProcessingService {
       case 'recipe':
       case 'product':
         return processRecipe(this.deps, data, job);
-      case 'order':
-        return processOrderDocument(this.deps, data, job);
       default:
         throw new Error('Unsupported document kind');
     }

@@ -18,8 +18,8 @@ test('payment migration leaves preexisting orders untouched with empty histories
       await tx`CREATE SCHEMA ${tx(schemaName)}`;
       await tx`SET LOCAL search_path TO ${tx(schemaName)}, public`;
       await tx`CREATE TABLE orders (LIKE public.orders INCLUDING ALL)`;
-      const [before] = await tx`INSERT INTO orders (id, shop_id, order_number, status, total_amount)
-        VALUES (${orderId}, ${randomUUID()}, 1, 'delivered', 19.37) RETURNING *`;
+      const [before] = await tx`INSERT INTO orders (id, shop_id, order_number, status, total_amount, profit_snapshot)
+        VALUES (${orderId}, ${randomUUID()}, 1, 'delivered', 19.37, 19.37) RETURNING *`;
       const migration = readFileSync(new URL('../drizzle/0042_order_payments.sql', import.meta.url), 'utf8');
       await tx.unsafe(migration);
       const [after] = await tx`SELECT * FROM orders WHERE id = ${orderId}`;
@@ -46,7 +46,8 @@ test('order payment history enforces amount, kind, refund uniqueness, and owners
     await connection`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Payment schema', ${shopId})`;
     shopCreated = true;
     await connection`INSERT INTO users (id, email, password_hash) VALUES (${actorId}, ${`${actorId}@example.test`}, 'unused-fixture-hash')`;
-    await connection`INSERT INTO orders (id, shop_id, order_number, status) VALUES (${orderId}, ${shopId}, 1, 'delivered')`;
+    await connection`INSERT INTO orders (id, shop_id, order_number, status, profit_snapshot)
+      VALUES (${orderId}, ${shopId}, 1, 'delivered', 0)`;
     assert.equal((await connection`SELECT id FROM order_payments WHERE order_id = ${orderId}`).length, 0);
 
     const insert = async (kind: string, amount: string) => connection`

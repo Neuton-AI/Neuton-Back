@@ -113,7 +113,9 @@ test('activation is idempotent and checkout can stop without blocking a missed b
     assert.equal(inventory.filter((row) => row.kind === 'receipt').length, 0);
     assert.deepEqual(firstHolds.map((row) => row.leaseToken).sort(), secondHolds.map((row) => row.leaseToken).sort());
     assert.equal(secondHolds.length, 2);
-    await db.transaction((transaction) => settleUploadUsage(transaction, shopId, 'receipt', receiptUploadId, now));
+    const [legacyReceipt] = await db.select().from(mediaUploads).where(eq(mediaUploads.id, receiptUploadId));
+    await assert.rejects(db.transaction(transaction => settleUploadUsage(transaction, legacyReceipt!, randomUUID(), now)),
+      /Upload reservation could not be settled/);
     assert.equal((await usageRows()).filter((row) => row.kind === 'receipt').length, 0);
 
     assert.equal(checkoutPurchasesEnabled(), false);

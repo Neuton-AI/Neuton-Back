@@ -10,6 +10,7 @@ import { FakeDb } from './support/fakeDb.js';
 import type { MediaJobData } from '../src/lib/queue.js';
 const shopId = '11111111-1111-1111-1111-111111111111',
   id = '22222222-2222-2222-2222-222222222222',
+  quotaLeaseToken = '33333333-3333-4333-8333-333333333333',
   path = `${shopId}/receipts/a.jpg`;
 test('processing success waits for the durable processed marker to commit', async () => {
   const events: string[] = [];
@@ -50,6 +51,8 @@ test('processing success waits for the durable processed marker to commit', asyn
     const db = new FakeDb({
       'select:mediaUploads': [[upload], [upload], [upload], [upload]],
       'select:receipts': [[{ id }], [{ id }], [{ id }], [{ id }]],
+      'select:documentUsage': [[{ leaseToken: quotaLeaseToken, leaseUntil: new Date() }]],
+      'update:documentUsage': [[{ id }]],
       'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '0.00' }],
         [{ hourlyLaborCost: '0', targetProfitMargin: '0.00' }],
         [{ hourlyLaborCost: '0', targetProfitMargin: '0.00' }],
@@ -73,6 +76,7 @@ test('processing success waits for the durable processed marker to commit', asyn
     return new DocumentProcessingService(deps).run(
       {
         uploadId: id,
+        quotaLeaseToken,
         shopId,
         uploadedBy: null,
         kind: 'receipt',

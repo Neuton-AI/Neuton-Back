@@ -35,9 +35,9 @@ test('records versioned deposits and payments once and rejects stale or ineligib
     await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
     await database.insert(schema.shops).values([shop, { id: otherShopId, name: 'Other shop', slug: otherShopId }]);
     await database.insert(schema.orders).values([
-      { id: orderId, shopId, orderNumber: 1, status: 'processing', totalAmount: '200.00' },
-      { id: deliveredId, shopId, orderNumber: 2, status: 'delivered', totalAmount: '200.00' },
-      { id: foreignId, shopId: otherShopId, orderNumber: 1, status: 'processing', totalAmount: '200.00' },
+      { id: orderId, shopId, orderNumber: 1, status: 'processing', totalAmount: '200.00', profitSnapshot: '200.00' },
+      { id: deliveredId, shopId, orderNumber: 2, status: 'delivered', totalAmount: '200.00', profitSnapshot: '200.00' },
+      { id: foreignId, shopId: otherShopId, orderNumber: 1, status: 'processing', totalAmount: '200.00', profitSnapshot: '200.00' },
     ]);
     const initial = await snapshot();
     const base: number = initial.syncVersion;
