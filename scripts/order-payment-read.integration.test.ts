@@ -53,6 +53,8 @@ test('order list, detail, and sync snapshots agree on payment state and preserve
         const payload = response.json();
         const order = payload.order ?? payload.orders.find((row: { id: string }) => row.id === paid);
         assert.ok(order);
+        assert.equal('documentUrl' in order, false);
+        assert.equal('sources' in order, false);
         assert.equal(order.totalAmount, '200.00');
         if (order.items) assert.equal(order.items[0].unitPrice, '190.00');
         if (role === 'owner') {

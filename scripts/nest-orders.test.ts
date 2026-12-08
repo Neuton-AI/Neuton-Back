@@ -43,7 +43,7 @@ test('Nest orders preserves list/detail strings, dates, snapshot names and expli
   const fake = new FakeDb({
     'select:orders': [[{ ...storedOrder, privateColumn: 'secret' }, secondOrder], [{ count: 2 }], [storedOrder]], 'select:orderItems': [[{
           id: RECIPE_ID, recipeId: RECIPE_ID, name: 'Frozen name', quantity: '2.000', unitCost: '2.00', unitPrice: '5.00'
-        }]], 'select:mediaUploads': [[{ sources: [] }]]
+        }]],
   });
   const h = await buildNestOrdersApp('member', fake as never);
   try {
@@ -57,11 +57,15 @@ test('Nest orders preserves list/detail strings, dates, snapshot names and expli
     assert.equal(list.body.orders[0].totalAmount, '15.00');
     assert.equal(list.body.orders[0].orderDate, '2026-01-01T00:00:00.000Z');
     assert.equal('privateColumn' in list.body.orders[0], false);
+    assert.equal('documentUrl' in list.body.orders[0], false);
+    assert.equal('sources' in list.body.orders[0], false);
     const detail = await request(h.app.getHttpServer()).get(`/api/v1/orders/${ORDER_ID}`).set(auth);
     assert.equal(detail.status, 200);
     assert.equal(detail.body.order.items[0].name, 'Frozen name');
     assert.equal('unitCost' in detail.body.order.items[0], false);
     assert.equal(detail.body.order.items[0].unitPrice, '5.00');
+    assert.equal('documentUrl' in detail.body.order, false);
+    assert.equal('sources' in detail.body.order, false);
   }
   finally {
     await h.close();
@@ -97,6 +101,29 @@ test('Nest create uses transactional invoice numbering, projects Admin totals an
     await h.close();
   }
 });
+test('Nest rejects a retired order document field before writing a manual order', async () => {
+  const fake = new FakeDb();
+  const h = await buildNestOrdersApp('owner', fake as never);
+  try {
+    const server = h.app.getHttpServer();
+    for (const documentUrl of [null, 'https://example.test/order.pdf']) {
+      const created = await request(server).post('/api/v1/orders').set(auth).send({
+        customerName: 'Dana', destinationAddress: 'Market Street', documentUrl,
+        items: [{ recipeId: RECIPE_ID, quantity: 1 }],
+      });
+      assert.equal(created.status, 400);
+      const edited = await request(server).patch(`/api/v1/orders/${ORDER_ID}`).set(auth).send({
+        deliveryFee: 0, documentUrl, items: [{ lineId: RECIPE_ID, quantity: 1 }],
+      });
+      assert.equal(edited.status, 400);
+    }
+    assert.equal(fake.callsTo('insert', 'orders').length, 0);
+    assert.equal(fake.callsTo('update', 'orders').length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
 test('Nest verify enforces terminal and compare-and-set errors; legacy cancellation requires a reload', async () => {
   const fake = new FakeDb({ 'select:orders': [[storedOrder], [{ ...storedOrder, status: 'delivered' }], [storedOrder]],
     'update:orders': [[{ ...storedOrder, status: 'delivered' }], []] });
@@ -168,7 +195,7 @@ test('list and detail expose unknown historical dates and frozen line completene
     'select:orders': [[storedOrder], [{ count: 1 }], [storedOrder]],
     'select:orderItems': [[null, false, true].map((costComplete) => ({
       id: RECIPE_ID, recipeId: RECIPE_ID, name: 'Frozen name', quantity: '1.000', unitCost: '2.00', unitPrice: '5.00', costComplete,
-    }))], 'select:mediaUploads': [[]],
+    }))],
   });
   const h = await buildNestOrdersApp('member', fake as never);
   try {
