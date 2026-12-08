@@ -31,10 +31,10 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
   try {
     await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
       VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,1.2345,1.2345)`);
-    await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,yield_quantity,prep_time_minutes) VALUES
-      (${completeId}::uuid,${shopId}::uuid,'Complete','verified',1,0),
-      (${partialId}::uuid,${shopId}::uuid,'Partial','verified',3,60),
-      (${zeroId}::uuid,${shopId}::uuid,'Zero','verified',1,0)`);
+    await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,yield_quantity,prep_time_minutes,target_margin_pct) VALUES
+      (${completeId}::uuid,${shopId}::uuid,'Complete','verified',1,0,62),
+      (${partialId}::uuid,${shopId}::uuid,'Partial','verified',3,60,null),
+      (${zeroId}::uuid,${shopId}::uuid,'Zero','verified',1,0,null)`);
     await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount) VALUES
       (${shopId}::uuid,${completeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1),
       (${shopId}::uuid,${partialId}::uuid,null,'Unknown','Unknown',1,'each','each',1),
@@ -45,22 +45,22 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
         ...headers, ...(sync ? { 'x-sync-id': randomUUID(), 'x-sync-version': String(Date.now()) } : {}),
       }, payload: { customerName: 'Ada', destinationAddress: 'Main St', orderDate: '2026-11-19T12:00:00Z',
         deliveryDate: '2026-11-20', deliveryFee: '1.00', items: [
-          { recipeId: completeId, quantity: 3, expectedUnitPrice: '1.60' },
+          { recipeId: completeId, quantity: 3, expectedUnitPrice: '2.00' },
           { recipeId: partialId, quantity: 4, expectedUnitPrice: '0.33' },
           { recipeId: zeroId, quantity: 1, expectedUnitPrice: '0.00' },
         ] } });
       assert.equal(created.statusCode, 201, created.body);
-      assert.equal(created.json().totals.netProfit, 1.1);
+      assert.equal(created.json().totals.netProfit, 2.3);
       const id: string = created.json().order.id;
       ids.push(id);
       const [stored] = await db.execute(sql`SELECT profit_snapshot,total_amount,total_cost FROM orders WHERE id=${id}::uuid`);
-      assert.deepEqual(stored, { profit_snapshot: '1.10', total_amount: '7.12', total_cost: '5.04' });
+      assert.deepEqual(stored, { profit_snapshot: '2.30', total_amount: '8.32', total_cost: '5.04' });
       for (const snapshot of [false, true]) {
         const detail = await app.inject({ method: 'GET', url: `/api/v1/orders/${id}`, headers: {
           ...headers, ...(snapshot ? { 'x-sync-snapshot': 'true' } : {}),
         } });
         assert.equal(detail.statusCode, 200, detail.body);
-        assert.equal(detail.json().order.netProfit, 1.1);
+        assert.equal(detail.json().order.netProfit, 2.3);
         assert.equal(detail.json().order.items.find((item: { recipeId: string }) => item.recipeId === partialId).costComplete, false);
         assert.equal('profitSnapshot' in detail.json().order, false, 'internal precision snapshot is not an API field');
       }
@@ -77,17 +77,17 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
     const before = await db.execute(sql`SELECT to_jsonb(orders) AS row FROM orders WHERE shop_id=${shopId}::uuid ORDER BY order_number`);
     const analytics = new AnalyticsPersistence({ db, now: () => new Date('2026-11-19T15:00:00Z') });
     const summary = await analytics.dashboard(shopId, '30d');
-    assert.equal(summary.summary.revenue, 35.24);
+    assert.equal(summary.summary.revenue, 37.64);
     assert.equal(summary.summary.productionCost, 18.33);
     assert.equal(summary.summary.deliveryFees, 4);
-    assert.equal(summary.summary.netProfit, 12.2);
-    assert.equal(summary.trend.profitPercent, trendPercent(12.2, 2.3));
-    assert.deepEqual(summary.orderProfitability, { average: 3.05, median: 1.1, sampleSize: 4 });
-    assert.equal(summary.graph.find(day => day.date === '2026-11-19')?.netProfit, 12.2);
+    assert.equal(summary.summary.netProfit, 14.6);
+    assert.equal(summary.trend.profitPercent, trendPercent(14.6, 2.3));
+    assert.deepEqual(summary.orderProfitability, { average: 3.65, median: 2.3, sampleSize: 4 });
+    assert.equal(summary.graph.find(day => day.date === '2026-11-19')?.netProfit, 14.6);
     assert.equal(summary.topItem?.recipeId, partialId);
     assert.equal(summary.topItem?.netProfit, 0);
     const recent = await analytics.recent(shopId, 10);
-    for (const order of recent.orders.filter(order => ids.includes(order.id))) assert.equal(order.netProfit, 1.1);
+    for (const order of recent.orders.filter(order => ids.includes(order.id))) assert.equal(order.netProfit, 2.3);
     assert.equal(recent.orders.find(order => order.id === legacyId)?.netProfit, 10);
     assert.equal(recent.orders.find(order => order.id === oldPartialId)?.netProfit, 0);
     await db.execute(sql`UPDATE recipes SET name=name||' changed',is_active=false,status='unverified' WHERE shop_id=${shopId}::uuid`);
@@ -95,8 +95,57 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
     assert.deepEqual(await analytics.dashboard(shopId, '30d'), summary, 'current recipe prices/status cannot rewrite saved accounting');
     const list = await app.inject({ method: 'GET', url: '/api/v1/orders?limit=100', headers });
     assert.equal(list.statusCode, 200, list.body);
-    for (const order of list.json().orders.filter((order: { id: string }) => ids.includes(order.id))) assert.equal(order.netProfit, 1.1);
+    for (const order of list.json().orders.filter((order: { id: string }) => ids.includes(order.id))) assert.equal(order.netProfit, 2.3);
     assert.deepEqual(await db.execute(sql`SELECT to_jsonb(orders) AS row FROM orders WHERE shop_id=${shopId}::uuid ORDER BY order_number`), before);
+  } finally {
+    await app.close();
+    await db.execute(sql`DELETE FROM shops WHERE id=${shopId}::uuid`);
+    await db.execute(sql`DELETE FROM users WHERE id=${userId}::uuid`);
+  }
+});
+
+test('fully costed orders save positive, zero and negative profit on creation', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
+  const [{ db }, { sql }, { buildSyncApplication }] = await Promise.all([
+    import('../src/db/client.js'), import('drizzle-orm'), import('./support/syncApp.js'),
+  ]);
+  const shopId = randomUUID(), userId = randomUUID(), recipeId = randomUUID(), inventoryId = randomUUID();
+  await db.execute(sql`INSERT INTO users(id,email) VALUES (${userId}::uuid,${`${userId}@example.test`})`);
+  await db.execute(sql`INSERT INTO shops(id,name,slug) VALUES (${shopId}::uuid,'Complete profit fixture',${shopId})`);
+  const app = await buildSyncApplication(db, {
+    id: shopId, name: 'Complete profit fixture', slug: shopId, currency: 'USD', timezone: 'UTC', storeAddress: null,
+    targetProfitMargin: '0', hourlyLaborCost: '0', deliveryBaseFee: '0', deliveryRatePerKm: '0',
+  }, userId);
+  const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
+  try {
+    await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
+      VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,60,60)`);
+    await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,yield_quantity,prep_time_minutes,target_margin_pct)
+      VALUES (${recipeId}::uuid,${shopId}::uuid,'Complete','verified',1,0,66.67)`);
+    await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
+      VALUES (${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
+    const cases = [
+      { price: { expectedUnitPrice: '100.00' }, total: '105.00', profit: '40.00' },
+      { price: { unitPrice: 60 }, total: '65.00', profit: '0.00' },
+      { price: { unitPrice: 50 }, total: '55.00', profit: '-10.00' },
+    ];
+    for (const { price, total, profit } of cases) {
+      const created = await app.inject({ method: 'POST', url: '/api/v1/orders', headers, payload: {
+        customerName: 'Ada', destinationAddress: 'Main St', orderDate: '2026-11-19T12:00:00Z',
+        deliveryDate: '2026-11-20', deliveryFee: '5.00', items: [{ recipeId, quantity: 1, ...price }],
+      } });
+      assert.equal(created.statusCode, 201, created.body);
+      assert.equal(created.json().totals.netProfit, Number(profit));
+      const id: string = created.json().order.id;
+      const [stored] = await db.execute(sql`
+        SELECT profit_snapshot, total_amount, total_cost, delivery_fee, cost_complete
+        FROM orders JOIN order_items ON order_items.order_id = orders.id WHERE orders.id = ${id}::uuid
+      `);
+      assert.deepEqual(stored, {
+        profit_snapshot: profit, total_amount: total, total_cost: '60.00', delivery_fee: '5.00', cost_complete: true,
+      });
+    }
   } finally {
     await app.close();
     await db.execute(sql`DELETE FROM shops WHERE id=${shopId}::uuid`);
