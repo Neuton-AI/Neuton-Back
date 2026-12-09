@@ -13,10 +13,12 @@ test('resolveDirectDatabaseUrl requires an explicit non-pooled connection URL', 
     );
   }
 
-  assert.throws(
-    () => resolveDirectDatabaseUrl('not-a-url'),
-    /DIRECT_DATABASE_URL must be a valid PostgreSQL connection URL/,
-  );
+  for (const invalid of ['not-a-url', 'https://db.example.com/neuton', 'postgresql:neuton']) {
+    assert.throws(
+      () => resolveDirectDatabaseUrl(invalid),
+      /DIRECT_DATABASE_URL must be a valid PostgreSQL connection URL/,
+    );
+  }
 
   assert.throws(
     () => resolveDirectDatabaseUrl('postgresql://user:pass@ep-cool-morning-pooler.us-east-2.aws.neon.tech/neondb'),
@@ -30,6 +32,9 @@ test('resolveDirectDatabaseUrl requires an explicit non-pooled connection URL', 
 
   const directNeon = 'postgresql://user:pass@ep-cool-morning.us-east-2.aws.neon.tech/neondb?sslmode=require';
   assert.equal(resolveDirectDatabaseUrl(`  ${directNeon}  `), directNeon);
+
+  const directLocal = 'postgres://user:pass@127.0.0.1/neuton';
+  assert.equal(resolveDirectDatabaseUrl(directLocal), directLocal);
 });
 
 test(

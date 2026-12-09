@@ -4,7 +4,7 @@ export function resolveDirectDatabaseUrl(directDatabaseUrl?: string): string {
   if (!url) {
     throw new Error('Set DIRECT_DATABASE_URL to a direct PostgreSQL connection URL.');
   }
-  if (!URL.canParse(url)) {
+  if (!/^postgres(?:ql)?:\/\//i.test(url) || !URL.canParse(url)) {
     throw new Error('DIRECT_DATABASE_URL must be a valid PostgreSQL connection URL.');
   }
   const hostname = new URL(url).hostname.toLowerCase();
