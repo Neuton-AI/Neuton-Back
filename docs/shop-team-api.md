@@ -2,7 +2,7 @@
 
 `GET /api/v1/session` returns `memberships` with `shop`, `role` and `permissions` for each shop the signed-in account belongs to. The server derives the effective action keys independently for each membership. The endpoint requires the session cookie, works without `X-Shop-Id` and returns `Cache-Control: no-store`. Accounts with zero shops receive an empty membership array.
 
-Memberships with `settings.view` receive full shop configuration. Other memberships receive the operating defaults `id`, `name`, `currency`, `timezone` and `deliveryBaseFee`. Full settings require `settings.view` on `GET /api/v1/shop`. Updates require `settings.edit` on `PATCH /api/v1/shop`. Clients receiving an older session response with no `permissions` array treat it as an empty grant list.
+Memberships with `settings.view` receive full shop configuration. Other memberships receive the operating defaults `id`, `name`, `currency`, `timezone` and `deliveryBaseFee`. Full settings require `settings.view` on `GET /api/v1/shop`. Updates require `settings.edit` on `PATCH /api/v1/shop`. Every membership includes its effective `permissions` array, and clients validate the grant contract strictly.
 
 Team routes use the cookie session and the `X-Shop-Id` header to select the shop. Writes require the session's CSRF proof. Team responses use `Cache-Control: no-store`.
 

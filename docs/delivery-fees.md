@@ -9,6 +9,5 @@ three roles. Full shop settings require `settings.view`, and changing the defaul
 requires `settings.edit`. The former delivery preview route is retired.
 [Session and settings contract](shop-team-api.md)
 
-Each order saves its final delivery fee. Historical distance and rate columns
-remain available for interpreting older records alongside saved financial
-snapshots. [New Order API rollout](new-order-api-rollout.md)
+Each order saves its final delivery fee. Order and shop storage contain no distance
+or per-kilometre rate fields. [Reviewed order input](order-input.md)

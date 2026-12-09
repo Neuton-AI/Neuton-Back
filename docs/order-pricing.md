@@ -34,22 +34,13 @@ Other recipes still load. No recipe is repaired or deleted, and no artificial
 epsilon yield is used. The shared `calculateOrderPricing` policy also supplies reviewed order creation.
 
 Reviewed creation uses the complete/partial projection and snapshots its
-provenance. Existing saved orders retain their saved values. Migration
-`0039_recipe_order_pricing_sync.sql`
-advances active recipe document revisions once so initialized clients pull the
-projection through normal sync. It keeps future revisions monotonic, leaves
-tombstones and other document kinds unchanged, and never updates financial or
-recipe rows. Existing dependency triggers invalidate snapshots after ingredient
-inserts/edits/deletes, inventory average-price changes, general-price changes and
-shop labor/margin changes. Reactivation downloads current pricing even when
-dependencies changed while the recipe was inactive.
-
-Apply the backend migration before switching New Order to this projection. Old
-frontend clients tolerate the additive response; new clients derive documented
-legacy prices until refreshed. Rolling back application code can leave advanced
-sync revisions in place: they cause a harmless extra download and must not be
-decremented. No dedicated pricing fetch or polling loop is needed. Complete-recipe
-markup replacement remains outside this initiative.
+provenance. Saved orders retain their frozen values. Database dependency triggers
+advance active recipe document revisions after ingredient inserts, edits or
+deletes, inventory average-price changes, general-price changes, and shop labor
+or margin changes so synced clients pull current pricing through normal
+incremental sync without a dedicated pricing fetch or polling loop. Reactivation
+exposes current pricing even when dependencies changed while the recipe was
+inactive. Complete-recipe markup replacement remains outside this contract.
 
 Source: [T01 #269](https://github.com/Neuton-AI/Neuton-Back/issues/269) and
 [T02 #270](https://github.com/Neuton-AI/Neuton-Back/issues/270), under

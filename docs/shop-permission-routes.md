@@ -56,13 +56,13 @@ The shared catalog verification and old orderable recipe routes are retired. [Ve
 
 | Route | Permission or effect | Test evidence |
 | --- | --- | --- |
-| `POST /api/v1/uploads/presign` | `receipts.upload` for receipts, `recipes.create` for recipe and product capture, `orders.edit` for a document attached to an existing scoped order. Renewal uses the saved kind and binding. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts) |
-| `POST /api/v1/uploads/complete` | Same grants, selected from the stored upload and its shop and document binding before dispatch. Each stable job acts on that bound document. Extraction leaves receipts and recipes for review and can autofill a processing order under the existing edit grant. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts), [worker effects](../scripts/worker.test.ts) |
-| `POST /api/v1/uploads/download-url` | `receipts.view`, `recipes.view` or `orders.view` for the document bound to the requested object. Covers originals, previews and legacy receipt and recipe paths. | [Signed downloads](../scripts/signed-download.test.ts), [group sources](../scripts/media-uploads.test.ts) |
+| `POST /api/v1/uploads/presign` | `receipts.upload` for `receipt` capture, `recipes.create` for `recipe` capture. Renewal uses the saved kind, shop and bound document. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts) |
+| `POST /api/v1/uploads/complete` | Same grants, selected from the stored upload group and its shop and document binding before dispatch. Each stable job acts on that bound document, leaves extracted receipts and recipes in pending review, and settles the bound upload quota reservation. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts), [worker effects](../scripts/worker.test.ts) |
+| `POST /api/v1/uploads/download-url` | `receipts.view` or `recipes.view` for the document bound to the requested upload group. Covers owned originals and previews in that group. | [Signed downloads](../scripts/signed-download.test.ts), [group sources](../scripts/media-uploads.test.ts) |
 | `POST /api/v1/sync/changes` | Requires an active membership and at least one document read grant. Returns only changes in the current shop for readable kinds and resets the cursor when grants change. | [Incremental sync](../scripts/incremental-sync.integration.test.ts) |
 | `GET /api/v1/sync/events` | Requires at least one of those read grants. Sends a shop-local reconciliation signal with an empty payload and rechecks membership on hints and heartbeats. | [Sync stream](../scripts/sync-stream.test.ts) |
 
-Sync writes go through the individual document routes above. Each caller supplies its action, and authorization precedes replay lookup, conflict details and business writes. A missing or unknown action fails closed. [Policy and missing action](../scripts/shop-permissions.test.ts), [sync commit and replay](../scripts/document-sync.integration.test.ts)
+Sync writes go through the individual document routes above. Queued mutations to existing documents require `X-Sync-Id`, `X-Sync-Version`, and `X-Sync-Base-Version` (versioned creation omits `X-Sync-Base-Version`, and reviewed `POST /api/v1/orders` executes directly). Each caller supplies its action, and authorization precedes replay lookup, conflict details and business writes. A missing or unknown action fails closed. [Policy and missing action](../scripts/shop-permissions.test.ts), [sync commit and replay](../scripts/document-sync.integration.test.ts)
 
 ## Settings, session and team
 
@@ -101,10 +101,6 @@ The frontend uses the active membership's grants for routes, requests and contro
 
 Health and `/api/v1/auth/*` use health or account-level rules. See [team and session contracts](shop-team-api.md) for payload and error details.
 
-## Client and server rollout
+## Verification
 
-The [PostgreSQL role journey](../scripts/shop-permissions.integration.test.ts) verifies shop isolation, profit omission for both Admin and Member, and permission changes on an existing session, including replay.
-
-In a local Chrome smoke test, the production frontend bundle built from `6834f11` displayed `$0.00` profit and `NaN% margin` after a service-worker-controlled reload when the API omitted those fields. The current bundle denied a direct visit to `/orders/new` when the session omitted membership grants and made no order or recipe requests.
-
-Make membership grants available in the session response first. Activate the compatible frontend in browser and PWA sessions before enabling profit redaction. With the current service-worker configuration, open tabs controlled by the previous service worker can delay activation until they close. Publishing the new assets alone does not complete this step.
+The [PostgreSQL role journey](../scripts/shop-permissions.integration.test.ts) verifies shop isolation, profit omission for both Admin and Member, and permission changes on an existing session, including stored mutation replay.
