@@ -842,17 +842,16 @@ test('runJob: retired order payloads stop before storage, extraction and failure
 });
 
 test('runJob: routes supported media kinds to their handlers', async () => {
-  // `product` shares the recipe pipeline.
-  const productRun = groupedHarness({
+  const recipeRun = groupedHarness({
     responses: { 'insert:recipes': [[{ id: 'rec-1', name: 'Bread' }]] },
-    data: { kind: 'product' },
+    data: { kind: 'recipe' },
     extractions: { recipe: { ...RECIPE, ingredients: [] } },
   });
-  await runJob(productRun.jobData, productRun.job, productRun.deps);
-  assert.equal(productRun.db.onlyCallTo('insert', 'recipes').inTransaction, true);
+  await runJob(recipeRun.jobData, recipeRun.job, recipeRun.deps);
+  assert.equal(recipeRun.db.onlyCallTo('insert', 'recipes').inTransaction, true);
 
-  const recipeRun = groupedHarness({ data: { kind: 'recipe' }, extractions: { recipe: null } });
-  await assert.rejects(() => runJob(recipeRun.jobData, recipeRun.job, recipeRun.deps), /recipe extraction/);
+  const invalidRecipe = groupedHarness({ data: { kind: 'recipe' }, extractions: { recipe: null } });
+  await assert.rejects(() => runJob(invalidRecipe.jobData, invalidRecipe.job, invalidRecipe.deps), /recipe extraction/);
 
   const receiptRun = groupedHarness({
     responses: { 'select:receipts': [[]] },
@@ -862,11 +861,14 @@ test('runJob: routes supported media kinds to their handlers', async () => {
   assert.equal(receiptRun.extracted.length, 1, 'receipt jobs call the receipt extractor');
 });
 
-test('runJob: an unknown kind is rejected', async () => {
-  const { deps, job, jobData } = groupedHarness();
-  const bogus = { ...jobData, kind: 'invoice' };
-
-  await assert.rejects(() => runJob(bogus, job, deps), /Unsupported job kind: invoice/);
+test('runJob: unsupported kinds are rejected before processing', async () => {
+  const { db, deps, job, jobData } = groupedHarness();
+  for (const kind of ['invoice', 'product']) {
+    await assert.rejects(() => runJob({ ...jobData, kind }, job, deps), {
+      name: 'UnrecoverableError', message: `Unsupported job kind: ${kind}`,
+    });
+  }
+  assert.deepEqual(db.calls, []);
 });
 
 test('runJob: a permanent upstream failure stops retrying and records the receipt', async () => {

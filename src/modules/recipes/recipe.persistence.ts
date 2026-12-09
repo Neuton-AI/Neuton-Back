@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { db } from '../../db/client.js';
 import type { TransactionalDatabase, ReadDatabase } from '../../db/types.js';
@@ -185,7 +185,7 @@ export class RecipePersistence {
       .where(and(
         eq(mediaUploads.recipeId, id),
         eq(mediaUploads.shopId, shopId),
-        inArray(mediaUploads.kind, ['recipe', 'product']),
+        eq(mediaUploads.kind, 'recipe'),
       )).limit(1);
     return (upload?.sources ?? []).map(source => ({
       sourceId: source.sourceId, storagePath: source.storagePath, contentType: source.contentType,

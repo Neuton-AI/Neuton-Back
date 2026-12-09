@@ -46,7 +46,7 @@ export function assertContentType(contentType: string): AllowedContentType {
 /** Keys are tenant-prefixed and unguessable; the original filename is never trusted. */
 export function buildStoragePath(input: {
   shopId: string;
-  kind: 'receipts' | 'recipes' | 'products';
+  kind: 'receipts' | 'recipes';
   contentType: string;
   extension?: string;
 }): string {

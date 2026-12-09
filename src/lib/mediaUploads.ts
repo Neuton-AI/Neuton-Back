@@ -18,7 +18,7 @@ export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
 const kinds = z.enum(MEDIA_KINDS);
 const uploadPermissions = {
-  receipt: 'receipts.upload', recipe: 'recipes.create', product: 'recipes.create',
+  receipt: 'receipts.upload', recipe: 'recipes.create',
 } as const satisfies Record<z.infer<typeof kinds>, ShopPermission>;
 export const sourceSchema = z.object({
   originalFilename: htmlFree(z.string().trim().max(255)).nullable().optional(),
@@ -62,7 +62,7 @@ export const uploadDocumentBinding = {
   receipt: sql`${mediaUploads.kind} = 'receipt' AND ${mediaUploads.recipeId} IS NULL
     AND EXISTS (SELECT 1 FROM ${receipts} WHERE ${receipts.id} = ${mediaUploads.receiptId}
       AND ${receipts.shopId} = ${mediaUploads.shopId})`,
-  recipe: sql`${mediaUploads.kind} IN ('recipe', 'product') AND ${mediaUploads.receiptId} IS NULL
+  recipe: sql`${mediaUploads.kind} = 'recipe' AND ${mediaUploads.receiptId} IS NULL
     AND EXISTS (SELECT 1 FROM ${recipes} WHERE ${recipes.id} = ${mediaUploads.recipeId}
       AND ${recipes.shopId} = ${mediaUploads.shopId})`,
 };
@@ -125,7 +125,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
   authorizeUpload(input.role, body.kind);
   validateSourceLimits(body.sources);
   const id = body.clientRequestId ?? randomUUID();
-  const storageKinds = { receipt: 'receipts', recipe: 'recipes', product: 'products' } as const;
+  const storageKinds = { receipt: 'receipts', recipe: 'recipes' } as const;
   const sources: UploadSource[] = body.sources.map((source) => ({
     sourceId: randomUUID(), originalFilename: source.originalFilename ?? null,
     contentType: assertContentType(source.contentType), byteSize: source.byteSize,
@@ -151,7 +151,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       await refreshUploadHold(tx, existing);
       return existing;
     }
-    await reserveUploadCapacity(tx, input.shopId, body.kind === 'receipt' ? 'receipt' : 'recipe', id);
+    await reserveUploadCapacity(tx, input.shopId, body.kind, id);
     let receiptId: string | null = null;
     let recipeId: string | null = null;
     if (body.kind === 'receipt') {

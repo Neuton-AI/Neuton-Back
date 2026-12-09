@@ -511,7 +511,7 @@ async function writeTerminalFailure(
           inArray(receipts.status, ['pending', 'processing', 'failed']),
         ),
       );
-  } else if (data.kind === 'recipe' || data.kind === 'product') {
+  } else if (data.kind === 'recipe') {
     await database
       .update(recipes)
       .set({

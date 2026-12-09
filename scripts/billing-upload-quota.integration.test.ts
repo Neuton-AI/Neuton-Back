@@ -60,7 +60,7 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     assert.deepEqual(await presign(receipt), first);
 
     const recipes = new RecipePersistence();
-    const imported = { clientRequestId: randomUUID(), kind: 'product', sources };
+    const imported = { clientRequestId: randomUUID(), kind: 'recipe', sources };
     const results = await Promise.allSettled([
       recipes.createRecipe(shopId, recipeSchema.parse({
         name: 'Manual', ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
@@ -72,12 +72,12 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     assert.equal(rejected?.reason.code, 'QUOTA_EXCEEDED');
     const current = await readShopUsage(db, shopId, new Date());
     assert.equal(current.recipes.used + current.recipes.reserved, 5);
-    const [manual, product] = results;
+    const [manual, scanned] = results;
     if (manual?.status === 'fulfilled') {
       await recipes.archiveRecipe(shopId, manual.value.id);
       await presign(imported);
     } else {
-      assert.equal(product?.status, 'fulfilled');
+      assert.equal(scanned?.status, 'fulfilled');
     }
     assert.equal((await presign(imported, shopId, otherUserId)).uploadId, imported.clientRequestId);
     const final = await readShopUsage(db, shopId, new Date());
@@ -85,10 +85,21 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     await assert.rejects(presign({ kind: 'recipe', sources }), { code: 'QUOTA_EXCEEDED' });
     const clientRequestId = randomUUID();
     await assert.rejects(presign({ clientRequestId, kind: 'order', orderId, sources }), { name: 'ZodError' });
+    await assert.rejects(presign({ clientRequestId, kind: 'product', sources }), { name: 'ZodError' });
     await assert.rejects(presign({ clientRequestId, kind: 'receipt', orderId, sources }), { name: 'ZodError' });
     const retiredUploads = await sql`select id from media_uploads where id = ${clientRequestId}`;
     assert.deepEqual([...retiredUploads], []);
     assert.deepEqual(await readShopUsage(db, shopId, new Date()), final);
+
+    const insertKind = (kind: string) => sql`insert into media_uploads (shop_id, kind, sources)
+      values (${shopId}, ${kind}, ${sql.json([{ storagePath: `${shopId}/test.jpg` }])}) returning kind`;
+    for (const kind of ['product', 'order']) {
+      await assert.rejects(insertKind(kind), { code: '23514', constraint_name: 'media_uploads_kind_check' });
+    }
+    for (const kind of ['receipt', 'recipe']) {
+      const [saved] = await insertKind(kind);
+      assert.equal(saved?.kind, kind);
+    }
   } finally {
     await sql.end();
   }

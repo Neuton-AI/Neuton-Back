@@ -38,7 +38,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
   const archivedId = randomUUID();
   const addedAfterId = randomUUID();
   const recipeUploadId = randomUUID();
-  const productUploadId = randomUUID();
+  const secondRecipeUploadId = randomUUID();
   const receiptUploadId = randomUUID();
   const stuckIntentId = randomUUID();
   const failedEventId = `evt_${randomUUID()}`;
@@ -85,7 +85,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
     ]);
     await db.insert(mediaUploads).values([
       { id: recipeUploadId, shopId, kind: 'recipe', sources: [source('recipe.jpg')], createdAt: cutoff },
-      { id: productUploadId, shopId, kind: 'product', sources: [source('product.jpg')], createdAt: cutoff },
+      { id: secondRecipeUploadId, shopId, kind: 'recipe', sources: [source('second-recipe.jpg')], createdAt: cutoff },
       { id: receiptUploadId, shopId, kind: 'receipt', sources: [source('receipt.jpg')], createdAt: cutoff },
     ]);
 

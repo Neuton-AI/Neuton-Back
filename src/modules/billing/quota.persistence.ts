@@ -13,10 +13,6 @@ type Usage = Awaited<ReturnType<typeof readShopUsage>>;
 type UsageKind = 'receipt' | 'recipe';
 type Upload = typeof mediaUploads.$inferSelect;
 
-function usageKind(kind: Upload['kind']): UsageKind {
-  return kind === 'receipt' ? 'receipt' : 'recipe';
-}
-
 function leaseEnd(now: Date) {
   const seconds = Math.max(24 * 60 * 60, env.UPLOAD_URL_TTL_SECONDS);
   return new Date(now.getTime() + seconds * 1000);
@@ -83,14 +79,14 @@ export async function settleUploadUsage(
 ) {
   if (!token) throw new Error('Upload reservation is missing');
   const [settled] = await transaction.update(documentUsage).set({ committedAt: now, leaseUntil: null })
-    .where(and(uploadUsageScope(upload.shopId, usageKind(upload.kind), upload.id), eq(documentUsage.leaseToken, token),
+    .where(and(uploadUsageScope(upload.shopId, upload.kind, upload.id), eq(documentUsage.leaseToken, token),
       isNotNull(documentUsage.leaseUntil))).returning({ id: documentUsage.documentId });
   if (!settled) throw new Error('Upload reservation could not be settled');
 }
 
 async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) {
   const [hold] = await transaction.select().from(documentUsage)
-    .where(uploadUsageScope(upload.shopId, usageKind(upload.kind), upload.id)).limit(1);
+    .where(uploadUsageScope(upload.shopId, upload.kind, upload.id)).limit(1);
   return hold;
 }
 
@@ -98,17 +94,17 @@ async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) 
 export async function refreshUploadHold(transaction: DatabaseTransaction, upload: Upload) {
   const hold = await readUploadHold(transaction, upload);
   if (upload.processedAt || hold?.committedAt) return hold?.leaseToken;
-  if (!hold) return reserveUploadCapacity(transaction, upload.shopId, usageKind(upload.kind), upload.id);
+  if (!hold) return reserveUploadCapacity(transaction, upload.shopId, upload.kind, upload.id);
 
   const now = new Date();
   if (hold.leaseUntil && (hold.leaseUntil > now || upload.queuedAt)) {
     await transaction.update(documentUsage).set({ leaseUntil: leaseEnd(now) })
-      .where(uploadUsageScope(upload.shopId, usageKind(upload.kind), upload.id));
+      .where(uploadUsageScope(upload.shopId, upload.kind, upload.id));
     return hold.leaseToken;
   }
 
   if (hold.leaseUntil) await releaseUploadHold(transaction, upload, hold.leaseToken, now);
-  return reserveUploadCapacity(transaction, upload.shopId, usageKind(upload.kind), upload.id, true);
+  return reserveUploadCapacity(transaction, upload.shopId, upload.kind, upload.id, true);
 }
 
 export async function matchesUploadHold(transaction: DatabaseTransaction, upload: Upload, token?: string, expiredBefore?: Date) {
@@ -120,7 +116,7 @@ export async function matchesUploadHold(transaction: DatabaseTransaction, upload
 
 export async function releaseUploadHold(transaction: DatabaseTransaction, upload: Upload, token: string, now = new Date()) {
   await transaction.update(documentUsage).set({ releasedAt: now, leaseUntil: null }).where(and(
-    uploadUsageScope(upload.shopId, usageKind(upload.kind), upload.id),
+    uploadUsageScope(upload.shopId, upload.kind, upload.id),
     eq(documentUsage.leaseToken, token), isNotNull(documentUsage.leaseUntil),
   ));
 }
@@ -142,7 +138,7 @@ export async function releaseAbandonedUploads(database: Database) {
 
 export async function findExpiredQueuedUploads(database: Database, now: Date) {
   return database.execute<{
-    uploadId: string; shopId: string; quotaLeaseToken: string; kind: 'receipt' | 'recipe' | 'product';
+    uploadId: string; shopId: string; quotaLeaseToken: string; kind: UsageKind;
     storagePath: string; contentType: string; originalFilename: string | null;
   }>(sql`
     SELECT u.id AS "uploadId", u.shop_id AS "shopId", d.lease_token AS "quotaLeaseToken", u.kind,
@@ -150,7 +146,7 @@ export async function findExpiredQueuedUploads(database: Database, now: Date) {
       u.sources->0->>'originalFilename' AS "originalFilename"
     FROM document_usage d JOIN media_uploads u ON u.id = d.document_id AND u.shop_id = d.shop_id
     WHERE d.lease_until <= ${now.toISOString()}::timestamptz AND u.queued_at IS NOT NULL AND u.processed_at IS NULL
-      AND u.kind IN ('receipt', 'recipe', 'product')
+      AND u.kind IN ('receipt', 'recipe')
     ORDER BY d.lease_until LIMIT 25
   `);
 }

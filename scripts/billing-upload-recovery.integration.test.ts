@@ -83,7 +83,7 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
     const beforeInvalid = await recipeState();
     for (const invalid of [
       { ...secondJob, quotaLeaseToken: undefined },
-      { ...secondJob, kind: 'product' as const },
+      { ...secondJob, kind: 'receipt' as const },
     ]) {
       await runJob(invalid, { id: 'invalid-attempt' } as Job<MediaJobData>, workerDeps);
       await recordTerminalFailure(workerDeps, invalid, new Error('Invalid attempt failed'));

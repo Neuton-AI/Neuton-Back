@@ -268,7 +268,6 @@ export class DocumentProcessingService {
       case 'receipt':
         return processReceipt(this.deps, data, job);
       case 'recipe':
-      case 'product':
         return processRecipe(this.deps, data, job);
       default:
         throw new Error('Unsupported document kind');

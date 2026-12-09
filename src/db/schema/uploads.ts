@@ -35,6 +35,6 @@ export const mediaUploads = pgTable('media_uploads', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   shopIdx: index('media_uploads_shop_id_idx').on(t.shopId),
-  kindCheck: check('media_uploads_kind_check', sql`${t.kind} IN ('receipt', 'recipe', 'product')`),
+  kindCheck: check('media_uploads_kind_check', sql`${t.kind} IN ('receipt', 'recipe')`),
   sourceCount: check('media_uploads_source_count', sql`jsonb_array_length(${t.sources}) BETWEEN 1 AND 4`),
 }));

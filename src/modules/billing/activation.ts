@@ -26,7 +26,7 @@ export async function activateBilling(database: ActivationDatabase, requestedCut
     SELECT uploads.shop_id, 'recipe', uploads.id, now() + interval '24 hours'
     FROM media_uploads uploads
     JOIN billing_rollout rollout ON rollout.id
-    WHERE uploads.kind IN ('recipe', 'product')
+    WHERE uploads.kind = 'recipe'
       AND uploads.processed_at IS NULL
       AND uploads.created_at <= rollout.receipt_metering_starts_at
     ON CONFLICT DO NOTHING
