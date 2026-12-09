@@ -11,7 +11,7 @@ import { recipes } from '../src/db/schema/index.js';
 import * as tables from '../src/db/schema/index.js';
 
 const databaseUrl = testDatabaseUrl;
-test('real database rejects foreign links on all catalog write paths and accepts owned links', { skip: skipWithoutDisposableDatabase }, async () => {
+test('real database rejects foreign recipe links and accepts owned links', { skip: skipWithoutDisposableDatabase }, async () => {
   const namespace = `links_${randomUUID().replaceAll('-', '')}`;
   const connection = postgres(databaseUrl!, { max: 2, onnotice() {}, connection: { search_path: namespace } });
   const h = await buildCatalogApp();
@@ -49,11 +49,6 @@ test('real database rejects foreign links on all catalog write paths and accepts
     const verification = await h.app.inject({ method: 'POST', url: `/api/v1/recipes/${recipe}/verify`, payload: { ingredients: [ingredient] } });
     assert.equal(verification.statusCode, 403, verification.body);
     assert.deepEqual([...(await connection`SELECT name,status FROM recipes`)], [{ name: 'Original', status: 'unverified' }]);
-    const inventory = { name: 'New item', rawMaterialName: 'flour', unit: 'kg', baseUnit: 'g', baseUnitAmount: 1000, baseUnitCost: 0.01, categoryId: foreignCategory };
-    for (const method of ['POST', 'PATCH'] as const) {
-      const response = await h.app.inject({ method, url: `/api/v1/inventory${method === 'PATCH' ? `/${ownedInventory}` : ''}`, payload: inventory });
-      assert.equal(response.statusCode, 403, response.body);
-    }
     const valid = await h.app.inject({ method: 'POST', url: '/api/v1/recipes', payload: { name: 'Valid', categoryId: ownedCategory, ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }] } });
     assert.equal(valid.statusCode, 201, valid.body);
     assert.equal((await connection`SELECT inventory_item_id FROM recipe_ingredients`)[0]?.inventory_item_id, ownedInventory);

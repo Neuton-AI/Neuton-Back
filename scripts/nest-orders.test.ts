@@ -90,11 +90,6 @@ test('Nest create uses transactional invoice numbering, projects Admin totals an
     assert.equal((fake.onlyCallTo('insert', 'orderItems').values as {
       recipeName: string;
     }[])[0]?.recipeName, 'Focaccia');
-    h.use({ db: new FakeDb(pricingResponses()) as never });
-    const quote = await request(h.app.getHttpServer()).post('/api/v1/orders/quote').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', items: [{
-          recipeId: RECIPE_ID, quantity: 2, unitPrice: 5
-        }] });
-    assert.equal(quote.status, 404);
   }
   finally {
     await h.close();

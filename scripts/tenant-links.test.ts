@@ -33,18 +33,3 @@ test('verification rejects foreign inventory before status change or ingredient 
     assert.equal(db.calls.filter(call => call.op !== 'select').length, 0);
   } finally { await h.close(); }
 });
-
-for (const method of ['POST', 'PATCH'] as const) {
-  test(`${method} inventory rejects a foreign category before writes`, async () => {
-    const h = await buildCatalogApp();
-    const db = new FakeDb({ 'select:inventoryItems': [[{ id: ID }]], 'insert:inventoryItems': [[{ id: ID }]], 'update:inventoryItems': [[{ id: ID }]] });
-    h.use({ db: db as never, deleteObject: async () => {} });
-    try {
-      const response = await h.app.inject({ method, url: `/api/v1/inventory${method === 'PATCH' ? `/${ID}` : ''}`, payload: {
-        name: 'Flour', rawMaterialName: 'Flour', unit: 'kg', baseUnit: 'g', baseUnitAmount: 1000, baseUnitCost: 0.01, categoryId: FOREIGN_ID,
-      } });
-      assert.equal(response.statusCode, 403, response.body);
-      assert.equal(db.calls.filter(call => call.op !== 'select').length, 0);
-    } finally { await h.close(); }
-  });
-}

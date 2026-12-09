@@ -453,8 +453,8 @@ test(
       const removeReceipt=()=>app.inject({method:'DELETE',url:`/api/v1/receipts/${uploadId}`,headers:{
         ...headers,'x-sync-id':deleteId,'x-sync-version':String(receiptVersion+100),
       }});
-      assert.equal((await removeReceipt()).statusCode,403);
-      assert.equal((await removeReceipt()).statusCode,403);
+      assert.equal((await removeReceipt()).statusCode,404);
+      assert.equal((await removeReceipt()).statusCode,404);
       assert.equal((await db.execute(sql`select count(*)::int as count from receipts where id=${uploadId}::uuid`))[0]?.count,1);
       assert.equal((await db.execute(sql`select count(*)::int as count from media_uploads where id=${uploadId}::uuid`))[0]?.count,1);
       assert.equal((await cleanupCount())[0]?.count,beforeCleanup);

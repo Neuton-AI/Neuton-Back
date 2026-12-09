@@ -139,15 +139,14 @@ test('Nest recipe list/detail preserve reviewed values with explicit nested DTOs
   }
 });
 
-test('the retired orderable path cannot list recipes or reach storage', async () => {
+test('recipe detail validates its ID before looking up a document', async () => {
   const database = new FakeDb();
   const nest = await buildNestCatalogApp(database as unknown as Database);
   try {
-    const response = await request(nest.app.getHttpServer()).get('/api/v1/recipes/orderable').set(headers);
-    assert.equal(response.status, 400, 'the remaining recipe detail route rejects non-UUID paths');
+    const response = await request(nest.app.getHttpServer()).get('/api/v1/recipes/not-a-uuid').set(headers);
+    assert.equal(response.status, 400);
     assert.equal(response.body.error.code, 'VALIDATION_ERROR');
     assert.equal(database.calls.length, 0);
-    assert.equal((await request(nest.app.getHttpServer()).get('/api/v1/recipes/not-a-uuid').set(headers)).status, 400);
     assert.equal((await request(nest.app.getHttpServer()).get(`/api/v1/recipes/${recipe.id}`).set(headers)).status, 404);
   } finally {
     await nest.close();
@@ -274,7 +273,7 @@ test('recipe verification saves user corrections atomically and rejects repeated
   }
 });
 
-test('Nest rejects retired inventory mutations before validation or audit', async () => {
+test('direct inventory mutations are unregistered and leave storage untouched', async () => {
   const db = new FakeDb();
   const h = await buildNestCatalogApp(db as unknown as Database, 'owner');
   try {
@@ -282,7 +281,7 @@ test('Nest rejects retired inventory mutations before validation or audit', asyn
     const create = await client.post('/api/v1/inventory').set(headers).send({ baseUnitAmount: null });
     const edit = await client.patch('/api/v1/inventory/invalid-id').set(headers).send({ currentQuantity: 'invalid' });
     const remove = await client.delete('/api/v1/inventory/invalid-id').set(headers);
-    for (const response of [create, edit, remove]) assert.equal(response.status, 403);
+    for (const response of [create, edit, remove]) assert.equal(response.status, 404);
     assert.deepEqual(db.calls, []);
     assert.deepEqual(h.audits, []);
   } finally { await h.close(); }

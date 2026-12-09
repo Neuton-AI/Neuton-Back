@@ -7,7 +7,6 @@ import {
   Res,
   Body,
   Controller,
-  Delete,
   Get,
   HttpCode,
   Inject,
@@ -94,8 +93,5 @@ export class ReceiptsController {
       },
     );
     return sendMutation(response, result);
-  }
-  @Delete(':id') delete() {
-    return this.receipts.delete();
   }
 }

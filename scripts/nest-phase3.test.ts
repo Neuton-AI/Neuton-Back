@@ -150,10 +150,6 @@ test('onboarding creates shop and owner in one transaction; the delivery preview
     assert.equal('privateColumn' in response.body.shop, false);
     assert.equal(db.onlyCallTo('insert', 'shopMembers').inTransaction, true);
     assert.equal((db.onlyCallTo('insert', 'shops').values as Record<string, unknown>).countryCode, 'ES');
-    const preview = await request(h.app.getHttpServer())
-      .get('/api/v1/shop/delivery-preview?distanceKm=2')
-      .set(headers);
-    assert.equal(preview.status, 404);
   } finally {
     await h.app.close();
   }

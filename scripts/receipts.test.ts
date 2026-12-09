@@ -10,15 +10,15 @@ const id = '55555555-5555-5555-5555-555555555555';
 const path = `/api/v1/receipts/${id}`;
 const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
 
-test('every role is denied receipt deletion before any document or sync writes', async () => {
+test('receipt deletion is unregistered and leaves document and sync storage untouched', async () => {
   for (const role of ['member', 'admin', 'owner'] as const) {
     const db = new FakeDb({ 'select:receipts': [[{ id, status: 'unverified' }]] });
     const h = await buildNestPhase2App(db as unknown as Database, role);
     try {
-      await request(h.app.getHttpServer()).delete(path).set(headers).expect(403);
+      await request(h.app.getHttpServer()).delete(path).set(headers).expect(404);
       await request(h.app.getHttpServer()).delete(path).set({
         ...headers, 'x-sync-id': id, 'x-sync-version': '1',
-      }).expect(403);
+      }).expect(404);
       assert.deepEqual(db.calls, []);
     } finally {
       await h.close();

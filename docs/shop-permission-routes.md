@@ -22,7 +22,6 @@ The server checks the selected shop's current membership on requests with `ShopG
 | `POST /api/v1/orders/:id/payments` | `payments.record`. Records money already received. | [Payments](../scripts/order-payments.integration.test.ts) |
 | `POST /api/v1/orders/:id/refund` | `payments.record_refund`. Records money already returned. | [Refunds](../scripts/order-refunds.integration.test.ts) |
 | `POST /api/v1/orders/:id/cancel` | `orders.cancel`. Uses the current revision and preserves the documented stock and payment outcomes. | [Cancellation](../scripts/order-cancellation.integration.test.ts) |
-| `DELETE /api/v1/orders/:id` | `orders.cancel`. Returns a reload conflict for authorized callers. | [Order HTTP](../scripts/nest-orders.test.ts) |
 | `GET /api/v1/analytics/dashboard` | `dashboard.view_financials` for the aggregate dashboard, including trends and ranked financial data. | [Analytics](../scripts/analytics.test.ts) |
 | `GET /api/v1/analytics/inventory-value` | `dashboard.view_financials` for stock valuation. | [Analytics](../scripts/analytics.test.ts) |
 | `GET /api/v1/analytics/recent-orders` | `orders.view`. Applies the same financial and payment projection to the recent orders. | [Analytics](../scripts/analytics.test.ts) |
@@ -40,7 +39,6 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `GET /api/v1/receipts/:id` | `receipts.view` for detail and sync snapshots, including another uploader's receipt in the same shop. | [Receipt HTTP](../scripts/nest-phase2.test.ts), [sync isolation](../scripts/document-sync.integration.test.ts) |
 | `PATCH /api/v1/receipts/:id` | `receipts.edit_draft`. The receipt must still be editable when saved. | [Receipt grants](../scripts/receipts.test.ts), [edit and verify race](../scripts/receipt-inventory-integration.test.ts) |
 | `POST /api/v1/receipts/:id/verify` | `receipts.verify`. Approval and associated stock updates form one operation. | [Verification HTTP](../scripts/verification-routes.test.ts), [receipt inventory](../scripts/receipt-inventory-integration.test.ts) |
-| `DELETE /api/v1/receipts/:id` | Explicit 403 for every role. | [Receipt grants](../scripts/receipts.test.ts) |
 | `GET /api/v1/recipes` | `recipes.view` for the active catalog. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [catalog isolation](../scripts/nest-catalog.integration.test.ts) |
 | `GET /api/v1/recipes/:id` | `recipes.view` for detail and sync snapshots. Archived records can still be read by ID. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [archive and sync](../scripts/document-sync.integration.test.ts) |
 | `POST /api/v1/recipes` | `recipes.create` for manual recipe creation in pending review. Enforces the recipe cap for the shop's effective tier. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [recipe cap](../scripts/billing-recipe-quota.integration.test.ts) |
@@ -51,9 +49,6 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `DELETE /api/v1/recipes/:id` | `recipes.archive` via the legacy URL. Retains rows, order history and media. | [Archive and sync](../scripts/document-sync.integration.test.ts) |
 | `GET /api/v1/inventory` | `inventory.view` for item and stock reads. | [Catalog isolation](../scripts/nest-catalog.integration.test.ts) |
 | `POST /api/v1/inventory/adjust` | `inventory.adjust` for quantity-only corrections with a durable idempotency key. | [Adjustment grants](../scripts/inventory-adjustments.test.ts), [adjustment transaction](../scripts/inventory-adjustments.integration.test.ts) |
-| `POST /api/v1/inventory` | Explicit 403 for standalone item creation for every role. | [Retired stock writes](../scripts/nest-catalog.test.ts) |
-| `PATCH /api/v1/inventory/:id` | Explicit 403 for standalone metadata edits for every role. | [Retired stock writes](../scripts/nest-catalog.test.ts) |
-| `DELETE /api/v1/inventory/:id` | Explicit 403 for standalone deactivation for every role. | [Retired stock writes](../scripts/nest-catalog.test.ts) |
 
 The shared catalog verification and old orderable recipe routes are retired. [Verification HTTP](../scripts/verification-routes.test.ts), [catalog HTTP](../scripts/nest-catalog.test.ts)
 
