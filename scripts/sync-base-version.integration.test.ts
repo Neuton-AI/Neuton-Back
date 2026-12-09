@@ -49,6 +49,26 @@ test(
       );
       const base = Number(versions[0]!.updated_at);
       const mutationId = randomUUID();
+      const authHeaders = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
+      const mutationHeaders = {
+        'x-sync-id': mutationId,
+        'x-sync-version': String(base + 100),
+        'x-sync-base-version': String(base),
+      };
+      for (const missing of Object.keys(mutationHeaders)) {
+        const headers = { ...authHeaders, ...Object.fromEntries(
+          Object.entries(mutationHeaders).filter(([name]) => name !== missing),
+        ) };
+        const rejected = await fixture.inject({
+          method: 'PATCH', url: `/api/v1/recipes/${recipeId}`, headers, payload: { name: 'Rejected' },
+        });
+        assert.equal(rejected.statusCode, 400, `${missing}: ${rejected.body}`);
+      }
+      const [unchanged] = await db.execute(sql`select r.name, v.updated_at from recipes r
+        join document_versions v on v.shop_id=r.shop_id and v.id=r.id and v.kind='recipe'
+        where r.shop_id=${shopId}::uuid and r.id=${recipeId}::uuid`);
+      assert.equal(unchanged?.name, 'Original');
+      assert.equal(Number(unchanged?.updated_at), base);
       const patch = (
         name: string,
         version: number,
@@ -59,8 +79,7 @@ test(
           method: 'PATCH',
           url: `/api/v1/recipes/${recipeId}`,
           headers: {
-            cookie: '__Host-neuton-session=test-session',
-            'x-shop-id': shopId,
+            ...authHeaders,
             'x-sync-id': id,
             'x-sync-version': String(version),
             'x-sync-base-version': String(expected),

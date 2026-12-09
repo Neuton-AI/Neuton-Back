@@ -3,10 +3,11 @@ import { z } from 'zod';
 import type { ActorContext } from '../identity/contracts.js';
 import { requireShopPermission } from '../identity/authorization.js';
 import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
-import { documentReadPermissions, syncVersionSchema, type ChangesRequest, type DocumentKind, type SyncMutation } from './contracts.js';
+import { documentReadPermissions, syncVersionSchema, type ChangesRequest, type DocumentKind, type ParsedSyncMutation, type SyncMutation } from './contracts.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
 export type CommitEffect = (effect: () => Promise<void>) => void;
+type MutationOperation<T> = (tx: SyncTransaction, afterCommit: CommitEffect, version: number) => Promise<T>;
 @Injectable()
 export class SyncService {
   constructor(
@@ -29,7 +30,7 @@ export class SyncService {
   async mutate<T>(
     actor: ActorContext,
     input: SyncMutation,
-    operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
+    operation: MutationOperation<T>,
   ): Promise<{ status: number; body: unknown }> {
     if (!input.action) throw forbidden();
     requireShopPermission(actor, input.action.permission);
@@ -50,16 +51,18 @@ export class SyncService {
   private async commitMutation<T>(
     actor: ActorContext,
     input: SyncMutation,
-    operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
+    operation: MutationOperation<T>,
   ): Promise<{ status: number; body: unknown }> {
-    if (input.requireVersionedEdit && (input.mutationId === undefined || input.baseVersion === undefined)) {
-      throw badRequest('A mutation ID, revision, and base version are required');
+    const { mutationId, version, baseVersion, documentId, ...request } = input;
+    if (documentId === null && baseVersion !== undefined) {
+      throw badRequest('A create mutation has no base version');
     }
-    if (input.mutationId === undefined)
-      return { status: input.status, body: await operation() };
-    const id = z.string().uuid().parse(input.mutationId),
-      parsedVersion = syncVersionSchema.parse(input.version);
-    const baseVersion = input.baseVersion === undefined ? undefined : syncVersionSchema.parse(input.baseVersion);
+    const id = z.string().uuid().parse(mutationId);
+    const parsedVersion = syncVersionSchema.parse(version);
+    const parsed: ParsedSyncMutation = {
+      ...request, id, parsedVersion,
+      ...(documentId === null ? { documentId } : { documentId, baseVersion: syncVersionSchema.parse(baseVersion) }),
+    };
     const effects: Array<() => Promise<void>> = [];
     let attempts = 0;
     const run = () => {
@@ -70,10 +73,8 @@ export class SyncService {
       }
       return this.persistence.mutate(
         { shopId: actor.shop.id, userId: actor.user.id },
-        { ...input, baseVersion, id, parsedVersion },
-        (tx) => operation(tx, (effect) => {
-          effects.push(effect);
-        }),
+        parsed,
+        (tx) => operation(tx, (effect) => { effects.push(effect); }, parsedVersion),
       );
     };
     const result = input.transactionIsolation === 'serializable' ? await retryTransaction(run) : await run();

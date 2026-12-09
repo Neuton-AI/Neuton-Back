@@ -6,6 +6,7 @@ import type { Database } from '../src/db/client.js';
 import type { Category, InventoryItem, Recipe } from '../src/db/schema/catalog.js';
 import { availableRecipeQuota, FakeDb } from './support/fakeDb.js';
 import { buildNestCatalogApp, SHOP_ID } from './support/nestCatalogApp.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
 
 const createdAt = new Date('2026-01-01T00:00:00Z');
 const category = {
@@ -204,12 +205,13 @@ test('recipe edits retain ingredients for metadata-only changes and convert revi
   const nest = await buildNestCatalogApp(database as unknown as Database);
   try {
     const metadata = await request(nest.app.getHttpServer()).patch(`/api/v1/recipes/${recipe.id}`)
-      .set(headers).send({ prepTimeMinutes: 30 });
+      .set(headers).set(queueVersionedMutation(database, recipe.id)).send({ prepTimeMinutes: 30 });
     assert.equal(metadata.status, 200);
     assert.equal(database.callsTo('delete', 'recipeIngredients').length, 0);
-    const edited = await request(nest.app.getHttpServer()).patch(`/api/v1/recipes/${recipe.id}`).set(headers).send({
-      ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: 'ml', baseUnitAmount: 3 }],
-    });
+    const edited = await request(nest.app.getHttpServer()).patch(`/api/v1/recipes/${recipe.id}`)
+      .set(headers).set(queueVersionedMutation(database, recipe.id, 101)).send({
+        ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: 'ml', baseUnitAmount: 3 }],
+      });
     assert.equal(edited.status, 200);
     const lines = database.onlyCallTo('insert', 'recipeIngredients');
     assert.equal(lines.inTransaction, true);
@@ -217,8 +219,13 @@ test('recipe edits retain ingredients for metadata-only changes and convert revi
       inventoryItemId: null, generalPriceId: null, rawName: 'User corrected flour', rawMaterialName: 'User corrected flour',
       quantity: '1.000', rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: '1000.000' }]);
     assert.deepEqual(nest.audits.map(audit => audit.eventType), ['RECIPE_UPDATED', 'RECIPE_UPDATED']);
-    assert.equal((await request(nest.app.getHttpServer()).patch(`/api/v1/recipes/${recipe.id}`)
-      .set(headers).send({ name: 'Missing' })).status, 404);
+    const missingRecipeId = '77777777-7777-4777-8777-777777777777';
+    const missing = await request(nest.app.getHttpServer()).patch(`/api/v1/recipes/${missingRecipeId}`)
+      .set(headers).set(versionedMutationHeaders()).send({ name: 'Missing' });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.code, 'NOT_FOUND');
+    assert.equal(database.callsTo('select', 'recipes').length, 2);
+    assert.equal(database.callsTo('update', 'recipes').length, 2);
   } finally {
     await nest.close();
   }
@@ -231,9 +238,10 @@ test('recipe verification saves user corrections atomically and rejects repeated
   });
   const nest = await buildNestCatalogApp(database as unknown as Database, 'admin');
   try {
-    const response = await request(nest.app.getHttpServer()).post(`/api/v1/recipes/${recipe.id}/verify`).set(headers).send({
-      ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }],
-    });
+    const response = await request(nest.app.getHttpServer()).post(`/api/v1/recipes/${recipe.id}/verify`)
+      .set(headers).set(queueVersionedMutation(database, recipe.id)).send({
+        ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }],
+      });
     assert.equal(response.status, 200);
     assert.equal(response.body.recipe.status, 'verified');
     assert.equal(database.onlyCallTo('update', 'recipes').set?.status, 'verified');
@@ -245,7 +253,7 @@ test('recipe verification saves user corrections atomically and rejects repeated
     assert.equal(database.calls.every(call => call.inTransaction), true);
     assert.deepEqual(nest.audits[0]?.metadata, { action: 'verify' });
     assert.equal((await request(nest.app.getHttpServer()).post(`/api/v1/recipes/${recipe.id}/verify`)
-      .set(headers).send({})).status, 409);
+      .set(headers).set(queueVersionedMutation(database, recipe.id, 101)).send({})).status, 409);
     assert.equal(nest.audits.length, 1);
   } finally {
     await nest.close();

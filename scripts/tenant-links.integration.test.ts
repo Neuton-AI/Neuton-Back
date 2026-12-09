@@ -6,6 +6,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { eq } from 'drizzle-orm';
 import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
+import { versionedMutationHeaders } from './support/versionedMutation.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
 import { recipes } from '../src/db/schema/index.js';
 import * as tables from '../src/db/schema/index.js';
@@ -24,6 +25,9 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
       CREATE TABLE ${namespace}.categories (LIKE public.categories INCLUDING ALL);
       CREATE TABLE ${namespace}.inventory_items (LIKE public.inventory_items INCLUDING ALL);
       CREATE TABLE ${namespace}.recipes (LIKE public.recipes INCLUDING ALL);
+      CREATE TABLE ${namespace}.document_versions (LIKE public.document_versions INCLUDING ALL);
+      CREATE TABLE ${namespace}.document_mutations (LIKE public.document_mutations INCLUDING ALL);
+      CREATE TABLE ${namespace}.media_uploads (LIKE public.media_uploads INCLUDING ALL);
       CREATE TABLE ${namespace}.recipe_ingredients (LIKE public.recipe_ingredients INCLUDING ALL);`);
     const database = drizzle(connection, { schema: tables });
     h.use({ db: database, deleteObject: async () => {} });
@@ -38,15 +42,18 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
     await connection`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost)
       VALUES (${foreignInventory},${foreignShop},'Foreign flour','flour','kg','g',1000,0.01),(${ownedInventory},${SHOP_ID},'Owned flour','flour','kg','g',1000,0.01)`;
     await connection`INSERT INTO recipes(id,shop_id,name,status) VALUES (${recipe},${SHOP_ID},'Original','unverified')`;
+    await connection`INSERT INTO document_versions(shop_id,id,kind,updated_at) VALUES (${SHOP_ID},${recipe},'recipe',100)`;
     const ingredient = { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: foreignInventory };
     for (const method of ['POST', 'PATCH'] as const) {
       const url = `/api/v1/recipes${method === 'PATCH' ? `/${recipe}` : ''}`;
       for (const payload of [{ name: 'Blocked', ingredients: [ingredient] }, { name: 'Blocked', categoryId: foreignCategory, ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }] }]) {
-        const response = await h.app.inject({ method, url, payload });
+        const headers = method === 'PATCH' ? versionedMutationHeaders() : undefined;
+        const response = await h.app.inject({ method, url, payload, headers });
         assert.equal(response.statusCode, 403, response.body);
       }
     }
-    const verification = await h.app.inject({ method: 'POST', url: `/api/v1/recipes/${recipe}/verify`, payload: { ingredients: [ingredient] } });
+    const verification = await h.app.inject({ method: 'POST', url: `/api/v1/recipes/${recipe}/verify`,
+      payload: { ingredients: [ingredient] }, headers: versionedMutationHeaders() });
     assert.equal(verification.statusCode, 403, verification.body);
     assert.deepEqual([...(await connection`SELECT name,status FROM recipes`)], [{ name: 'Original', status: 'unverified' }]);
     const valid = await h.app.inject({ method: 'POST', url: '/api/v1/recipes', payload: { name: 'Valid', categoryId: ownedCategory, ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }] } });

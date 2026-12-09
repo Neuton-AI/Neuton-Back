@@ -30,13 +30,9 @@ export class RecipeController {
     const mutation = syncMutation(request, 'recipe', id, 'recipes.archive');
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, requireExistingDocument: true, requireVersionedEdit: true },
+      { ...mutation, requireExistingDocument: true },
       async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.recipeService.inTransaction(tx, afterCommit)
-            : this.recipeService;
-        return service.archiveRecipe(actor, id);
+        return this.recipeService.inTransaction(tx, afterCommit).archiveRecipe(actor, id);
       },
     );
     return sendMutation(response, result);
@@ -97,11 +93,7 @@ export class RecipeController {
       actor,
       syncMutation(request, 'recipe', id, 'recipes.edit'),
       async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.recipeService.inTransaction(tx, afterCommit)
-            : this.recipeService;
-        return service.editRecipe(actor, id, recipePatchSchema.parse(body));
+        return this.recipeService.inTransaction(tx, afterCommit).editRecipe(actor, id, recipePatchSchema.parse(body));
       },
     );
     return sendMutation(response, result);
@@ -123,11 +115,7 @@ export class RecipeController {
       actor,
       syncMutation(request, 'recipe', id, 'recipes.verify'),
       async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.recipeService.inTransaction(tx, afterCommit)
-            : this.recipeService;
-        return service.verifyRecipe(actor, id, input);
+        return this.recipeService.inTransaction(tx, afterCommit).verifyRecipe(actor, id, input);
       },
     );
     return sendMutation(response, result);

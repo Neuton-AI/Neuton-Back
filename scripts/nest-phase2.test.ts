@@ -6,6 +6,7 @@ import { Module } from '@nestjs/common';
 import type { Database } from '../src/db/client.js';
 import type { Receipt, ReceiptItem } from '../src/db/schema/receipts.js';
 import { FakeDb } from './support/fakeDb.js';
+import { queueVersionedMutation } from './support/versionedMutation.js';
 import {
   buildNestPhase2App,
   SHOP_ID,
@@ -270,9 +271,12 @@ test('Nest rejects verification before a receipt finishes extraction', async () 
   });
   const owner = await buildNestPhase2App(db as unknown as Database);
   try {
-    await request(owner.app.getHttpServer()).post(`/api/v1/receipts/${ID}/verify`)
-      .set(headers).send({ items: [{ id: ID, accepted: true }] }).expect(409);
-    assert.deepEqual(db.callSequence(), ['select:receipts']);
+    const response = await request(owner.app.getHttpServer()).post(`/api/v1/receipts/${ID}/verify`)
+      .set(headers).set(queueVersionedMutation(db, ID)).send({ items: [{ id: ID, accepted: true }] }).expect(409);
+    assert.match(response.body.error.message, /extraction/i);
+    const statements = db.callSequence();
+    assert.deepEqual(statements.filter(statement => statement !== 'execute:sql'), ['select:receipts']);
+    assert.equal(statements.at(-1), 'select:receipts');
   } finally {
     await owner.close();
   }

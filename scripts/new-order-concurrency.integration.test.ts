@@ -105,7 +105,9 @@ test('editing retains saved prices and invoice number, reviews new prices and re
     assert.equal((await edit('2.60', syncVersion)).statusCode, 409);
     assert.equal((await f.counts())?.number, 1);
 
-    const delivered = await f.app.inject({ method: 'POST', url: `${url}/verify`, headers: f.headers });
+    const delivered = await f.app.inject({ method: 'POST', url: `${url}/verify`, headers: {
+      ...f.headers, 'x-sync-id': randomUUID(), 'x-sync-version': String(version + 1), 'x-sync-base-version': String(version),
+    } });
     assert.equal(delivered.statusCode, 200, delivered.body);
     const deliveredVersion = (await read()).json().syncVersion;
     const locked = await edit('2.60', deliveredVersion);

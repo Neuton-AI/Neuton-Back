@@ -2,6 +2,7 @@ import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { ZodError } from 'zod';
 import type { ActorContext } from '../src/modules/identity/contracts.js';
 import type { ChangesRequest, DocumentKind, SyncMutation } from '../src/modules/sync/contracts.js';
 import { AppError } from '../src/lib/errors.js';
@@ -93,7 +94,8 @@ test(
       const guarded: SyncMutation = {
         action: { permission: 'recipes.edit' },
         projectResponse: (current, body) => ({ currentRole: current.role, body }),
-        mutationId: randomUUID(), version: first.updatedAt + 10, kind: 'recipe', documentId: recipeId,
+        mutationId: randomUUID(), version: first.updatedAt + 10, baseVersion: first.updatedAt,
+        kind: 'recipe', documentId: recipeId,
         requireExistingDocument: true, method: 'PATCH', path: `/recipes/${recipeId}`, body: { name: 'Projection test' }, status: 200,
       };
       let writes = 0;
@@ -117,11 +119,11 @@ test(
       }, operation)).body, { currentRole: 'owner', body: { syncConflict: true } });
       assert.equal(writes, 1);
       assert.equal(effects, 1);
-      assert.deepEqual((await sync.mutate(actor, { ...guarded, mutationId: undefined }, operation)).body,
-        { currentRole: 'owner', body: { saved: true } });
-      assert.equal(writes, 2);
+      await assert.rejects(sync.mutate(actor, { ...guarded, mutationId: undefined }, operation), ZodError);
+      assert.equal(writes, 1);
+      assert.equal(effects, 1);
       const mutationId = randomUUID();
-      const patch = (name: string, updatedAt: number, id = randomUUID()) =>
+      const patch = (name: string, updatedAt: number, baseVersion: number, id = randomUUID()) =>
         app.inject({
           method: 'PATCH',
           url: `/api/v1/recipes/${recipeId}`,
@@ -129,6 +131,7 @@ test(
             ...headers,
             'x-sync-id': id,
             'x-sync-version': String(updatedAt),
+            'x-sync-base-version': String(baseVersion),
           },
           payload: {
             name,
@@ -146,21 +149,21 @@ test(
               : {}),
           },
         });
-      const pushed = await patch('First edit', version, mutationId);
+      const pushed = await patch('First edit', version, first.updatedAt, mutationId);
       assert.equal(pushed.statusCode, 200, pushed.body);
       assert.equal(pushed.json().recipe.name, 'First edit');
       assert.equal((await document(recipeId)).updatedAt, version);
       assert.deepEqual(
-        (await patch('First edit', version, mutationId)).json(),
+        (await patch('First edit', version, first.updatedAt, mutationId)).json(),
         pushed.json(),
       );
       assert.equal(
-        (await patch('Different request', version, mutationId)).statusCode,
+        (await patch('Different request', version, first.updatedAt, mutationId)).statusCode,
         409,
       );
-      assert.equal((await patch('Newer edit', version + 100)).statusCode, 200);
+      assert.equal((await patch('Newer edit', version + 100, version)).statusCode, 200);
       assert.equal(
-        (await patch('Delayed older client', version + 50)).json().syncConflict,
+        (await patch('Delayed older client', version + 50, version)).json().syncConflict,
         true,
       );
       const row = await db.execute(
@@ -170,7 +173,7 @@ test(
       const current = await changes();
       const { cursor, accessKey } = current;
       assert.deepEqual((await changes({ cursor, accessKey })).documents, []);
-      const invalid = await patch('', version + 200);
+      const invalid = await patch('', version + 200, version + 100);
       assert.equal(invalid.statusCode, 400);
       assert.equal((await document(recipeId)).updatedAt, version + 100);
       assert.equal(
@@ -221,6 +224,16 @@ test(
       const orderPayload = { customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2024-02-29T12:00:00Z',
         deliveryFee: '0.00', deliveryDate: '2024-02-29', items: [{ recipeId: orderRecipeId, quantity: 1, expectedUnitPrice: '4.05' }] };
       const orderVersion = Date.now() + 100_000;
+      const rejectedCreateHeaders: Record<string, string>[] = [
+        { 'x-sync-id': randomUUID() },
+        { 'x-sync-version': String(orderVersion) },
+        { 'x-sync-id': randomUUID(), 'x-sync-version': String(orderVersion), 'x-sync-base-version': '1' },
+      ];
+      for (const metadata of rejectedCreateHeaders) {
+        const rejected = await app.inject({ method: 'POST', url: '/api/v1/orders',
+          headers: { ...headers, ...metadata }, payload: orderPayload });
+        assert.equal(rejected.statusCode, 400, rejected.body);
+      }
       const mutateOrder = (path: string, mutation: string, version: number, payload?: object, baseVersion?: number) =>
         app.inject({ method: 'POST', url: `/api/v1/orders${path}`, headers: {
           ...headers, 'x-sync-id': mutation, 'x-sync-version': String(version),
@@ -245,6 +258,7 @@ test(
       const nameBefore = (await db.execute(sql`select name from recipes where id=${recipeId}::uuid`))[0]?.name;
       await rejectReceipt(() => app.inject({ method: 'PATCH', url: `/api/v1/recipes/${recipeId}`, headers: {
         ...headers, 'x-sync-id': rejectedMutation, 'x-sync-version': String(beforeRecipeRollback.updatedAt + 100),
+        'x-sync-base-version': String(beforeRecipeRollback.updatedAt),
       }, payload: { name: 'Must roll back' } }));
       assert.equal((await db.execute(sql`select name from recipes where id=${recipeId}::uuid`))[0]?.name, nameBefore);
       assert.equal((await recipeAudits())[0]?.count, auditCountBefore, 'rolled-back recipe edit emits no audit');
@@ -252,6 +266,7 @@ test(
         from recipe_ingredients where recipe_id=${recipeId}::uuid order by id`)];
       await rejectReceipt(() => app.inject({ method: 'POST', url: `/api/v1/recipes/${recipeId}/verify`, headers: {
         ...headers, 'x-sync-id': rejectedMutation, 'x-sync-version': String(beforeRecipeRollback.updatedAt + 100),
+        'x-sync-base-version': String(beforeRecipeRollback.updatedAt),
       }, payload: { ingredients: [{ rawName: 'Must roll back', rawMaterialName: 'Must roll back', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }] } }));
       assert.equal((await db.execute(sql`select status from recipes where id=${recipeId}::uuid`))[0]?.status, 'unverified');
       assert.deepEqual([...await db.execute(sql`select id,raw_name,quantity,base_unit_amount
@@ -280,11 +295,13 @@ test(
         await admin.close();
       }
       const conflictSnapshot = { order: created.json().order, totals: createdTotals };
+      const createdOrderBase = (await document(conflictSnapshot.order.id)).updatedAt;
       await assert.rejects(sync.mutate({ ...actor, role: 'admin' }, {
         action: { permission: 'orders.edit' },
         kind: 'order', documentId: conflictSnapshot.order.id, status: 200,
         method: 'PATCH', path: `/orders/${conflictSnapshot.order.id}`, body: undefined,
-        mutationId: undefined, version: undefined, projectResponse: projectOrderResponse,
+        mutationId: randomUUID(), version: createdOrderBase + 1, baseVersion: createdOrderBase,
+        projectResponse: projectOrderResponse,
       }, async () => {
         throw new AppError(409, 'CONFLICT', 'Order changed', { snapshot: conflictSnapshot });
       }), (error: unknown) => {
@@ -343,7 +360,7 @@ test(
       assert.equal(unavailable.statusCode, 409, unavailable.body);
       assert.equal(unavailable.json().error.code, 'NO_AVAILABLE_ITEMS');
 
-      const verify = (id: string) => mutateOrder(`/${createdOrderId}/verify`, id, orderVersion + 100);
+      const verify = (id: string) => mutateOrder(`/${createdOrderId}/verify`, id, orderVersion + 100, undefined, createdOrderBase);
       await rejectReceipt(() => verify(rejectedMutation));
       assert.equal((await orderState())[0]?.status, 'processing');
       assert.deepEqual((await audits()).map(row => row.event_type), ['ORDER_CREATED']);
@@ -354,7 +371,8 @@ test(
       const member = await buildSyncApplication(db, actor.shop, userId, 'member');
       try {
         const replay = await member.inject({ method: 'POST', url: `/api/v1/orders/${createdOrderId}/verify`,
-          headers: { ...headers, 'x-sync-id': verifyMutation, 'x-sync-version': String(orderVersion + 100) } });
+          headers: { ...headers, 'x-sync-id': verifyMutation, 'x-sync-version': String(orderVersion + 100),
+            'x-sync-base-version': String(createdOrderBase) } });
         assert.equal(replay.statusCode, 403, replay.body);
         assert.doesNotMatch(replay.body, /"(?:netProfit|appliedProfitMargin|totalCost|unitCost)"\s*:/);
         const createReplay = await member.inject({ method: 'POST', url: '/api/v1/orders', payload: orderPayload,
@@ -401,7 +419,7 @@ test(
       assert.equal(snapshot.json().recipe.isActive, false);
       assert.equal(snapshot.json().recipe.costing.ingredients[0].rawName, 'Flour');
       assert.equal(
-        (await patch('Stale edit', archivedVersion - 50)).json().syncConflict,
+        (await patch('Stale edit', archivedVersion - 50, archivedVersion)).json().syncConflict,
         true,
       );
       const { presignDocument, completeDocument } =

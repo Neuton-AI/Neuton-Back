@@ -16,6 +16,7 @@ test('business service refuses member fulfillment before touching persistence', 
 import request from 'supertest';
 import { FakeDb } from './support/fakeDb.js';
 import { buildNestOrdersApp, SHOP_ID, USER_ID } from './support/nestOrdersApp.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
 import type { Order } from '../src/db/schema/orders.js';
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
 const RECIPE_ID = '11111111-1111-1111-1111-111111111111';
@@ -83,6 +84,7 @@ test('Nest create uses transactional invoice numbering, projects Admin totals an
     assert.equal(created.body.order.status, 'processing');
     assert.equal(created.body.totals.totalAmount, 10.2);
     assert.doesNotMatch(created.text, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
+    assert.deepEqual(fake.callsTo('execute', 'sql'), []);
     assert.equal(h.audits.length, 1);
     assert.equal((fake.onlyCallTo('insert', 'orders').values as {
       status: string;
@@ -105,13 +107,15 @@ test('Nest rejects a retired order document field before writing a manual order'
         ...reviewedInput, documentUrl,
       });
       assert.equal(created.status, 400);
-      const edited = await request(server).patch(`/api/v1/orders/${ORDER_ID}`).set(auth).send({
-        deliveryFee: 0, documentUrl, items: [{ lineId: RECIPE_ID, quantity: 1 }],
-      });
+      assert.match(created.text, /documentUrl/);
+      const edited = await request(server).patch(`/api/v1/orders/${ORDER_ID}`).set(auth)
+        .set(versionedMutationHeaders()).send({
+          deliveryFee: 0, documentUrl, items: [{ lineId: RECIPE_ID, quantity: 1 }],
+        });
       assert.equal(edited.status, 400);
+      assert.match(edited.text, /documentUrl/);
     }
-    assert.equal(fake.callsTo('insert', 'orders').length, 0);
-    assert.equal(fake.callsTo('update', 'orders').length, 0);
+    assert.deepEqual(fake.calls, []);
   } finally {
     await h.close();
   }
@@ -123,9 +127,16 @@ test('Nest verify enforces terminal and compare-and-set errors', async () => {
   const h = await buildNestOrdersApp('owner', fake as never);
   try {
     const server = h.app.getHttpServer();
-    assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 200);
-    assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 400);
-    assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 409);
+    const path = `/api/v1/orders/${ORDER_ID}/verify`;
+    const delivered = await request(server).post(path).set(auth).set(queueVersionedMutation(fake, ORDER_ID));
+    assert.equal(delivered.status, 200);
+    assert.equal(delivered.body.order.status, 'delivered');
+    const terminal = await request(server).post(path).set(auth).set(queueVersionedMutation(fake, ORDER_ID, 101));
+    assert.equal(terminal.status, 400);
+    assert.match(terminal.body.error.message, /already delivered/);
+    const concurrent = await request(server).post(path).set(auth).set(queueVersionedMutation(fake, ORDER_ID, 101));
+    assert.equal(concurrent.status, 409);
+    assert.match(concurrent.body.error.message, /changed during verification/);
     assert.equal((await request(server).delete(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 404);
     assert.deepEqual(h.audits.map(audit => audit.eventType), ['ORDER_DELIVERED']);
   }
@@ -134,14 +145,17 @@ test('Nest verify enforces terminal and compare-and-set errors', async () => {
   }
 });
 test('Nest order authorization, missing resources and input validation have stable statuses', async () => {
-  const h = await buildNestOrdersApp('member', new FakeDb({ 'select:orders': [[]] }) as never);
+  const fake = new FakeDb({ 'select:orders': [[]] });
+  const h = await buildNestOrdersApp('member', fake as never);
   try {
     const server = h.app.getHttpServer();
     assert.equal((await request(server).get('/api/v1/orders')).status, 401);
     assert.equal((await request(server).get('/api/v1/orders').set({ ...auth, 'x-shop-id': USER_ID })).status, 403);
     assert.equal((await request(server).get('/api/v1/orders/not-id').set(auth)).status, 400);
     assert.equal((await request(server).get(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 404);
-    assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 403);
+    assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`)
+      .set(auth).set(versionedMutationHeaders())).status, 403);
+    assert.deepEqual(fake.callSequence(), ['select:orders']);
   }
   finally {
     await h.close();

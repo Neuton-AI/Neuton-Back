@@ -109,7 +109,13 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     assert.equal(recipeRow?.status, 'pending');
     const recipePath = `/api/v1/recipes/${recipe.recipeId}`;
     const adminCatalog = request(catalogApps[1]!.app.getHttpServer());
-    await adminCatalog.post(`${recipePath}/verify`).set(headers).send({}).expect(409);
+    const recipeMutationHeaders = async () => {
+      const snapshot = await adminCatalog.get(recipePath).set({ ...headers, 'x-sync-snapshot': 'true' }).expect(200);
+      const base = Number(snapshot.body.syncVersion);
+      return { ...headers, 'x-sync-id': randomUUID(), 'x-sync-version': String(base + 1), 'x-sync-base-version': String(base) };
+    };
+    const pendingHeaders = await recipeMutationHeaders();
+    await adminCatalog.post(`${recipePath}/verify`).set(pendingHeaders).send({}).expect(409);
     const worker: WorkerDeps = {
       db,
       getObjectBytes: async () => new Uint8Array(source.byteSize),
@@ -170,8 +176,10 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
         assert.equal(body.recipe.sources[0].storagePath, recipe.sources[0].storagePath);
       });
     }
-    await adminCatalog.patch(recipePath).set(headers).send({ name: 'Reviewed focaccia' }).expect(200);
-    await adminCatalog.post(`${recipePath}/verify`).set(headers).send({}).expect(200).expect(({ body }) => {
+    const editHeaders = await recipeMutationHeaders();
+    await adminCatalog.patch(recipePath).set(editHeaders).send({ name: 'Reviewed focaccia' }).expect(200);
+    const verifyHeaders = await recipeMutationHeaders();
+    await adminCatalog.post(`${recipePath}/verify`).set(verifyHeaders).send({}).expect(200).expect(({ body }) => {
       assert.equal(body.recipe.status, 'verified');
       assert.equal(body.recipe.name, 'Reviewed focaccia');
     });

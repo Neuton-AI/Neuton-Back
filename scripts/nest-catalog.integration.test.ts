@@ -180,8 +180,15 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
         const created = await api.post('/api/v1/recipes').set(headers)
           .send({ ...recipeInput, name: `${role} manual recipe` }).expect(201);
         const path = `/api/v1/recipes/${created.body.recipe.id}`;
-        await api.patch(path).set(headers).send({ description: 'Edited' }).expect(200);
-        await api.post(`${path}/verify`).set(headers).send({}).expect(200).expect(({ body }) => {
+        const mutationHeaders = async () => {
+          const snapshot = await api.get(path).set({ ...headers, 'x-sync-snapshot': 'true' }).expect(200);
+          const base = Number(snapshot.body.syncVersion);
+          return { ...headers, 'x-sync-id': randomUUID(), 'x-sync-version': String(base + 1), 'x-sync-base-version': String(base) };
+        };
+        const editHeaders = await mutationHeaders();
+        await api.patch(path).set(editHeaders).send({ description: 'Edited' }).expect(200);
+        const verifyHeaders = await mutationHeaders();
+        await api.post(`${path}/verify`).set(verifyHeaders).send({}).expect(200).expect(({ body }) => {
           assert.equal(body.recipe.status, 'verified');
           assert.equal(body.recipe.description, 'Edited');
         });

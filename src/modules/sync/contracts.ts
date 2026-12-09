@@ -14,7 +14,7 @@ export const changesSchema = z.object({
   cursor: revision.optional(),
   accessKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   page: z.object({ through: revision, after: changePosition }).optional(),
-}).refine(({ cursor, accessKey, page }) => !(cursor || page) || !!accessKey);
+}).strict().refine(({ cursor, accessKey, page }) => !(cursor || page) || !!accessKey);
 export type ChangesRequest = z.infer<typeof changesSchema>;
 export const documentReadPermissions = {
   receipt: 'receipts.view',
@@ -28,11 +28,8 @@ export function readableDocumentKinds(role: ShopRole): DocumentKind[] {
   );
 }
 
-export const syncVersionSchema = z.coerce
-  .number()
-  .int()
-  .positive()
-  .max(Number.MAX_SAFE_INTEGER);
+export const syncVersionSchema = z.union([z.string().regex(/^[1-9]\d*$/).transform(Number), z.number()])
+  .pipe(z.number().int().positive().safe());
 export interface SyncMutation {
   action: { permission: ShopPermission };
   /** Project the outgoing body or error details using the current actor. */
@@ -48,7 +45,14 @@ export interface SyncMutation {
   status: number;
   /** Return 404 for a missing scoped document after checking for a replay. */
   requireExistingDocument?: boolean;
-  requireVersionedEdit?: boolean;
   /** Internal caller policy; applied before the outer transaction's first read. */
   transactionIsolation?: 'serializable';
 }
+
+export type ParsedSyncMutation = Omit<SyncMutation, 'mutationId' | 'version' | 'baseVersion' | 'documentId'> & {
+  id: string;
+  parsedVersion: number;
+} & (
+  | { documentId: string; baseVersion: number }
+  | { documentId: null; baseVersion?: never }
+);

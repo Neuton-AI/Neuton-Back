@@ -3,15 +3,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeDb, type FakeResponses } from './support/fakeDb.js';
 import { buildCatalogApp } from './support/catalogApp.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
 
 const recipeId = '66666666-6666-6666-6666-666666666666';
 const url = `/api/v1/recipes/${recipeId}`;
-const headers = {
-  'x-sync-id': '77777777-7777-4777-8777-777777777777',
-  'x-sync-version': '101',
-  'x-sync-base-version': '100',
-};
-const versionedRecipe = [[], [], [{ id: recipeId }], [{ updated_at: 100, deleted: false }]];
+const headers = versionedMutationHeaders();
 
 async function harness(responses: FakeResponses) {
   const db = new FakeDb(responses);
@@ -26,9 +22,9 @@ async function harness(responses: FakeResponses) {
 }
 
 test('versioned recipe archive updates the active flag and timestamp in the sync transaction', async () => {
-  const h = await harness({ 'execute:sql': versionedRecipe, 'update:recipes': [[{ id: recipeId }]] });
+  const h = await harness({ 'update:recipes': [[{ id: recipeId }]] });
   try {
-    const response = await h.archive();
+    const response = await h.archive(queueVersionedMutation(h.db, recipeId));
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { ok: true });
     const update = h.db.onlyCallTo('update', 'recipes');
@@ -42,9 +38,9 @@ test('versioned recipe archive updates the active flag and timestamp in the sync
 });
 
 test('recipe archive advances the timestamp for a new mutation on an already archived recipe', async () => {
-  const h = await harness({ 'execute:sql': versionedRecipe, 'update:recipes': [[], [{ id: recipeId }]] });
+  const h = await harness({ 'update:recipes': [[], [{ id: recipeId }]] });
   try {
-    const response = await h.archive();
+    const response = await h.archive(queueVersionedMutation(h.db, recipeId));
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { ok: true });
     const updates = h.db.callsTo('update', 'recipes');
@@ -68,10 +64,10 @@ test('recipe archive returns 404 for a recipe missing in this shop', async () =>
 });
 
 test('recipe archive stops the sync transaction when the database rejects the update', async () => {
-  const h = await harness({ 'execute:sql': versionedRecipe });
+  const h = await harness({});
   h.db.failOn('update', 'recipes', new Error('database failure'));
   try {
-    const response = await h.archive();
+    const response = await h.archive(queueVersionedMutation(h.db, recipeId));
     assert.equal(response.statusCode, 500);
     assert.equal(h.db.callSequence().at(-1), 'update:recipes');
   } finally {

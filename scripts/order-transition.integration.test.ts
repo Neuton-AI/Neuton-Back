@@ -6,7 +6,10 @@ import postgres from 'postgres';
 import { orders } from '../src/db/schema/index.js';
 import * as schema from '../src/db/schema/index.js';
 import type { Database } from '../src/db/client.js';
-import { buildOrdersApp, SHOP_ID } from './support/ordersApp.js';
+import { OrdersPersistence } from '../src/modules/orders/orders.persistence.js';
+import { OrdersService } from '../src/modules/orders/orders.service.js';
+import { OrdersAudit } from '../src/modules/orders/orders.audit.js';
+import { actorFor, SHOP_ID } from './support/nestOrdersApp.js';
 
 const databaseUrl = testDatabaseUrl;
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
@@ -45,7 +48,6 @@ test('order verification cannot overwrite a concurrent cancellation, verificatio
 }, async () => {
   const connection = postgres(databaseUrl!, { max: 1 });
   const database = drizzle(connection, { schema });
-  const app = await buildOrdersApp('owner');
   try {
     // These temporary tables are connection-local and never touch real tables.
     await connection`CREATE TEMP TABLE orders (LIKE public.orders INCLUDING DEFAULTS)`;
@@ -54,19 +56,18 @@ test('order verification cannot overwrite a concurrent cancellation, verificatio
       await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
       const selected = deferred();
       const resume = deferred();
-      app.use({ db: {
+      const persistence = new OrdersPersistence({
         select: (...args: Parameters<typeof database.select>) =>
           pauseAfterSelect(database.select(...args), selected, resume),
         update: database.update.bind(database),
-      } as unknown as Database });
+      } as unknown as Database);
+      const service = new OrdersService(persistence, new OrdersAudit());
 
-      const verifying = app.app.inject({ method: 'POST', url: `/api/v1/orders/${ORDER_ID}/verify` });
-      // Injection is lazy until consumed.
-      const result = Promise.resolve(verifying);
+      const result = service.verify(actorFor(), ORDER_ID);
       await Promise.race([
         selected.promise,
-        result.then(response => {
-          throw new Error(`Verification ended before its read barrier: ${response.statusCode} ${response.body}`);
+        result.then(() => {
+          throw new Error('Verification ended before its read barrier');
         }),
       ]);
       if (competitor === 'cancelled') {
@@ -77,14 +78,12 @@ test('order verification cannot overwrite a concurrent cancellation, verificatio
         await connection`DELETE FROM orders WHERE id = ${ORDER_ID}`;
       }
       resume.resolve();
-      const response = await result;
-      assert.equal(response.statusCode, 409, `${competitor} must win over the stale verification`);
-      assert.equal(response.json().error.code, 'CONFLICT');
+      await assert.rejects(result, { statusCode: 409, code: 'CONFLICT' },
+        `${competitor} must win over the stale verification`);
       const [stored] = await database.select().from(orders);
       assert.equal(stored?.status, competitor === 'deleted' ? undefined : competitor);
     }
   } finally {
-    await app.close();
     await connection.end();
   }
 });

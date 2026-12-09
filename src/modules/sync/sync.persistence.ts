@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
-import { readableDocumentKinds, type ChangesRequest, type DocumentKind, type SyncMutation } from './contracts.js';
+import { readableDocumentKinds, type ChangesRequest, type DocumentKind, type ParsedSyncMutation } from './contracts.js';
 import { getShopPermissions } from '../identity/authorization.js';
 import type { ShopRole } from '../identity/contracts.js';
 import { conflict, forbidden, notFound } from '../../lib/errors.js';
@@ -68,7 +68,7 @@ export class SyncPersistence {
 
   async mutate(
     actor: { shopId: string; userId: string },
-    input: SyncMutation & { id: string; parsedVersion: number },
+    input: ParsedSyncMutation,
     operation: (tx: SyncTransaction) => Promise<unknown>,
   ) {
     const signature = JSON.stringify({
@@ -76,7 +76,7 @@ export class SyncPersistence {
       method: input.method,
       body: input.body ?? null,
       version: input.parsedVersion,
-      ...(input.baseVersion === undefined ? {} : { baseVersion: input.baseVersion }),
+      ...(input.documentId === null ? {} : { baseVersion: input.baseVersion }),
     });
     return this.database.transaction(async (tx) => {
       if (input.transactionIsolation === 'serializable') {
@@ -108,16 +108,17 @@ export class SyncPersistence {
         const versions = await tx.execute(
           sql`select * from document_versions where shop_id=${actor.shopId}::uuid and kind=${input.kind} and id=${input.documentId}::uuid`,
         );
-        if (input.requireExistingDocument && (!locked[0] || versions[0]?.deleted)) {
+        const current = versions[0];
+        if ((!locked[0] && !current) || (input.requireExistingDocument && (!locked[0] || current?.deleted))) {
           throw notFound('Document not found');
         }
         if (
-          !versions[0] ||
-          versions[0].deleted ||
-          (input.baseVersion !== undefined && Number(versions[0].updated_at) !== input.baseVersion) ||
-          Number(versions[0].updated_at) >= input.parsedVersion
-        )
+          !locked[0] || !current || current.deleted ||
+          Number(current.updated_at) !== input.baseVersion ||
+          Number(current.updated_at) >= input.parsedVersion
+        ) {
           return { status: 200, body: { syncConflict: true } };
+        }
       }
       await tx.execute(
         sql`select set_config('neuton.sync_version',${String(input.parsedVersion)},true)`,

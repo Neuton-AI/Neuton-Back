@@ -197,6 +197,8 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
   try {
     // These temporary tables are connection-local and never touch real tables.
     await connection`CREATE TEMP TABLE orders (LIKE public.orders INCLUDING DEFAULTS)`;
+    const service = app.app.get(OrdersService);
+    const actor = actorFor();
     for (const competitor of ['cancelled', 'delivered', 'deleted'] as const) {
       await connection`DELETE FROM orders`;
       await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
@@ -206,10 +208,11 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
           select: (...args: Parameters<typeof database.select>) => pauseAfterSelect(database.select(...args), selected, resume),
           update: database.update.bind(database),
         } as unknown as Database });
-      const verifying = request(app.app.getHttpServer()).post(`/api/v1/orders/${ORDER_ID}/verify`).set({ cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID });
-      // Supertest starts the request when its promise is consumed.
-      const result = Promise.resolve(verifying);
-      await selected.promise;
+      const result = service.verify(actor, ORDER_ID);
+      await Promise.race([
+        selected.promise,
+        result.then(() => { throw new Error('Verification ended before its read barrier'); }),
+      ]);
       if (competitor === 'cancelled') {
         await connection`UPDATE orders SET status = 'cancelled', cancellation_made_items = false, cancelled_at = now() WHERE id = ${ORDER_ID}`;
       } else if (competitor === 'delivered') {
@@ -218,9 +221,8 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
         await connection`DELETE FROM orders WHERE id = ${ORDER_ID}`;
       }
       resume.resolve();
-      const response = await result;
-      assert.equal(response.status, 409, `${competitor} must win over the stale verification`);
-      assert.equal(response.body.error.code, 'CONFLICT');
+      await assert.rejects(result, { statusCode: 409, code: 'CONFLICT' },
+        `${competitor} must win over the stale verification`);
       const [stored] = await database.select().from(orders);
       assert.equal(stored?.status, competitor === 'deleted' ? undefined : competitor);
     }
@@ -228,10 +230,8 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
     // Transaction-bound services queue audit/log effects for the owner of the outer commit.
     await connection`DELETE FROM orders`;
     await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
-    const service = app.app.get(OrdersService);
     const effects: (() => Promise<void>)[] = [];
     const auditCount = app.audits.length;
-    const actor = actorFor();
     const successLogs: unknown[] = [];
     actor.log = { ...actor.log, info: (...args: unknown[]) => { successLogs.push(args); } };
     await assert.rejects(database.transaction(async (tx) => {

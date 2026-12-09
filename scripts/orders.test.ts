@@ -19,6 +19,7 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { FakeDb } from './support/fakeDb.js';
 import { buildOrdersApp, SHOP_ID, TEST_SHOP } from './support/ordersApp.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
 import { orderItems } from '../src/db/schema/index.js';
 
 const RECIPE_ID = '11111111-1111-1111-1111-111111111111';
@@ -72,6 +73,10 @@ async function harness(role = 'owner', responses: Record<string, unknown[]> = {}
     db,
     async post(url: string, body?: Record<string, unknown>) {
       const response = await testApp.app.inject({ method: 'POST', url, payload: { customerName: 'Dana', destinationAddress: 'Market Street', ...body } });
+      return { status: response.statusCode, body: response.json() as any };
+    },
+    async verify(headers: Record<string, string>) {
+      const response = await testApp.app.inject({ method: 'POST', url: `/api/v1/orders/${ORDER_ID}/verify`, headers });
       return { status: response.statusCode, body: response.json() as any };
     },
     async get(url: string) {
@@ -145,10 +150,11 @@ test('POST /orders/:id/verify moves processing -> delivered for Owner and Admin'
       'update:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered' }]],
     });
     try {
-      const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+      const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
       assert.equal(status, 200, `role=${role} should be allowed`);
       assert.equal(body.order.status, 'delivered');
       const update = h.db.onlyCallTo('update', 'orders');
+      assert.equal(update.inTransaction, true);
       assert.deepEqual(update.set, { status: 'delivered' });
     } finally {
       await h.close();
@@ -161,7 +167,7 @@ test('POST /orders/:id/verify rejects an already-delivered order with 400', asyn
     'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered' }]],
   });
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
     assert.equal(status, 400);
     assert.match(body.error.message, /already delivered/);
     assert.deepEqual(
@@ -181,7 +187,7 @@ test('POST /orders/:id/verify reports a concurrent transition as 409', async () 
     'update:orders': [[]],
   });
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
     assert.equal(status, 409);
     assert.equal(body.error.code, 'CONFLICT');
   } finally {
@@ -201,11 +207,13 @@ test('the old order status endpoint is no longer registered', async () => {
 });
 
 test('POST /orders/:id/verify reads cross-shop access as 404', async () => {
-  const h = await harness('owner', { 'select:orders': [[]] });
+  const h = await harness('owner');
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(versionedMutationHeaders());
     assert.equal(status, 404);
     assert.equal(body.error.code, 'NOT_FOUND');
+    assert.deepEqual(h.db.callsTo('select', 'orders'), []);
+    assert.deepEqual(h.db.callsTo('update', 'orders'), []);
   } finally {
     await h.close();
   }
@@ -394,7 +402,7 @@ test('POST /orders/:id/verify cannot revive a cancelled order', async () => {
     'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'cancelled' }]],
   });
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
     assert.equal(status, 400);
     assert.match(body.error.message, /already cancelled/);
     assert.deepEqual(h.db.callsTo('update', 'orders'), []);

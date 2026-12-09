@@ -66,9 +66,7 @@ export class ReceiptsController {
     const result = await this.sync.mutate(
       actor, syncMutation(request, 'receipt', id, 'receipts.edit_draft'),
       async (tx, afterCommit) => {
-        const service = tx && afterCommit
-          ? this.receipts.inTransaction(tx, afterCommit) : this.receipts;
-        return service.edit(actor, id, input);
+        return this.receipts.inTransaction(tx, afterCommit).edit(actor, id, input);
       },
     );
     return sendMutation(response, result);
@@ -85,11 +83,7 @@ export class ReceiptsController {
       actor,
       syncMutation(request, 'receipt', id, 'receipts.verify'),
       async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.receipts.inTransaction(tx, afterCommit)
-            : this.receipts;
-        return service.verify(actor, id, verifySchema.parse(body));
+        return this.receipts.inTransaction(tx, afterCommit).verify(actor, id, verifySchema.parse(body));
       },
     );
     return sendMutation(response, result);
