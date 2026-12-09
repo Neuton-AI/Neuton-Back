@@ -52,11 +52,10 @@ export class RecipeService {
   async archiveRecipe(
     actor: ActorContext,
     id: string,
-    versioned: boolean,
-  ): Promise<{ ok: true; mode: 'soft' }> {
+  ): Promise<{ ok: true }> {
     requireShopPermission(actor, 'recipes.archive');
-    const archived = await this.persistence.archiveRecipe(actor.shop.id, id, versioned);
-    if (!archived) return { ok: true, mode: 'soft' };
+    const archived = await this.persistence.archiveRecipe(actor.shop.id, id);
+    if (!archived) return { ok: true };
 
     await this.committed(async () => {
       await this.audit.record(actor, {
@@ -71,7 +70,7 @@ export class RecipeService {
         'recipe archived',
       );
     });
-    return { ok: true, mode: 'soft' };
+    return { ok: true };
   }
   async manualProduct(
     actor: ActorContext,

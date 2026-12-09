@@ -34,6 +34,10 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       CREATE TABLE ${namespace}.categories (LIKE public.categories INCLUDING ALL);
       CREATE TABLE ${namespace}.inventory_items (LIKE public.inventory_items INCLUDING ALL);
       CREATE TABLE ${namespace}.recipes (LIKE public.recipes INCLUDING ALL);
+      CREATE TABLE ${namespace}.document_versions (LIKE public.document_versions INCLUDING ALL);
+      CREATE TABLE ${namespace}.document_mutations (LIKE public.document_mutations INCLUDING ALL);
+      CREATE TRIGGER recipe_document_version AFTER INSERT OR UPDATE OR DELETE ON ${namespace}.recipes
+        FOR EACH ROW EXECUTE FUNCTION public.track_document_version('recipe');
       CREATE TABLE ${namespace}.recipe_ingredients (LIKE public.recipe_ingredients INCLUDING ALL);
       CREATE TABLE ${namespace}.general_prices (LIKE public.general_prices INCLUDING ALL);
       CREATE TABLE ${namespace}.media_uploads (LIKE public.media_uploads INCLUDING ALL);
@@ -155,7 +159,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
     const member = request(app.app.getHttpServer());
     const draftPath = `/api/v1/recipes/${draftId}`;
-    await member.delete(draftPath).set(headers).expect(403);
+    await member.post(`${draftPath}/archive`).set(headers).expect(403);
     await member.post('/api/v1/recipes').set(headers).send(recipeInput).expect(403);
     await member.patch(draftPath).set(headers).send({ name: 'Unauthorized' }).expect(403);
     await member.post(`${draftPath}/verify`).set(headers).send({}).expect(403);
@@ -202,11 +206,20 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
         await connection`INSERT INTO media_uploads (id,shop_id,uploaded_by,kind,recipe_id,sources)
           VALUES (${randomUUID()},${SHOP_ID},${USER_ID},'recipe',${id},${JSON.stringify(sources)}::jsonb)`;
         const path = `/api/v1/recipes/${id}`;
-        await api.delete(path).set(headers).expect(200, { ok: true, mode: 'soft' });
+        const snapshot = await api.get(path).set({ ...headers, 'x-sync-snapshot': 'true' }).expect(200);
+        const base = snapshot.body.syncVersion as number;
+        const archiveHeaders = {
+          ...headers,
+          'x-sync-id': randomUUID(),
+          'x-sync-version': String(base + 1),
+          'x-sync-base-version': String(base),
+        };
+        await api.post(`${path}/archive`).set(archiveHeaders).expect(200, { ok: true });
         const [archived] = await connection`SELECT updated_at, storage_path, image_url FROM recipes WHERE id=${id}`;
         assert.equal(archived?.storage_path, storagePath);
         assert.equal(archived?.image_url, previewPath);
-        await api.delete(path).set(headers).expect(200, { ok: true, mode: 'soft' });
+        await api.post(`${path}/archive`).set(archiveHeaders).expect(200, { ok: true });
+        await api.post(`${path}/archive`).set(archiveHeaders).expect(200, { ok: true });
         assert.deepEqual((await connection`SELECT updated_at FROM recipes WHERE id=${id}`)[0]?.updated_at, archived?.updated_at);
         assert.deepEqual((await connection`SELECT sources FROM media_uploads WHERE recipe_id=${id}`)[0]?.sources, sources);
         await member.get(path).set(headers).expect(200).expect(({ body }) => {
@@ -222,7 +235,9 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       assert.deepEqual(new Set(recipeNames(await get('/recipes?includeUnverified=true'))), new Set(['Committed recipe', 'admin manual recipe', 'owner manual recipe']));
       const orderableNames = recipeNames(await get('/recipes'));
       assert.deepEqual(new Set(orderableNames), new Set(['admin manual recipe', 'owner manual recipe']));
-      await api.delete(`/api/v1/recipes/${foreignId}`).set(headers).expect(404);
+      await api.post(`/api/v1/recipes/${foreignId}/archive`).set({
+        ...headers, 'x-sync-id': randomUUID(), 'x-sync-version': '2', 'x-sync-base-version': '1',
+      }).expect(404);
     } finally {
       await admin.close();
     }

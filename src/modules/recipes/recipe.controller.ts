@@ -1,4 +1,4 @@
-import { Req, Res, Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Req, Res, Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
@@ -18,7 +18,8 @@ export class RecipeController {
     @Inject(SyncService) private readonly sync: SyncService,
   ) {}
 
-  @Delete('recipes/:id')
+  @Post('recipes/:id/archive')
+  @HttpCode(200)
   async archiveRecipe(
     @CurrentActor() actor: ActorContext,
     @Param() params: unknown,
@@ -29,13 +30,13 @@ export class RecipeController {
     const mutation = syncMutation(request, 'recipe', id, 'recipes.archive');
     const result = await this.sync.mutate(
       actor,
-      { ...mutation, requireExistingDocument: true },
+      { ...mutation, requireExistingDocument: true, requireVersionedEdit: true },
       async (tx, afterCommit) => {
         const service =
           tx && afterCommit
             ? this.recipeService.inTransaction(tx, afterCommit)
             : this.recipeService;
-        return service.archiveRecipe(actor, id, mutation.mutationId !== undefined);
+        return service.archiveRecipe(actor, id);
       },
     );
     return sendMutation(response, result);

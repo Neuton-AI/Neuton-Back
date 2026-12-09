@@ -74,7 +74,7 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     assert.equal(current.recipes.used + current.recipes.reserved, 5);
     const [manual, product] = results;
     if (manual?.status === 'fulfilled') {
-      await recipes.archiveRecipe(shopId, manual.value.id, false);
+      await recipes.archiveRecipe(shopId, manual.value.id);
       await presign(imported);
     } else {
       assert.equal(product?.status, 'fulfilled');

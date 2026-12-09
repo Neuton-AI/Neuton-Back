@@ -46,7 +46,7 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `POST /api/v1/recipes/:id/manual-product` | `recipes.edit` for creating a product price in the recipe editor. | [Manual product](../scripts/manual-product.test.ts) |
 | `POST /api/v1/recipes/:id/barcode-price` | `recipes.edit` for barcode lookup and saving a price. | [Recipe editor](../scripts/recipe-editor.test.ts) |
 | `POST /api/v1/recipes/:id/verify` | `recipes.verify`. Ingredient corrections also require `recipes.edit` before replay or write. | [Verification HTTP](../scripts/verification-routes.test.ts), [atomic sync](../scripts/document-sync.integration.test.ts) |
-| `DELETE /api/v1/recipes/:id` | `recipes.archive` via the legacy URL. Retains rows, order history and media. | [Archive and sync](../scripts/document-sync.integration.test.ts) |
+| `POST /api/v1/recipes/:id/archive` | `recipes.archive` with versioned mutation metadata. Retains detail, order history and media. | [Archive and sync](../scripts/document-sync.integration.test.ts) |
 | `GET /api/v1/inventory` | `inventory.view` for item and stock reads. | [Catalog isolation](../scripts/nest-catalog.integration.test.ts) |
 | `POST /api/v1/inventory/adjust` | `inventory.adjust` for quantity-only corrections with a durable idempotency key. | [Adjustment grants](../scripts/inventory-adjustments.test.ts), [adjustment transaction](../scripts/inventory-adjustments.integration.test.ts) |
 

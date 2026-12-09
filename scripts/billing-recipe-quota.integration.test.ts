@@ -33,7 +33,7 @@ test('only one create wins the final recipe slot and archiving frees it', {
 
     const edited = await recipes.editRecipe(shopId, accepted.value.id, { name: 'Edited at capacity' });
     assert.equal(edited.name, 'Edited at capacity');
-    assert.equal(await recipes.archiveRecipe(shopId, accepted.value.id, false), true);
+    assert.equal(await recipes.archiveRecipe(shopId, accepted.value.id), true);
     const replacement = await create('Replacement');
     assert.equal(replacement.isActive, true);
     const [counts] = await sql`select count(*) filter (where is_active)::int as active, count(*)::int as stored

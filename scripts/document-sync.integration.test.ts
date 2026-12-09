@@ -318,7 +318,18 @@ test(
       assert.deepEqual((await audits()).map(row => row.event_type), ['ORDER_CREATED']);
       const orderState = () => db.execute(sql`select status from orders where id=${createdOrderId}::uuid`);
 
-      const archiveReferenced = await app.inject({ method: 'DELETE', url: `/api/v1/recipes/${orderRecipeId}`, headers });
+      const archiveRecipe = (recipe: string, id: string, base: number, revision: number) => app.inject({
+        method: 'POST',
+        url: `/api/v1/recipes/${recipe}/archive`,
+        headers: {
+          ...headers,
+          'x-sync-id': id,
+          'x-sync-version': String(revision),
+          'x-sync-base-version': String(base),
+        },
+      });
+      const referencedVersion = (await check()).json().toPull.find((document: { id: string }) => document.id === orderRecipeId).updatedAt;
+      const archiveReferenced = await archiveRecipe(orderRecipeId, randomUUID(), referencedVersion, referencedVersion + 1);
       assert.equal(archiveReferenced.statusCode, 200, archiveReferenced.body);
       const retainedOrder = await app.inject({ method: 'GET', url: `/api/v1/orders/${createdOrderId}`, headers });
       assert.equal(retainedOrder.statusCode, 200, retainedOrder.body);
@@ -368,29 +379,19 @@ test(
       assert.equal((await check()).json().toPull.find((document: { id: string }) => document.id === createdOrderId).deleted, true);
       assert.deepEqual((await audits()).map(row => row.event_type), [...beforeCancelAudits, 'ORDER_CANCELLED']);
 
-      const beforeDelete = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
-      assert.ok(beforeDelete > beforeShopChange);
-      const archiveRecipe = (id: string, base: number, revision: number) => app.inject({
-        method: 'DELETE',
-        url: `/api/v1/recipes/${recipeId}`,
-        headers: {
-          ...headers,
-          'x-sync-id': id,
-          'x-sync-version': String(revision),
-          'x-sync-base-version': String(base),
-        },
-      });
+      const beforeArchive = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
+      assert.ok(beforeArchive > beforeShopChange);
       const archiveId = randomUUID();
-      const archivedVersion = beforeDelete + 100;
-      const archived = await archiveRecipe(archiveId, beforeDelete, archivedVersion);
+      const archivedVersion = beforeArchive + 100;
+      const archived = await archiveRecipe(recipeId, archiveId, beforeArchive, archivedVersion);
       assert.equal(archived.statusCode, 200, archived.body);
-      assert.deepEqual(archived.json(), { ok: true, mode: 'soft' });
-      assert.deepEqual((await archiveRecipe(archiveId, beforeDelete, archivedVersion)).json(), archived.json());
+      assert.deepEqual(archived.json(), { ok: true });
+      assert.deepEqual((await archiveRecipe(recipeId, archiveId, beforeArchive, archivedVersion)).json(), archived.json());
       const legacyCache = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
         payload: { documents: [{ kind: 'recipe', id: recipeId, updatedAt: archivedVersion, deleted: true }] } });
       assert.deepEqual(legacyCache.json().toPull.find((document: { id: string }) => document.id === recipeId),
         { kind: 'recipe', id: recipeId, updatedAt: archivedVersion, deleted: false });
-      assert.deepEqual((await archiveRecipe(randomUUID(), archivedVersion, archivedVersion + 100)).json(), archived.json());
+      assert.deepEqual((await archiveRecipe(recipeId, randomUUID(), archivedVersion, archivedVersion + 100)).json(), archived.json());
       const snapshot = await app.inject({ method: 'GET', url: `/api/v1/recipes/${recipeId}`,
         headers: { ...headers, 'x-sync-snapshot': 'true' } });
       assert.equal(snapshot.statusCode, 200, snapshot.body);

@@ -1,4 +1,5 @@
 import {SyncModule} from '../../src/modules/sync/sync.module.js';
+import { SYNC_DATABASE } from '../../src/modules/sync/sync.persistence.js';
 import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import type { ShopRole } from '../../src/modules/identity/contracts.js';
@@ -31,6 +32,7 @@ export async function buildNestCatalogApp(database: TransactionalDatabase, role:
         findProfile: async () => null,
     }],
     [INVENTORY_DATABASE, database], [RECIPE_DATABASE, database], [CATEGORIES_DATABASE, database],
+    [SYNC_DATABASE, database],
     [DomainAudit, { record: async (_actor: unknown, input: AuditInput) => { audits.push(input); } }],
   ], {
     origins: [], bodyLimit: 100000, rateLimit: { max: 1000, windowMs: 60000 },

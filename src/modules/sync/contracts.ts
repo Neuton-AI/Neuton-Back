@@ -57,6 +57,7 @@ export interface SyncMutation {
   status: number;
   /** Return 404 for a missing scoped document after checking for a replay. */
   requireExistingDocument?: boolean;
+  requireVersionedEdit?: boolean;
   /** Internal caller policy; applied before the outer transaction's first read. */
   transactionIsolation?: 'serializable';
 }

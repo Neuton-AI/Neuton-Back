@@ -6,7 +6,7 @@ import { requireShopPermission } from '../identity/authorization.js';
 import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
 import { documentReadPermissions, readableDocumentKinds, syncVersionSchema, type ChangesRequest, type SyncMutation } from './contracts.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
-import { AppError, forbidden, notFound } from '../../lib/errors.js';
+import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
 export type CommitEffect = (effect: () => Promise<void>) => void;
 @Injectable()
 export class SyncService {
@@ -60,6 +60,9 @@ export class SyncService {
     input: SyncMutation,
     operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
   ): Promise<{ status: number; body: unknown }> {
+    if (input.requireVersionedEdit && (input.mutationId === undefined || input.baseVersion === undefined)) {
+      throw badRequest('A mutation ID, revision, and base version are required');
+    }
     if (input.mutationId === undefined)
       return { status: input.status, body: await operation() };
     const id = z.string().uuid().parse(input.mutationId),
