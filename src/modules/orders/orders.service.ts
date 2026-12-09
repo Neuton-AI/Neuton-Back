@@ -6,7 +6,6 @@ import { OrdersAudit } from './orders.audit.js';
 import { AppError, badRequest, conflict } from '../../lib/errors.js';
 import { recordAudit } from '../../lib/audit.js';
 import { money, toNumber } from '../../lib/money.js';
-import { readOrderProfit } from '../../lib/orderProfit.js';
 import { calculateOrderPricing, calculateOrderTotals, calculateUnitCost } from '../../lib/pricing.js';
 import type { CancellationDecision, CancelOrderOutput, CreateOrderInput, ListOrdersInput, PricedOrderItem, CreateOrderOutput, ListOrdersOutput, OrderDetailOutput, OrderMutationOutput, RecordPaymentInput, UpdateOrderInput } from './contracts.js';
 import type { RecordRefundInput } from './contracts.js';
@@ -62,7 +61,7 @@ export class OrdersService {
     return projectOrderResponse(actor, {
       orders: rows.map(order => ({
         ...mapOrder(order),
-        netProfit: readOrderProfit(order),
+        netProfit: toNumber(order.profitSnapshot),
         paymentSummary: summarizeOrderPayments(order.status, order.totalAmount, history.get(order.id) ?? []),
       })),
       total,
@@ -88,11 +87,11 @@ export class OrdersService {
           recipeId: item.recipeId,
           name: item.name,
           quantity: item.quantity,
-          costComplete: item.costComplete ?? null,
+          costComplete: item.costComplete,
           unitCost: item.unitCost,
           unitPrice: item.unitPrice,
         })),
-        netProfit: readOrderProfit(order),
+        netProfit: toNumber(order.profitSnapshot),
         paymentSummary: summarizeOrderPayments(order.status, order.totalAmount, payments),
         paymentHistory: payments.map(payment => ({
           id: payment.id,
@@ -237,7 +236,7 @@ export class OrdersService {
     if (linesChanged) {
       profitSnapshot = money(totals.netProfit);
     } else {
-      // Preserve historical accounting and any sub-cent costing on metadata-only edits.
+      // Preserve saved accounting and any sub-cent costing on metadata-only edits.
       totals.totalCost = toNumber(order.totalCost);
       totals.totalAmount = Number(money(toNumber(order.totalAmount) - toNumber(order.deliveryFee) + body.deliveryFee));
     }

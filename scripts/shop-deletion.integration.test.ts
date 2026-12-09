@@ -110,10 +110,10 @@ test('owner delete removes one shop and refuses everyone else', {
     assert.ok(keptOrder);
     await connection`INSERT INTO order_payments (order_id, kind, amount, occurred_at, recorded_by_user_id) VALUES
       (${order.id}, 'deposit', 12.34, now(), ${owner.id}), (${keptOrder.id}, 'payment', 23.45, now(), ${owner.id})`;
-    const [line] = await connection`INSERT INTO order_items (shop_id, order_id, recipe_id, cost_complete)
-      VALUES (${shopId}, ${order.id}, ${recipe.id}, false) RETURNING id`;
-    await connection`INSERT INTO finished_stock (shop_id, recipe_id, source_order_item_id, quantity_added, quantity_remaining, unit_cost)
-      VALUES (${shopId}, ${recipe.id}, ${line!.id}, 1, 1, 4.10)`;
+    const [line] = await connection`INSERT INTO order_items (shop_id, order_id, recipe_id, recipe_name, cost_complete)
+      VALUES (${shopId}, ${order.id}, ${recipe.id}, 'Saved recipe', false) RETURNING id`;
+    await connection`INSERT INTO finished_stock (shop_id, recipe_id, source_order_item_id, quantity_added, quantity_remaining, unit_cost, cost_complete)
+      VALUES (${shopId}, ${recipe.id}, ${line!.id}, 1, 1, 4.10, false)`;
     await connection`INSERT INTO receipts (shop_id, storage_path) VALUES (${shopId}, ${`${shopId}/receipts/note.jpg`})`;
     await connection`INSERT INTO media_uploads (shop_id, kind, sources) VALUES (${shopId}, 'recipe', ${connection.json([{
       sourceId: randomUUID(), storagePath: path, contentType: 'image/jpeg', originalFilename: null, byteSize: 4,

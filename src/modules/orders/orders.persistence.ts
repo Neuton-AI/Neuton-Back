@@ -1,10 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
-import { orders, orderItems, orderItemRecipeName, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
+import { orders, orderItems, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
 import type { Order } from '../../db/schema/orders.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
-import { orderProfitCorrection } from '../../lib/orderProfit.js';
 import { money, quantity as qty } from '../../lib/money.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import { conflict, notFound } from '../../lib/errors.js';
@@ -76,7 +75,7 @@ export class OrdersPersistence {
     if (query.status)
       conditions.push(eq(orders.status, query.status));
     const rows = await this.database
-      .select({ ...getTableColumns(orders), profitCorrection: orderProfitCorrection })
+      .select()
       .from(orders)
       .where(and(...conditions))
       // Secondary key is the invoice number (N-105): it is issued in creation
@@ -92,7 +91,7 @@ export class OrdersPersistence {
     return { rows, total: totalRows[0]?.count ?? 0 };
   }
   async find(shopId: string, id: string) {
-    const [order] = await this.database.select({ ...getTableColumns(orders), profitCorrection: orderProfitCorrection }).from(orders)
+    const [order] = await this.database.select().from(orders)
       .where(and(eq(orders.id, id), eq(orders.shopId, shopId), isNull(orders.deletedAt))).limit(1);
     if (!order)
       throw notFound('Order not found');
@@ -117,17 +116,13 @@ export class OrdersPersistence {
       .select({
         id: orderItems.id,
         recipeId: orderItems.recipeId,
-        // Snapshot first: renaming a recipe must not rewrite orders that
-        // already went out, and a recipe with no row left must not take its
-        // lines down with it.
-        name: orderItemRecipeName,
+        name: orderItems.recipeName,
         quantity: orderItems.quantity,
         costComplete: orderItems.costComplete,
         unitCost: orderItems.unitCost,
         unitPrice: orderItems.unitPrice,
       })
       .from(orderItems)
-      .leftJoin(recipes, and(eq(recipes.id, orderItems.recipeId), eq(recipes.shopId, shopId)))
       .where(and(eq(orderItems.orderId, id), eq(orderItems.shopId, shopId)))
       .orderBy(asc(orderItems.id));
   }

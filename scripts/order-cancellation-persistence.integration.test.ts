@@ -39,7 +39,7 @@ test('cancellation keeps paid or produced orders and does not schedule object de
     await assert.rejects(database.transaction(async tx => {
       // Force the real stock insert to fail after the cancellation update.
       await tx.insert(schema.finishedStock).values({ shopId, recipeId: recipe, sourceOrderItemId: line,
-        quantityAdded: 1, quantityRemaining: 1, unitCost: '12.34' });
+        quantityAdded: 1, quantityRemaining: 1, unitCost: '12.34', costComplete: false });
       return cancelProcessingOrder(tx, { shopId, userId, orderId: made }, {
         madeItems: true, stockItems: [{ orderItemId: line, quantity: 3 }],
       });

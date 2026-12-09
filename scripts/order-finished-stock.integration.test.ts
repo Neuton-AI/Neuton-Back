@@ -22,17 +22,17 @@ test('finished stock belongs to a saved line and legacy cancellations keep an un
         RETURNING cancellation_made_items, cancelled_at, cancelled_by_user_id`;
       assert.deepEqual(legacy, { cancellation_made_items: null, cancelled_at: null, cancelled_by_user_id: null });
       await tx`INSERT INTO recipes (id, shop_id, name) VALUES (${recipe}, ${shop}, 'Bread'), (${otherRecipe}, ${other}, 'Cake')`;
-      await tx`INSERT INTO order_items (id, shop_id, order_id, recipe_id, quantity, cost_complete) VALUES
-        (${line}, ${shop}, ${order}, ${recipe}, 3.75, true), (${crossShopLine}, ${other}, ${order}, ${otherRecipe}, 3, false)`;
+      await tx`INSERT INTO order_items (id, shop_id, order_id, recipe_id, recipe_name, quantity, cost_complete) VALUES
+        (${line}, ${shop}, ${order}, ${recipe}, 'Bread', 3.75, true), (${crossShopLine}, ${other}, ${order}, ${otherRecipe}, 'Cake', 3, false)`;
       const addStock = (source: string, shopId: string, recipeId: string, added: number, remaining: number) => tx.savepoint(save => save`
-        INSERT INTO finished_stock (shop_id, recipe_id, source_order_item_id, quantity_added, quantity_remaining, unit_cost)
-        VALUES (${shopId}, ${recipeId}, ${source}, ${added}, ${remaining}, 12.34) RETURNING quantity_remaining, cost_complete`);
+        INSERT INTO finished_stock (shop_id, recipe_id, source_order_item_id, quantity_added, quantity_remaining, unit_cost, cost_complete)
+        VALUES (${shopId}, ${recipeId}, ${source}, ${added}, ${remaining}, 12.34, true) RETURNING quantity_remaining, cost_complete`);
       await assert.rejects(addStock(line, shop, recipe, 3, 4), { code: '23514' });
       await assert.rejects(addStock(line, shop, recipe, 0, 0), { code: '23514' });
       await assert.rejects(addStock(line, shop, otherRecipe, 1, 1), { code: '23503' });
       await assert.rejects(addStock(crossShopLine, other, otherRecipe, 1, 1), { code: '23503' });
       const [stock] = await addStock(line, shop, recipe, 3, 3);
-      assert.deepEqual(stock, { quantity_remaining: 3, cost_complete: null });
+      assert.deepEqual(stock, { quantity_remaining: 3, cost_complete: true });
       await assert.rejects(addStock(line, shop, recipe, 1, 1), { code: '23505' });
       await assert.rejects(tx.savepoint(save => save`DELETE FROM order_items WHERE id = ${line}`),
         { constraint_name: 'finished_stock_source_line_fk' });

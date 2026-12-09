@@ -43,7 +43,7 @@ export const orders = pgTable('orders', {
   appliedProfitMargin: numeric('applied_profit_margin', { precision: 5, scale: 2 }),
   totalCost: numeric('total_cost', { precision: 10, scale: 2 }).notNull().default('0.00'),
   totalAmount: numeric('total_amount', { precision: 10, scale: 2 }).notNull().default('0.00'),
-  /** Partial-order profit freezes calculation precision lost by 2dp line costs. */
+  /** Saved profit retains calculation precision lost by 2dp line costs. */
   profitSnapshot: numeric('profit_snapshot', { precision: 10, scale: 2 }).notNull(),
   status: text('status').notNull().default('processing'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -84,15 +84,8 @@ export const orderItems = pgTable('order_items', {
   recipeId: uuid('recipe_id')
     .notNull()
     .references(() => recipes.id, { onDelete: 'restrict' }),
-  /**
-   * The recipe's name at the moment the order line was written (N-107).
-   *
-   * Order history is a record of what was sold, so renaming a recipe must not
-   * rewrite labels on orders that already went out. Nullable only so the
-   * migration can backfill; reads go through `orderItemRecipeName`, which falls
-   * back to the live name for any row that still predates the snapshot.
-   */
-  recipeName: text('recipe_name'),
+  /** The recipe's name when the order line was written. */
+  recipeName: text('recipe_name').notNull(),
   quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull().default('1'),
   /** Frozen when the line is written. */
   costComplete: boolean('cost_complete').notNull(),
@@ -111,7 +104,7 @@ export const finishedStock = pgTable('finished_stock', {
   quantityAdded: integer('quantity_added').notNull(),
   quantityRemaining: integer('quantity_remaining').notNull(),
   unitCost: numeric('unit_cost', { precision: 10, scale: 2 }).notNull(),
-  costComplete: boolean('cost_complete'),
+  costComplete: boolean('cost_complete').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   shopIdx: index('finished_stock_shop_id_idx').on(t.shopId),
@@ -121,15 +114,6 @@ export const finishedStock = pgTable('finished_stock', {
   quantityCheck: check('finished_stock_quantities_check',
     sql`${t.quantityAdded} > 0 AND ${t.quantityRemaining} BETWEEN 0 AND ${t.quantityAdded}`),
 }));
-
-/**
- * The label an order line reports: the name snapshotted when the line was
- * written, falling back to the live recipe name for rows that still predate
- * N-107's backfill. Snapshot-first is the point — renaming a recipe must never
- * rewrite orders that already went out, and a recipe with no row left must
- * never blank one.
- */
-export const orderItemRecipeName = sql<string>`coalesce(${orderItems.recipeName}, ${recipes.name})`;
 
 export type Order = typeof orders.$inferSelect;
 export type NewOrder = typeof orders.$inferInsert;

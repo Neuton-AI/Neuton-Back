@@ -19,7 +19,7 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { FakeDb } from './support/fakeDb.js';
 import { buildOrdersApp, SHOP_ID, TEST_SHOP } from './support/ordersApp.js';
-import { orderItemRecipeName } from '../src/db/schema/index.js';
+import { orderItems } from '../src/db/schema/index.js';
 
 const RECIPE_ID = '11111111-1111-1111-1111-111111111111';
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
@@ -266,13 +266,13 @@ test('POST /orders freezes the recipe name onto every line as it is created', as
   }
 });
 
-test('GET /orders/:id labels lines from the snapshot first, recipes only as a fallback', async () => {
+test('GET /orders/:id labels lines directly from saved names', async () => {
   const h = await harness('owner', {
     'select:orders': [
       [{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered', totalAmount: '10.00', deliveryFee: '0', totalCost: '4.00' }],
     ],
     'select:orderItems': [
-      [{ id: '77777777-7777-7777-7777-777777777777', recipeId: RECIPE_ID, name: 'Focaccia', quantity: '2.000', unitCost: '6.00', unitPrice: '9.00' }],
+      [{ id: '77777777-7777-7777-7777-777777777777', recipeId: RECIPE_ID, name: 'Focaccia', quantity: '2.000', costComplete: false, unitCost: '6.00', unitPrice: '9.00' }],
     ],
   });
   try {
@@ -280,21 +280,9 @@ test('GET /orders/:id labels lines from the snapshot first, recipes only as a fa
     assert.equal(status, 200);
     assert.equal(body.order.items[0].name, 'Focaccia');
 
-    // Both halves of the snapshot contract are in the statement the route
-    // actually sends: a label that reads `recipe_name` before the live name is
-    // what keeps a renamed recipe's old orders labelled, and what keeps the
-    // lines visible once their recipe has been deleted.
     const read = h.db.onlyCallTo('select', 'orderItems');
-    assert.deepEqual(
-      read.joins,
-      ['leftJoin'],
-      'a recipe row may be missing; the line must survive it',
-    );
-    const projectedName = new PgDialect().sqlToQuery((read.fields as { name: SQL }).name).sql;
-    assert.match(
-      projectedName,
-      /coalesce\("order_items"\."recipe_name",\s*"recipes"\."name"\)/,
-    );
+    assert.deepEqual(read.joins, []);
+    assert.equal((read.fields as { name: unknown }).name, orderItems.recipeName);
   } finally {
     await h.close();
   }

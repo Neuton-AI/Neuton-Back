@@ -186,10 +186,10 @@ test('order create persists the requested calendar date and server costing compl
   }
 });
 
-test('list and detail expose unknown historical dates and frozen line completeness', async () => {
+test('list and detail expose unknown saved dates and frozen line completeness', async () => {
   const fake = new FakeDb({
     'select:orders': [[storedOrder], [{ count: 1 }], [storedOrder]],
-    'select:orderItems': [[null, false, true].map((costComplete) => ({
+    'select:orderItems': [[false, true].map((costComplete) => ({
       id: RECIPE_ID, recipeId: RECIPE_ID, name: 'Frozen name', quantity: '1.000', unitCost: '2.00', unitPrice: '5.00', costComplete,
     }))],
   });
@@ -199,7 +199,7 @@ test('list and detail expose unknown historical dates and frozen line completene
     assert.equal(list.body.orders[0].deliveryDate, null);
     const detail = await request(h.app.getHttpServer()).get(`/api/v1/orders/${ORDER_ID}`).set(auth);
     assert.equal(detail.body.order.deliveryDate, null);
-    assert.deepEqual(detail.body.order.items.map((line: { costComplete: boolean | null }) => line.costComplete), [null, false, true]);
+    assert.deepEqual(detail.body.order.items.map((line: { costComplete: boolean }) => line.costComplete), [false, true]);
   } finally {
     await h.close();
   }

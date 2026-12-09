@@ -117,8 +117,7 @@ export interface OrderItemDto {
   recipeId: string;
   name: string;
   quantity: string;
-  /** null means the historical completeness was not recorded. */
-  costComplete: boolean | null;
+  costComplete: boolean;
   unitCost: string;
   unitPrice: string;
 }
@@ -141,7 +140,7 @@ export interface OrderTotals {
 
 // Stored cost fields expose the operands of the exact profit calculation.
 export const ownerOrderFinancialFields = [
-  'netProfit', 'profit', 'profitSnapshot', 'profitCorrection', 'appliedProfitMargin',
+  'netProfit', 'profit', 'profitSnapshot', 'appliedProfitMargin',
   'profitMargin', 'profitMarginPercent', 'totalCost', 'unitCost',
 ] as const;
 export const orderPaymentFields = ['paymentSummary', 'paymentHistory'] as const;
@@ -183,7 +182,7 @@ export interface FinishedStockDto {
   quantityAdded: number;
   quantityRemaining: number;
   unitCost: string;
-  costComplete: boolean | null;
+  costComplete: boolean;
   createdAt: string;
 }
 

@@ -1,19 +1,17 @@
 import type {DashboardSummary} from './contracts.js';
-import { and, desc, eq, getTableColumns, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { mapOrder } from '../orders/orders.persistence.js';
 import { db, type Database } from '../../db/client.js';
 import {
   inventoryItems,
   orderItems,
-  orderItemRecipeName,
   orders,
   receipts,
   recipes,
 } from '../../db/schema/index.js';
 
 import { round, toNumber } from '../../lib/money.js';
-import { orderProfitCorrection, partialLineProfitCorrection, readOrderProfit, storedOrderProfit } from '../../lib/orderProfit.js';
 import { average, median } from '../../lib/pricing.js';
 
 export type Period = '7d' | '30d' | '90d' | '12m';
@@ -63,18 +61,6 @@ export function previousPeriodStart(
 export function trendPercent(current: number, previous: number): number {
   if (previous === 0) return current === 0 ? 0 : Math.sign(current) * 100;
   return Math.round(((current - previous) / Math.abs(previous)) * 1000) / 10;
-}
-
-/** Billed revenue − delivery payouts − production cost − recorded expenses. */
-export function netProfitOf(
-  revenue: number,
-  delivery: number,
-  cost: number,
-  expenses: number,
-  profitCorrection = 0,
-): number {
-  const profit = revenue - delivery - cost - expenses;
-  return round(profit - profitCorrection, 2);
 }
 
 /**
@@ -150,6 +136,7 @@ export const countedAsSpend = eq(receipts.status, 'verified');
  * here does not throw, it just reports plausible numbers.
  */
 export const countedAsSale = sql`${isNull(orders.deletedAt)} and ${ne(orders.status, 'cancelled')}`;
+const totalOrderProfit = sql<string>`coalesce(sum(${orders.profitSnapshot}),0)`;
 
 export const ANALYTICS_DEPS = Symbol('ANALYTICS_DEPS');
 @Injectable()
@@ -175,7 +162,7 @@ export class AnalyticsPersistence {
         .select({
           revenue: sql<string>`coalesce(sum(${orders.totalAmount}),0)`,
           cost: sql<string>`coalesce(sum(${orders.totalCost}),0)`,
-          profitCorrection: sql<string>`coalesce(sum(${orderProfitCorrection}),0)`,
+          orderProfit: totalOrderProfit,
           delivery: sql<string>`coalesce(sum(${orders.deliveryFee}),0)`,
           count: sql<number>`count(*)::int`,
         })
@@ -196,9 +183,7 @@ export class AnalyticsPersistence {
       deps.db
         .select({
           revenue: sql<string>`coalesce(sum(${orders.totalAmount}),0)`,
-          delivery: sql<string>`coalesce(sum(${orders.deliveryFee}),0)`,
-          cost: sql<string>`coalesce(sum(${orders.totalCost}),0)`,
-          profitCorrection: sql<string>`coalesce(sum(${orderProfitCorrection}),0)`,
+          orderProfit: totalOrderProfit,
         })
         .from(orders)
         .where(
@@ -226,16 +211,10 @@ export class AnalyticsPersistence {
     const productionCost = toNumber(orderTotals[0]?.cost);
     const expenses = toNumber(expenseTotals[0]?.expenses);
 
-    const netProfit = netProfitOf(revenue, delivery, productionCost, expenses, toNumber(orderTotals[0]?.profitCorrection));
+    const netProfit = round(toNumber(orderTotals[0]?.orderProfit) - expenses, 2);
     const previousRevenue = toNumber(previousOrderTotals[0]?.revenue);
-    const previousProfit = netProfitOf(
-      previousRevenue,
-      toNumber(previousOrderTotals[0]?.delivery),
-      toNumber(previousOrderTotals[0]?.cost),
-      toNumber(previousExpenseTotals[0]?.expenses),
-      toNumber(previousOrderTotals[0]?.profitCorrection),
-    );
     const previousExpenses = toNumber(previousExpenseTotals[0]?.expenses);
+    const previousProfit = round(toNumber(previousOrderTotals[0]?.orderProfit) - previousExpenses, 2);
 
     const [topItem, orderStats, lowStock, graph] = await Promise.all([
       topPerformingItem(deps, shop.id, start),
@@ -281,7 +260,7 @@ export class AnalyticsPersistence {
     const deps = this.deps,
       shop = { id: shopId };
     const rows = await deps.db
-      .select({ ...getTableColumns(orders), profitCorrection: orderProfitCorrection })
+      .select()
       .from(orders)
       .where(and(eq(orders.shopId, shop.id), countedAsSale))
       .orderBy(desc(orders.orderDate))
@@ -290,7 +269,7 @@ export class AnalyticsPersistence {
     return {
       orders: rows.map((order) => ({
         ...mapOrder(order),
-        netProfit: readOrderProfit(order),
+        netProfit: toNumber(order.profitSnapshot),
       })),
     };
   }
@@ -326,15 +305,15 @@ async function topPerformingItem(
 ) {
   const rows = await deps.db
     .select({
-      // Keyed off the line, not the recipe: a recipe with no row left still has
-      // sales to report, and its label comes from the snapshot (N-107).
       recipeId: orderItems.recipeId,
-      name: orderItemRecipeName,
+      name: orderItems.recipeName,
       imageUrl: recipes.imageUrl,
       unitsSold: sql<string>`coalesce(sum(${orderItems.quantity}),0)`,
       revenue: sql<string>`coalesce(sum(${orderItems.quantity} * ${orderItems.unitPrice}),0)`,
-      cost: sql<string>`coalesce(sum(${orderItems.quantity} * ${orderItems.unitCost}),0)`,
-      profitCorrection: sql<string>`coalesce(sum(${partialLineProfitCorrection}),0)`,
+      profit: sql<string>`coalesce(sum(
+        case when ${orderItems.costComplete} then (${orderItems.unitPrice} - ${orderItems.unitCost}) * ${orderItems.quantity}
+        else 0 end
+      ),0)`,
     })
     .from(orderItems)
     .leftJoin(recipes, eq(recipes.id, orderItems.recipeId))
@@ -346,22 +325,20 @@ async function topPerformingItem(
         sql`${orders.orderDate} >= ${utcInstant(start)}::timestamptz`,
       ),
     )
-    .groupBy(orderItems.recipeId, orderItemRecipeName, recipes.imageUrl)
+    .groupBy(orderItems.recipeId, orderItems.recipeName, recipes.imageUrl)
     .orderBy(desc(sql`coalesce(sum(${orderItems.quantity}),0)`))
     .limit(1);
 
   const row = rows[0];
   if (!row) return null;
 
-  const revenue = toNumber(row.revenue);
-  const cost = toNumber(row.cost);
   return {
     recipeId: row.recipeId,
     name: row.name,
     imageUrl: row.imageUrl,
     unitsSold: toNumber(row.unitsSold),
-    revenue,
-    netProfit: round(revenue - cost - toNumber(row.profitCorrection), 2),
+    revenue: toNumber(row.revenue),
+    netProfit: round(toNumber(row.profit), 2),
   };
 }
 
@@ -372,7 +349,7 @@ async function orderProfitStats(
 ) {
   const rows = await deps.db
     .select({
-      netProfit: storedOrderProfit,
+      netProfit: orders.profitSnapshot,
     })
     .from(orders)
     .where(
@@ -433,9 +410,7 @@ async function profitGraph(
     .select({
       day: sql<string>`to_char(date_trunc('day', ${orders.orderDate} at time zone 'UTC'), 'YYYY-MM-DD')`,
       revenue: sql<string>`coalesce(sum(${orders.totalAmount}),0)`,
-      delivery: sql<string>`coalesce(sum(${orders.deliveryFee}),0)`,
-      cost: sql<string>`coalesce(sum(${orders.totalCost}),0)`,
-      profitCorrection: sql<string>`coalesce(sum(${orderProfitCorrection}),0)`,
+      orderProfit: totalOrderProfit,
     })
     .from(orders)
     .where(
@@ -470,24 +445,20 @@ async function profitGraph(
    */
   const byDay = new Map<
     string,
-    { revenue: number; delivery: number; cost: number; expenses: number; profitCorrection: number }
+    { revenue: number; orderProfit: number; expenses: number }
   >();
   for (const row of rows) {
     byDay.set(row.day, {
       revenue: toNumber(row.revenue),
-      delivery: toNumber(row.delivery),
-      cost: toNumber(row.cost),
+      orderProfit: toNumber(row.orderProfit),
       expenses: 0,
-      profitCorrection: toNumber(row.profitCorrection),
     });
   }
   for (const row of expenses) {
     const day = byDay.get(row.day) ?? {
       revenue: 0,
-      delivery: 0,
-      cost: 0,
+      orderProfit: 0,
       expenses: 0,
-      profitCorrection: 0,
     };
     byDay.set(row.day, {
       ...day,
@@ -501,10 +472,7 @@ async function profitGraph(
       date,
       revenue: day.revenue,
       expenses: day.expenses,
-      netProfit:
-        Math.round(
-          netProfitOf(day.revenue, day.delivery, day.cost, day.expenses, day.profitCorrection) * 100,
-        ) / 100,
+      netProfit: round(day.orderProfit - day.expenses, 2),
     }))
     .filter((day) => day.netProfit !== 0);
 }

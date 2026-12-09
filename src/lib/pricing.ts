@@ -198,7 +198,7 @@ export function applyWeightedAverage(
 }
 
 export interface OrderTotalsInput {
-  items: { quantity: number; unitCost: number; unitPrice: number; costComplete?: boolean | null }[];
+  items: { quantity: number; unitCost: number; unitPrice: number; costComplete: boolean }[];
   deliveryFee: number;
 }
 
@@ -217,7 +217,7 @@ export function calculateOrderTotals(input: OrderTotalsInput) {
   const totalCost = round(productionCost, 2);
   let netProfit = round(totalAmount - deliveryFee - totalCost, 2);
   if (input.items.some(item => item.costComplete === false)) {
-    const completeItems = input.items.filter(item => item.costComplete !== false);
+    const completeItems = input.items.filter(item => item.costComplete);
     const completeRevenue = completeItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
     const completeCost = completeItems.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
     netProfit = round(completeRevenue - completeCost, 2);
