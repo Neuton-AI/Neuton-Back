@@ -21,7 +21,6 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:validate": "tsx scripts/validate-migrations.ts",
-    "db:mark-applied": "tsx scripts/mark-applied.ts",
     "test:integrations": "tsx scripts/test-redis.ts && tsx scripts/test-upload-flow.ts",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio"
