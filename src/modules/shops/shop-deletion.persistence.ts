@@ -6,9 +6,7 @@ import {
   orderItems,
   orderPayments,
   orders,
-  receipts,
   recipeIngredients,
-  recipes,
   shopMembers,
   shops,
 } from '../../db/schema/index.js';
@@ -20,23 +18,11 @@ import { shopNameMatches } from './contracts.js';
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 async function storagePaths(tx: Transaction, shopId: string) {
-  const recipeRows = await tx
-    .select({ storagePath: recipes.storagePath })
-    .from(recipes)
-    .where(eq(recipes.shopId, shopId));
-  const receiptRows = await tx
-    .select({ storagePath: receipts.storagePath })
-    .from(receipts)
-    .where(eq(receipts.shopId, shopId));
   const uploads = await tx
     .select({ sources: mediaUploads.sources })
     .from(mediaUploads)
     .where(eq(mediaUploads.shopId, shopId));
-  return [
-    ...recipeRows.map((row) => row.storagePath),
-    ...receiptRows.map((row) => row.storagePath),
-    ...uploads.flatMap((upload) => upload.sources.flatMap(sourceStoragePaths)),
-  ];
+  return uploads.flatMap((upload) => upload.sources.flatMap(sourceStoragePaths));
 }
 
 /** Lock the shop, queue its files, then remove shop-owned rows. A thrown error rolls the transaction back. */

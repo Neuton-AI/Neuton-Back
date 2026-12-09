@@ -73,7 +73,6 @@ export const recipes = pgTable('recipes', {
   steps: jsonb('steps').$type<{ stepNumber: number; instruction: string }[]>().notNull().default([]),
   isActive: boolean('is_active').notNull().default(true),
   status: text('status', { enum: RECIPE_STATUSES }).notNull().default('pending'),
-  storagePath: text('storage_path'),
   errorMessage: text('error_message'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -81,9 +80,6 @@ export const recipes = pgTable('recipes', {
   shopNameUnique: uniqueIndex('recipes_shop_id_name_unique').on(t.shopId, t.name),
   shopIdx: index('recipes_shop_id_idx').on(t.shopId),
   shopStatusIdx: index('recipes_shop_id_status_idx').on(t.shopId, t.status),
-  shopStoragePathUnique: uniqueIndex('recipes_shop_id_storage_path_unique')
-    .on(t.shopId, t.storagePath)
-    .where(sql`${t.storagePath} IS NOT NULL`),
 }));
 
 /** Country-scoped catalog offers and shop-owned manual prices. */

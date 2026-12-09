@@ -163,8 +163,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       const [receipt] = await tx.insert(receipts).values({
         // The offline placeholder and the server row share one stable identity.
         id,
-        shopId: input.shopId, uploadedBy: input.userId, storagePath: first.storagePath,
-        contentType: first.contentType, originalFilename: first.originalFilename,
+        shopId: input.shopId, uploadedBy: input.userId,
         currency: input.currency, status: 'pending', progressMessage: 'Uploading document',
       }).returning({ id: receipts.id });
       if (!receipt) throw new Error('Receipt insert returned no row');
@@ -173,7 +172,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       const [recipe] = await tx.insert(recipes).values({
         id,
         shopId: input.shopId, name: `${(first.originalFilename ?? 'Document').slice(0, 160)} (${id})`,
-        storagePath: first.storagePath, status: 'pending', yieldQuantity: '1', yieldUnit: 'portion', allergens: [],
+        status: 'pending', yieldQuantity: '1', yieldUnit: 'portion', allergens: [],
       }).returning({ id: recipes.id });
       if (!recipe) throw new Error('Recipe insert returned no row');
       recipeId = recipe.id;

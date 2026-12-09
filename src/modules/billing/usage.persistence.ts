@@ -53,7 +53,11 @@ export async function readShopUsage(database: Queryable, shopId: string, now: Da
         WHEN access_until <= ${now.toISOString()}::timestamptz THEN 'free' ELSE plan END
       FROM shop_billing WHERE shop_id = ${shopId}), 'free') AS "plan",
       (SELECT count(*)::int FROM recipes WHERE shop_id = ${shopId}
-        AND is_active AND (storage_path IS NULL OR status IN ('verified', 'unverified'))) AS "savedRecipes",
+        AND is_active AND (status IN ('verified', 'unverified') OR NOT EXISTS (
+          SELECT 1 FROM media_uploads
+          WHERE media_uploads.recipe_id = recipes.id AND media_uploads.shop_id = recipes.shop_id
+            AND media_uploads.kind = 'recipe'
+        ))) AS "savedRecipes",
       (count(*) FILTER (WHERE kind = 'recipe' AND lease_until IS NOT NULL))::int AS "reservedRecipes",
       (count(*) FILTER (WHERE kind = 'receipt' AND period_start = ${period.startsAt}::timestamptz
         AND committed_at IS NOT NULL))::int AS "processedReceipts",

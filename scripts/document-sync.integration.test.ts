@@ -53,8 +53,7 @@ test(
       await db.execute(sql`insert into shops(country_code, id,name,slug) values ('ES', ${foreignShopId}::uuid,'Foreign shop',${foreignShopId})`);
       await db.execute(sql`insert into orders(id,shop_id,order_number,profit_snapshot)
         values (${foreignDocuments[0].id}::uuid,${foreignShopId}::uuid,1,0)`);
-      await db.execute(sql`insert into receipts(id,shop_id,storage_path) values
-        (${foreignDocuments[1].id}::uuid,${foreignShopId}::uuid,${`${foreignShopId}/fixture.jpg`})`);
+      await db.execute(sql`insert into receipts(id,shop_id) values (${foreignDocuments[1].id}::uuid,${foreignShopId}::uuid)`);
       await db.execute(sql`insert into recipes(id,shop_id,name) values (${foreignDocuments[2].id}::uuid,${foreignShopId}::uuid,'Foreign recipe')`);
       const compared = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
         payload: { documents: foreignDocuments.map(({ kind, id }) => ({ kind, id, updatedAt: 1 })) } });
@@ -461,7 +460,7 @@ test(
       assert.equal((await cleanupCount())[0]?.count,beforeCleanup);
       // Shop deletion cascades without trying to recreate a tombstone for a removed shop.
       await db.execute(
-        sql`insert into receipts(shop_id,storage_path) values (${shopId}::uuid,${`${shopId}/fixture.jpg`})`,
+        sql`insert into receipts(shop_id) values (${shopId}::uuid)`,
       );
     } finally {
       await app.close();

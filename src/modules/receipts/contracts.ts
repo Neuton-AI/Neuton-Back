@@ -48,9 +48,6 @@ export interface ReceiptDto {
   id: string;
   shopId: string;
   uploadedBy: string | null;
-  storagePath: string | null;
-  contentType: string | null;
-  originalFilename: string | null;
   merchantName: string | null;
   merchantAddress: string | null;
   receiptDate: string | null;

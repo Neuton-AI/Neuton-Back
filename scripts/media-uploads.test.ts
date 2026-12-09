@@ -76,7 +76,9 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     await post(member, 'presign', { kind: 'invalid', sources: [source] }).expect(400);
     await post(member, 'presign', { kind: 'recipe', sources: [source] }).expect(403);
     assert.equal((await db.select().from(mediaUploads).where(eq(mediaUploads.shopId, SHOP_ID))).length, 0);
-    const receipt = (await post(member, 'presign', { kind: 'receipt', sources: [source] }).expect(201)).body;
+    const receipt = (await post(member, 'presign', {
+      kind: 'receipt', sources: [source, { ...source, originalFilename: 'second-page.jpg' }],
+    }).expect(201)).body;
     const recipe = (await post(admin, 'presign', { kind: 'recipe', sources: [source] }).expect(201)).body;
     await post(member, 'complete', { uploadId: recipe.uploadId }).expect(403);
     await post(member, 'complete', { uploadId: receipt.uploadId }).expect(202);
@@ -92,6 +94,10 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     await db.update(receipts).set({ uploadedBy: otherUploaderId }).where(eq(receipts.id, receipt.receiptId));
     for (const app of apps) {
       const api = request(app.app.getHttpServer());
+      await api.get('/api/v1/receipts?search=SECOND-PAGE').set(headers).expect(200).expect(({ body }) => {
+        assert.deepEqual(body.receipts.map((row: { id: string }) => row.id), [receipt.receiptId]);
+        assert.equal('storagePath' in body.receipts[0], false);
+      });
       await api.get(`/api/v1/receipts/${receipt.receiptId}`).set(headers).expect(200).expect(({ body }) => {
         assert.equal(body.receipt.uploadedBy, otherUploaderId);
         assert.equal(body.receipt.sources[0].storagePath, receipt.sources[0].storagePath);
@@ -171,7 +177,7 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     });
 
     const [foreignReceipt] = await db.insert(receipts).values({
-      shopId: otherShopId, storagePath: `${otherShopId}/receipts/foreign.jpg`,
+      shopId: otherShopId,
     }).returning();
     const unboundPath = `${SHOP_ID}/receipts/unbound.jpg`;
     const [unbound] = await db.insert(mediaUploads).values({

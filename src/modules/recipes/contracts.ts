@@ -38,7 +38,6 @@ export interface RecipeDto extends RecipeCostingInput {
   steps: { stepNumber: number; instruction: string }[];
   isActive: boolean;
   status: string;
-  storagePath: string | null;
   errorMessage: string | null;
   createdAt: string;
   updatedAt: string;

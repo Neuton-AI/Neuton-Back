@@ -28,7 +28,7 @@ const recipe = {
   imageUrl: null, prepTimeMinutes: 0, yieldQuantity: '2.000', yieldUnit: 'portion',
   targetMarginPct: null, allergens: ['gluten'],
   steps: [{ stepNumber: 1, instruction: 'Use the reviewed quantity' }],
-  isActive: true, status: 'unverified', storagePath: `${SHOP_ID}/recipe.jpg`,
+  isActive: true, status: 'unverified',
   errorMessage: null, createdAt, updatedAt: createdAt,
 } satisfies Recipe;
 const ingredient = {

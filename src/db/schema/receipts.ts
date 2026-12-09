@@ -40,9 +40,6 @@ export const receipts = pgTable('receipts', {
     .notNull()
     .references(() => shops.id, { onDelete: 'cascade' }),
   uploadedBy: uuid('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
-  storagePath: text('storage_path'),
-  contentType: text('content_type'),
-  originalFilename: text('original_filename'),
   merchantName: text('merchant_name'),
   merchantAddress: text('merchant_address'),
   receiptDate: date('receipt_date'),

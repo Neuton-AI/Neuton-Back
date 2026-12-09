@@ -33,7 +33,7 @@ function mapRecipe(recipe: Recipe): RecipeDto {
     yieldUnit: recipe.yieldUnit, targetMarginPct: recipe.targetMarginPct,
     allergens: recipe.allergens?.slice() ?? null,
     steps: recipe.steps.map(step => ({ stepNumber: step.stepNumber, instruction: step.instruction })),
-    isActive: recipe.isActive, status: recipe.status, storagePath: recipe.storagePath,
+    isActive: recipe.isActive, status: recipe.status,
     errorMessage: recipe.errorMessage,
     createdAt: recipe.createdAt.toISOString(), updatedAt: recipe.updatedAt.toISOString(),
   };
@@ -107,7 +107,15 @@ export class RecipePersistence {
   async verifyRecipe(shopId: string, id: string, input: VerifyRecipeInput): Promise<RecipeDto> {
     const recipe = await this.database.transaction(async (tx) => {
       const rows = await tx
-        .select({ id: recipes.id, status: recipes.status, storagePath: recipes.storagePath })
+        .select({
+          status: recipes.status,
+          hasUpload: sql<boolean>`EXISTS (
+            SELECT 1 FROM ${mediaUploads}
+            WHERE ${mediaUploads.recipeId} = ${recipes.id}
+              AND ${mediaUploads.shopId} = ${recipes.shopId}
+              AND ${mediaUploads.kind} = 'recipe'
+          )`,
+        })
         .from(recipes)
         .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId)))
         .for('update')
@@ -115,7 +123,7 @@ export class RecipePersistence {
       const existing = rows[0];
       if (!existing) throw notFound('Recipe not found');
       if (existing.status === 'verified') throw conflict('Recipe is already verified');
-      if (existing.storagePath && existing.status !== 'unverified') {
+      if (existing.hasUpload && existing.status !== 'unverified') {
         throw conflict('Recipe must finish extraction before verification');
       }
       await assertCatalogLinks(tx, shopId, input);

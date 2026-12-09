@@ -201,8 +201,11 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       for (const id of [verifiedId, draftId]) {
         const storagePath = `${SHOP_ID}/recipes/${id}.jpg`;
         const previewPath = `${SHOP_ID}/recipes/${id}.webp`;
-        const sources = [{ sourceId: randomUUID(), storagePath, originalFilename: 'scan.jpg', contentType: 'image/jpeg', byteSize: 16, previewStoragePath: previewPath }];
-        await connection`UPDATE recipes SET storage_path=${storagePath}, image_url=${previewPath} WHERE id=${id}`;
+        const sources = [{
+          sourceId: randomUUID(), storagePath, originalFilename: 'scan.jpg', contentType: 'image/jpeg', byteSize: 16,
+          preview: { storagePath: previewPath, contentType: 'image/webp', width: 64, height: 64 },
+        }];
+        await connection`UPDATE recipes SET image_url=${previewPath} WHERE id=${id}`;
         await connection`INSERT INTO media_uploads (id,shop_id,uploaded_by,kind,recipe_id,sources)
           VALUES (${randomUUID()},${SHOP_ID},${USER_ID},'recipe',${id},${JSON.stringify(sources)}::jsonb)`;
         const path = `/api/v1/recipes/${id}`;
@@ -215,8 +218,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
           'x-sync-base-version': String(base),
         };
         await api.post(`${path}/archive`).set(archiveHeaders).expect(200, { ok: true });
-        const [archived] = await connection`SELECT updated_at, storage_path, image_url FROM recipes WHERE id=${id}`;
-        assert.equal(archived?.storage_path, storagePath);
+        const [archived] = await connection`SELECT updated_at, image_url FROM recipes WHERE id=${id}`;
         assert.equal(archived?.image_url, previewPath);
         await api.post(`${path}/archive`).set(archiveHeaders).expect(200, { ok: true });
         await api.post(`${path}/archive`).set(archiveHeaders).expect(200, { ok: true });

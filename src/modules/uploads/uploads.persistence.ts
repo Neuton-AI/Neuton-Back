@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, or, sql } from 'drizzle-orm';
 import { db } from '../../db/client.js';
-import { mediaUploads, receipts, recipes } from '../../db/schema/index.js';
+import { mediaUploads } from '../../db/schema/index.js';
 import {
   completeDocument,
   presignDocument,
@@ -49,18 +49,7 @@ export class UploadsPersistence {
         sql`(${mediaUploads.sources} @> ${JSON.stringify([{ storagePath: path }])}::jsonb
           OR ${mediaUploads.sources} @> ${JSON.stringify([{ preview: { storagePath: path } }])}::jsonb)`,
       )).limit(1);
-    if (upload) return this.services.createPresignedDownloadUrl(path);
-
-    if (canViewReceipts) {
-      const [receipt] = await this.services.db.select({ id: receipts.id }).from(receipts)
-        .where(and(eq(receipts.shopId, shopId), eq(receipts.storagePath, path))).limit(1);
-      if (receipt) return this.services.createPresignedDownloadUrl(path);
-    }
-    if (canViewRecipes) {
-      const [recipe] = await this.services.db.select({ id: recipes.id }).from(recipes)
-        .where(and(eq(recipes.shopId, shopId), eq(recipes.storagePath, path))).limit(1);
-      if (recipe) return this.services.createPresignedDownloadUrl(path);
-    }
-    throw notFound('File not found');
+    if (!upload) throw notFound('File not found');
+    return this.services.createPresignedDownloadUrl(path);
   }
 }

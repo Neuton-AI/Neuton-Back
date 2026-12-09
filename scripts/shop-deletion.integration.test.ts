@@ -97,7 +97,7 @@ test('owner delete removes one shop and refuses everyone else', {
     await connection`INSERT INTO categories (shop_id, name) VALUES (${shopId}, 'Produce')`;
     await connection`INSERT INTO inventory_items (shop_id, name, raw_material_name, unit, base_unit, base_unit_amount, base_unit_cost)
       VALUES (${shopId}, 'Flour', 'Flour', 'kg', 'g', 1000, 1)`;
-    await connection`INSERT INTO recipes (shop_id, name, storage_path) VALUES (${shopId}, 'Bread', ${path})`;
+    await connection`INSERT INTO recipes (id, shop_id, name) VALUES (${recipeId}, ${shopId}, 'Bread')`;
     const [recipe] = await connection<{ id: string }[]>`SELECT id FROM recipes WHERE shop_id = ${shopId}`;
     const [inventory] = await connection<{ id: string }[]>`SELECT id FROM inventory_items WHERE shop_id = ${shopId}`;
     assert.ok(recipe && inventory);
@@ -115,16 +115,23 @@ test('owner delete removes one shop and refuses everyone else', {
       VALUES (${shopId}, ${order.id}, ${recipe.id}, 'Saved recipe', false) RETURNING id`;
     await connection`INSERT INTO finished_stock (shop_id, recipe_id, source_order_item_id, quantity_added, quantity_remaining, unit_cost, cost_complete)
       VALUES (${shopId}, ${recipe.id}, ${line!.id}, 1, 1, 4.10, false)`;
-    await connection`INSERT INTO receipts (shop_id, storage_path) VALUES (${shopId}, ${`${shopId}/receipts/note.jpg`})`;
-    await connection`INSERT INTO media_uploads (shop_id, kind, sources) VALUES (${shopId}, 'recipe', ${connection.json([{
-      sourceId: randomUUID(), storagePath: path, contentType: 'image/jpeg', originalFilename: null, byteSize: 4,
-    }])})`;
-    await connection`INSERT INTO document_versions (shop_id, kind, id, updated_at) VALUES (${shopId}, 'recipe', ${recipeId}, 1)`;
+    const receiptId = randomUUID();
+    const receiptPath = `${shopId}/receipts/note.jpg`;
+    const uploadSource = (storagePath: string) => ({
+      sourceId: randomUUID(), storagePath, contentType: 'image/jpeg', originalFilename: null, byteSize: 4,
+    });
+    await connection`INSERT INTO receipts (id, shop_id) VALUES (${receiptId}, ${shopId})`;
+    await connection`INSERT INTO media_uploads (shop_id, kind, recipe_id, receipt_id, sources) VALUES
+      (${shopId}, 'recipe', ${recipe.id}, NULL, ${connection.json([uploadSource(path)])}),
+      (${shopId}, 'receipt', NULL, ${receiptId}, ${connection.json([uploadSource(receiptPath), uploadSource(path)])})`;
     await connection`INSERT INTO document_mutations (shop_id, id, user_id, request) VALUES (${shopId}, ${randomUUID()}, ${owner.id}, '{}')`;
     await connection`INSERT INTO audit_logs (shop_id, event_type) VALUES (${shopId}, 'SHOP_CREATED')`;
     await connection`INSERT INTO inventory_adjustment_batches (shop_id, id, user_id, request_hash) VALUES (${shopId}, ${inventoryId}, ${owner.id}, 'hash')`;
     await connection`INSERT INTO general_prices (raw_name, raw_material_name, country_code, sku) VALUES ('Shared flour', 'Flour', 'ES', '123')`;
-    await connection`INSERT INTO recipes (shop_id, name, storage_path) VALUES (${brokenId}, 'Outside', 'outside/path.jpg')`;
+    const [brokenRecipe] = await connection`INSERT INTO recipes (shop_id, name)
+      VALUES (${brokenId}, 'Outside') RETURNING id`;
+    await connection`INSERT INTO media_uploads (shop_id, kind, recipe_id, sources)
+      VALUES (${brokenId}, 'recipe', ${brokenRecipe!.id}, ${connection.json([uploadSource('outside/path.jpg')])})`;
 
     assert.equal((await api.delete(`/api/v1/shops/${shopId}`).send({ name: 'Doomed Shop' })).status, 401);
     const mismatch = await remove(owner, shopId, 'doomed shop');
@@ -161,7 +168,11 @@ test('owner delete removes one shop and refuses everyone else', {
     assert.equal((await connection`SELECT count(*)::int AS n FROM orders WHERE shop_id = ${shopId}`)[0]?.n, 0);
     const remainingPayments = await connection`SELECT order_id FROM order_payments WHERE order_id IN (${order.id}, ${keptOrder.id})`;
     assert.deepEqual(remainingPayments.map(payment => payment.order_id), [keptOrder.id]);
-    assert.equal((await connection`SELECT count(*)::int AS n FROM storage_object_deletions WHERE shop_id = ${shopId}`)[0]?.n, 3);
+    const deletions = await connection`SELECT storage_path FROM storage_object_deletions
+      WHERE shop_id = ${shopId} ORDER BY storage_path`;
+    assert.deepEqual(deletions.map((row) => row.storage_path), [
+      receiptPath, `${receiptPath}.preview-v1.webp`, path, `${path}.preview-v1.webp`,
+    ]);
     assert.equal((await connection`SELECT count(*)::int AS n FROM shops WHERE id = ${keptId}`)[0]?.n, 1);
     assert.equal((await connection`SELECT count(*)::int AS n FROM users WHERE id = ${owner.id}`)[0]?.n, 1);
     assert.equal((await connection`SELECT count(*)::int AS n FROM general_prices WHERE raw_name = 'Shared flour'`)[0]?.n, 1);

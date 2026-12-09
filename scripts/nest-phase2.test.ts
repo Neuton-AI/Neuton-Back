@@ -26,9 +26,6 @@ const receipt: Receipt = {
   id: ID,
   shopId: SHOP_ID,
   uploadedBy: USER_ID,
-  storagePath: `${SHOP_ID}/receipts/a.jpg`,
-  contentType: 'image/jpeg',
-  originalFilename: 'receipt.jpg',
   merchantName: 'User merchant',
   merchantAddress: null,
   receiptDate: '2026-01-01',
@@ -70,7 +67,7 @@ const item: ReceiptItem = {
 };
 const source = {
   sourceId: UPLOAD,
-  storagePath: receipt.storagePath!,
+  storagePath: `${SHOP_ID}/receipts/a.jpg`,
   contentType: 'image/jpeg',
   originalFilename: 'receipt.jpg',
   byteSize: 8,

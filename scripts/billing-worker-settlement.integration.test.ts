@@ -21,7 +21,6 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
     const userId = randomUUID();
     const uploadId = randomUUID();
     const quotaLeaseToken = randomUUID();
-    const storagePath = `${shopId}/receipts/front.jpg`;
     const sources = ['front', 'back'].map((page) => ({
       sourceId: randomUUID(), storagePath: `${shopId}/receipts/${page}.jpg`,
       contentType: 'image/jpeg', byteSize: 2, originalFilename: `${page}.jpg`,
@@ -30,7 +29,7 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
     await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
     await sql`insert into shop_billing (shop_id, plan, access_until)
       values (${shopId}, 'solo', now() + interval '1 day')`;
-    await sql`insert into receipts (id, shop_id, storage_path) values (${uploadId}, ${shopId}, ${storagePath})`;
+    await sql`insert into receipts (id, shop_id) values (${uploadId}, ${shopId})`;
     await sql`insert into media_uploads (id, shop_id, kind, receipt_id, sources, queued_at)
       values (${uploadId}, ${shopId}, 'receipt', ${uploadId}, ${sql.json(sources)}, now())`;
     await sql`insert into receipt_usage_periods (shop_id, starts_at, ends_at, timezone)
@@ -134,6 +133,7 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
       ...actor, body: { kind: 'recipe', sources: [{ contentType: 'image/jpeg', byteSize: 2 }] },
     });
     const recipeUpload = await presign();
+    assert.deepEqual((await readShopUsage(db, shopId, new Date())).recipes, { used: 4, reserved: 1, limit: 5 });
     await assert.rejects(presign(), { code: 'QUOTA_EXCEEDED' });
     await completeDocument(uploads, { ...actor, body: { uploadId: recipeUpload.uploadId } });
     assert.ok(recipeData);
