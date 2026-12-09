@@ -214,8 +214,7 @@ export async function completeDocument(deps: MediaUploadDeps, input: {
   if (upload.processedAt) return { ...identity, queued: true, jobId: mediaJobId(upload.id, quotaLeaseToken) };
   const enqueued = await deps.enqueueMediaJob({
     uploadId: upload.id, shopId: upload.shopId, uploadedBy: upload.uploadedBy,
-    kind,
-    ...(quotaLeaseToken ? { quotaLeaseToken } : {}), traceId: input.traceId,
+    kind, quotaLeaseToken, traceId: input.traceId,
   });
   return { ...identity, ...enqueued };
 }

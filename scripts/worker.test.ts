@@ -23,6 +23,7 @@ import { availableRecipeQuota, FakeDb, type FakeResponses } from './support/fake
 
 const SHOP_ID = '11111111-1111-1111-1111-111111111111';
 const UPLOAD_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const LEASE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const RECIPE_ROW = { id: 'rec-1', status: 'pending' };
 const STORAGE_PATH = `${SHOP_ID}/receipts/abc123.jpg`;
 
@@ -72,6 +73,7 @@ function harness(options: {
     uploadedBy: null,
     kind: 'receipt',
     uploadId: UPLOAD_ID,
+    quotaLeaseToken: LEASE,
     documentId: options.data?.kind === 'recipe' ? RECIPE_ROW.id : 'rcpt-1',
     sources: [{
       sourceId: UPLOAD_ID, storagePath: STORAGE_PATH, contentType: 'image/jpeg',
@@ -815,9 +817,7 @@ function groupedHarness(options: Parameters<typeof harness>[0] = {}): Harness {
   for (let read = 0; read < 4; read++) h.db.prepend('select', 'mediaUploads', [upload]);
   const documentTable = isReceipt ? 'receipts' : 'recipes';
   h.db.prepend('select', documentTable, [{ id: documentId }]);
-  const token = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  const hold = { id, leaseToken: token, leaseUntil: new Date(Date.now() + 60_000) };
-  h.jobData.quotaLeaseToken = token;
+  const hold = { id, leaseToken: h.jobData.quotaLeaseToken, leaseUntil: new Date(Date.now() + 60_000) };
   h.db.prepend('select', 'documentUsage', [hold]).prepend('select', 'documentUsage', [hold]);
   h.db.prepend('update', 'documentUsage', [{ id }]);
   return h;

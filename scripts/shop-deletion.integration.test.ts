@@ -32,6 +32,7 @@ test('a deleted shop stops a media job before it reads or writes the document', 
     uploadedBy: null,
     kind: 'recipe',
     uploadId: randomUUID(),
+    quotaLeaseToken: randomUUID(),
     documentId: randomUUID(),
     sources: [],
   } satisfies ProcessingDocument;

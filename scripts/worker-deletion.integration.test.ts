@@ -119,6 +119,7 @@ test(
       });
       const data: MediaJobData = {
         uploadId,
+        quotaLeaseToken: randomUUID(),
         shopId,
         uploadedBy: null,
         kind: 'receipt',

@@ -22,6 +22,7 @@ const SHOP = '11111111-1111-1111-1111-111111111111';
 const UPLOAD = '22222222-2222-2222-2222-222222222222';
 const USER = '33333333-3333-3333-3333-333333333333';
 const LEASE = '55555555-5555-4555-8555-555555555555';
+const receiptJob = { uploadId: UPLOAD, quotaLeaseToken: LEASE, shopId: SHOP, uploadedBy: USER, kind: 'receipt' } satisfies MediaJobData;
 const sources = [0, 1, 2, 3].map((index) => ({
   sourceId: `${index + 4}4444444-4444-4444-4444-444444444444`,
   storagePath: `${SHOP}/receipts/${index}.jpg`, contentType: index === 2 ? 'application/pdf' : 'image/jpeg',
@@ -339,8 +340,7 @@ test('a missing source stops the worker before any partial extraction', async ()
 
 test('durably processed group skips all worker effects after queue redelivery', async () => {
   const h = harness(upload({ processedAt: new Date(), queuedAt: new Date() }));
-  const data = { uploadId: UPLOAD, shopId: SHOP, uploadedBy: USER, kind: 'receipt' } as MediaJobData;
-  await runJob(data, { id: 'duplicate' } as Job<MediaJobData>, { db: h.deps.db } as WorkerDeps);
+  await runJob(receiptJob, { id: 'duplicate' } as Job<MediaJobData>, { db: h.deps.db } as WorkerDeps);
   assert.deepEqual(h.db.callSequence(), ['select:mediaUploads']);
 });
 
@@ -356,27 +356,33 @@ test('a failed stable queue job is restarted rather than acknowledged without wo
   let retries = 0;
   let additions = 0;
   const result = await enqueueMediaJobOn({
-    getJob: async () => ({ id: `upload-${UPLOAD}`, getState: async () => 'failed', retry: async () => { retries++; } }),
+    getJob: async () => ({ id: mediaJobId(UPLOAD, LEASE), getState: async () => 'failed', retry: async () => { retries++; } }),
     add: async () => { additions++; throw new Error('Must reuse the existing job'); },
-  } as never, { uploadId: UPLOAD, kind: 'receipt' } as MediaJobData);
-  assert.equal(result.jobId, `upload-${UPLOAD}`);
+  } as never, receiptJob);
+  assert.equal(result.jobId, mediaJobId(UPLOAD, LEASE));
   assert.equal(retries, 1);
   assert.equal(additions, 0);
 });
 
 test('an active stable queue job is not duplicated or restarted', async () => {
   const result = await enqueueMediaJobOn({
-    getJob: async () => ({ id: `upload-${UPLOAD}`, getState: async () => 'active', retry: async () => { throw new Error('Already running'); } }),
+    getJob: async () => ({ id: mediaJobId(UPLOAD, LEASE), getState: async () => 'active', retry: async () => { throw new Error('Already running'); } }),
     add: async () => { throw new Error('Must reuse the existing job'); },
-  } as never, { uploadId: UPLOAD, kind: 'receipt' } as MediaJobData);
-  assert.equal(result.jobId, `upload-${UPLOAD}`);
+  } as never, receiptJob);
+  assert.equal(result.jobId, mediaJobId(UPLOAD, LEASE));
 });
 
-test('ungrouped jobs are rejected before queue, database, or extraction effects', async () => {
-  const data = { kind: 'receipt', shopId: SHOP } as MediaJobData;
+test('jobs missing a group ID or reservation are rejected before queue or database effects', async () => {
   const forbidden = async () => { throw new Error('Queue must not be touched'); };
-  await assert.rejects(enqueueMediaJobOn({ getJob: forbidden, add: forbidden } as never, data), /Grouped uploadId is required/);
   const db = new FakeDb();
-  await assert.rejects(runJob(data, { id: 'legacy' } as Job<MediaJobData>, { db } as unknown as WorkerDeps), /A valid upload ID and shop ID are required/);
+  for (const data of [
+    { ...receiptJob, uploadId: undefined },
+    { ...receiptJob, quotaLeaseToken: undefined },
+  ]) {
+    await assert.rejects(enqueueMediaJobOn({ getJob: forbidden, add: forbidden } as never, data as unknown as MediaJobData),
+      /Media jobs require an upload ID and quota reservation/);
+    await assert.rejects(runJob(data, { id: 'malformed', updateProgress: async () => {} }, { db } as unknown as WorkerDeps),
+      { name: 'UnrecoverableError', message: /quota reservation/ });
+  }
   assert.equal(db.calls.length, 0);
 });

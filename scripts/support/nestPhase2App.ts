@@ -32,7 +32,7 @@ export async function buildNestPhase2App(
     getObjectMetadata: async () => ({ byteSize: 8, contentType: 'image/jpeg' }),
     enqueueMediaJob: async (data) => {
       dispatched.push(data);
-      return { queued: true, jobId: mediaJobId(data.uploadId!, data.quotaLeaseToken) };
+      return { queued: true, jobId: mediaJobId(data.uploadId, data.quotaLeaseToken) };
     },
     createPresignedDownloadUrl: async () => 'https://storage.test/download',
   };

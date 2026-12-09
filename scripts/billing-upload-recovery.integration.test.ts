@@ -32,7 +32,7 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
       enqueueMediaJob: async (data: MediaJobData) => {
         submitted.push(data);
         if (!dispatchAvailable) throw new Error('Queue unavailable');
-        return { queued: true, jobId: mediaJobId(data.uploadId!, data.quotaLeaseToken) };
+        return { queued: true, jobId: mediaJobId(data.uploadId, data.quotaLeaseToken) };
       },
     };
     const presign = (body: unknown) => presignDocument(deps, { body, shopId, userId, currency: 'USD', role: 'owner' });
@@ -81,15 +81,11 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
     assert.equal(row?.processed_at, null);
     const recipeState = () => sql`select status, error_message from recipes where id = ${initial.recipeId}`;
     const beforeInvalid = await recipeState();
-    for (const invalid of [
-      { ...secondJob, quotaLeaseToken: undefined },
-      { ...secondJob, kind: 'receipt' as const },
-    ]) {
-      await runJob(invalid, { id: 'invalid-attempt' } as Job<MediaJobData>, workerDeps);
-      await recordTerminalFailure(workerDeps, invalid, new Error('Invalid attempt failed'));
-      assert.deepEqual(await recipeState(), beforeInvalid);
-      assert.equal(await usage(), 1);
-    }
+    const wrongKind = { ...secondJob, kind: 'receipt' as const };
+    await runJob(wrongKind, { id: 'invalid-attempt' } as Job<MediaJobData>, workerDeps);
+    await recordTerminalFailure(workerDeps, wrongKind, new Error('Invalid attempt failed'));
+    assert.deepEqual(await recipeState(), beforeInvalid);
+    assert.equal(await usage(), 1);
 
     // Even if maintenance wins against a completion, the completion must acquire
     // a current hold in the same transaction that marks the upload queued.
@@ -104,17 +100,6 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
     await expire(initial.uploadId);
     await recoverExpiredQueuedUploads(workerDeps, async () => 'unknown');
     assert.equal(await usage(), 0);
-
-    await sql`delete from document_usage where document_id = ${initial.uploadId}`;
-    await sql`update media_uploads set queued_at = now() where id = ${initial.uploadId}`;
-    await runJob({ ...secondJob, quotaLeaseToken: undefined }, { id: 'missing-hold' } as Job<MediaJobData>, workerDeps);
-    const replacement = await presign(recipe);
-    await assert.rejects(complete(initial.uploadId), { code: 'QUOTA_EXCEEDED' });
-    await expire(replacement.uploadId);
-    await releaseAbandonedUploads(db);
-    await complete(initial.uploadId);
-    assert.ok(submitted.at(-1)?.quotaLeaseToken);
-    assert.equal(await usage(), 1);
   } finally {
     await Promise.all([sql.end(), appSql.end()]);
   }

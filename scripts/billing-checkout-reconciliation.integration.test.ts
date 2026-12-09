@@ -2,7 +2,7 @@ import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { Logger } from '../src/lib/logger/types.js';
 
 process.env.PADDLE_SANDBOX_SOLO_PRICE_ID = 'pri_00000000000000000000000018';
@@ -13,40 +13,25 @@ const customerId = 'ctm_00000000000000000000000018';
 const subscriptionId = 'sub_00000000000000000000000018';
 const paymentId = 'txn_00000000000000000000000018';
 
-test('activation is idempotent and checkout can stop without blocking a missed billing event', {
+test('pausing checkout still allows reconciliation and billing alerts', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const { db, sql } = await import('../src/db/client.js');
   const { documentUsage, paddleCheckoutIntents, paddleEventInbox, shopBilling } = await import('../src/db/schema/billing.js');
-  const { recipes } = await import('../src/db/schema/catalog.js');
   const { shops, shopMembers, users } = await import('../src/db/schema/identity.js');
-  const { mediaUploads } = await import('../src/db/schema/uploads.js');
-  const { activateBilling } = await import('../src/modules/billing/activation.js');
   const { reportBillingSignals } = await import('../src/modules/billing/billingSignals.js');
   const { CheckoutService, checkoutPurchasesEnabled, readCheckoutOptions } = await import('../src/modules/billing/checkout.js');
   const { prepareSubscription } = await import('../src/modules/billing/paddleProjection.js');
   const { readShopUsage } = await import('../src/modules/billing/usage.persistence.js');
-  const { settleUploadUsage } = await import('../src/modules/billing/quota.persistence.js');
   type Reader = import('../src/modules/billing/paddleReader.js').PaddleReader;
 
-  const cutoff = new Date('2026-11-01T00:00:00Z');
-  const later = new Date('2026-11-20T00:00:00Z');
+  const dueAt = new Date('2026-11-01T00:00:00Z');
   const now = new Date('2026-11-30T12:00:00Z');
   const shopId = randomUUID();
   const userId = randomUUID();
-  const recipeIds = Array.from({ length: 6 }, () => randomUUID());
-  const archivedId = randomUUID();
-  const addedAfterId = randomUUID();
-  const recipeUploadId = randomUUID();
-  const secondRecipeUploadId = randomUUID();
-  const receiptUploadId = randomUUID();
   const stuckIntentId = randomUUID();
   const failedEventId = `evt_${randomUUID()}`;
   const abandonedDocumentId = randomUUID();
-  const source = (name: string) => ({
-    sourceId: randomUUID(), storagePath: `${shopId}/${name}`, contentType: 'image/jpeg',
-    byteSize: 2, originalFilename: name,
-  });
   const warnings: Array<Record<string, unknown>> = [];
   const log = {
     debug() {}, info() {}, error() {}, fatal() {},
@@ -71,56 +56,15 @@ test('activation is idempotent and checkout can stop without blocking a missed b
       throw new Error('Reconciliation does not cancel a covered subscription');
     },
   };
-  const usageRows = () => db.select().from(documentUsage).where(eq(documentUsage.shopId, shopId));
 
   try {
-    await db.insert(shops).values({ countryCode: 'ES', id: shopId, name: 'Activation shop', slug: shopId });
+    await db.insert(shops).values({ countryCode: 'ES', id: shopId, name: 'Billing reconciliation shop', slug: shopId });
     await db.insert(users).values({ id: userId, email: `owner-${userId}@example.com` });
     await db.insert(shopMembers).values({ shopId, userId, role: 'owner' });
-    await db.insert(recipes).values([
-      ...recipeIds.map((id, index) => ({
-        id, shopId, name: `Saved recipe ${index}`, status: 'verified' as const, createdAt: cutoff,
-      })),
-      { id: archivedId, shopId, name: 'Archived recipe', status: 'verified' as const, isActive: false, createdAt: cutoff },
-    ]);
-    await db.insert(mediaUploads).values([
-      { id: recipeUploadId, shopId, kind: 'recipe', sources: [source('recipe.jpg')], createdAt: cutoff },
-      { id: secondRecipeUploadId, shopId, kind: 'recipe', sources: [source('second-recipe.jpg')], createdAt: cutoff },
-      { id: receiptUploadId, shopId, kind: 'receipt', sources: [source('receipt.jpg')], createdAt: cutoff },
-    ]);
-
-    const firstCutoff = await activateBilling(db, cutoff);
-    const firstHolds = (await usageRows()).filter((row) => row.leaseUntil);
-    await db.insert(recipes).values({
-      id: addedAfterId, shopId, name: 'Added after activation', status: 'verified', createdAt: later,
-    });
-    const secondCutoff = await activateBilling(db, later);
-    const secondHolds = (await usageRows()).filter((row) => row.leaseUntil);
-    const inventory = await usageRows();
-    const usage = await readShopUsage(db, shopId, now);
-    const [storedRecipes] = await sql<{ count: number }[]>`
-      select count(*)::int as count from recipes where shop_id = ${shopId} and is_active`;
-
-    assert.equal(firstCutoff.toISOString(), cutoff.toISOString());
-    assert.equal(secondCutoff.toISOString(), cutoff.toISOString());
-    assert.equal(storedRecipes?.count, 7);
-    assert.equal(usage.recipes.used, 7);
-    assert.equal(usage.recipes.limit, 5);
-    assert.equal(usage.receipts.used, 0);
-    assert.equal(inventory.filter((row) => row.kind === 'recipe' && row.committedAt).length, 6);
-    assert.equal(inventory.some((row) => row.documentId === archivedId), false);
-    assert.equal(inventory.some((row) => row.documentId === addedAfterId), false);
-    assert.equal(inventory.filter((row) => row.kind === 'receipt').length, 0);
-    assert.deepEqual(firstHolds.map((row) => row.leaseToken).sort(), secondHolds.map((row) => row.leaseToken).sort());
-    assert.equal(secondHolds.length, 2);
-    const [legacyReceipt] = await db.select().from(mediaUploads).where(eq(mediaUploads.id, receiptUploadId));
-    await assert.rejects(db.transaction(transaction => settleUploadUsage(transaction, legacyReceipt!, randomUUID(), now)),
-      /Upload reservation could not be settled/);
-    assert.equal((await usageRows()).filter((row) => row.kind === 'receipt').length, 0);
 
     assert.equal(checkoutPurchasesEnabled(), false);
     const config = {
-      environment: 'sandbox' as const, clientToken: 'test_activation',
+      environment: 'sandbox' as const, clientToken: 'test_reconciliation',
       api: {
         customerForShop: async () => customerId,
         createPurchase: async () => { throw new Error('Checkout was not supposed to reach Paddle'); },
@@ -133,7 +77,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
     const actor = {
       user: { id: userId, email: `owner-${userId}@example.com`, fullName: null, avatarUrl: null },
       shop: {
-        id: shopId, name: 'Activation shop', slug: shopId, currency: 'USD', timezone: 'UTC',
+        id: shopId, name: 'Billing reconciliation shop', slug: shopId, currency: 'USD', timezone: 'UTC',
         countryCode: 'ES', storeAddress: null, targetProfitMargin: '0.00', hourlyLaborCost: '0.00',
         deliveryBaseFee: '0.00',
       },
@@ -147,7 +91,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
     assert.equal((await readCheckoutOptions(db, shopId, config)).availablePlans.length, 0);
 
     await db.insert(shopBilling).values({
-      shopId, plan: 'free', environment: 'sandbox', customerId, subscriptionId, reconcileAt: cutoff,
+      shopId, plan: 'free', environment: 'sandbox', customerId, subscriptionId, reconcileAt: dueAt,
     });
     const [billing] = await db.select().from(shopBilling).where(eq(shopBilling.shopId, shopId));
     const apply = await prepareSubscription(db, reader, billing!, now);
@@ -164,7 +108,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
     });
     await db.insert(paddleEventInbox).values({
       environment: 'sandbox', eventId: failedEventId, eventType: 'transaction.completed',
-      occurredAt: cutoff.toISOString(), payload: { id: paymentId }, attempts: 2, availableAt: cutoff,
+      occurredAt: dueAt.toISOString(), payload: { id: paymentId }, attempts: 2, availableAt: dueAt,
     });
     await db.insert(documentUsage).values({
       shopId, kind: 'recipe', documentId: abandonedDocumentId,
@@ -177,13 +121,11 @@ test('activation is idempotent and checkout can stop without blocking a missed b
     assert.ok(warnings.some((warning) => warning.event === 'billing_checkout_stuck'));
     assert.ok(warnings.some((warning) => warning.event === 'billing_event_failed'));
     assert.ok(warnings.some((warning) => warning.event === 'billing_reservation_abandoned'));
-    assert.equal((await db.select().from(recipes).where(and(eq(recipes.shopId, shopId), eq(recipes.isActive, true)))).length, 7);
   } finally {
     process.env.BILLING_CHECKOUT_ENABLED = 'false';
     await db.delete(paddleEventInbox).where(eq(paddleEventInbox.eventId, failedEventId));
     await db.delete(shops).where(eq(shops.id, shopId));
     await db.delete(users).where(eq(users.id, userId));
-    await sql`delete from billing_rollout`;
     await sql.end();
   }
 });

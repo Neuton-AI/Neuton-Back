@@ -20,7 +20,7 @@ export function createRedisConnection(): Redis {
 
 export interface MediaJobData {
   uploadId: string;
-  quotaLeaseToken?: string;
+  quotaLeaseToken: string;
   shopId: string;
   uploadedBy: string | null;
   kind: MediaKind;
@@ -29,7 +29,11 @@ export interface MediaJobData {
 }
 
 /** The worker validates the identity and kind before processing a queue payload. */
-export type ReceivedMediaJob = Omit<MediaJobData, 'kind' | 'uploadId'> & { kind: string; uploadId?: string };
+export type ReceivedMediaJob = Omit<MediaJobData, 'kind' | 'uploadId' | 'quotaLeaseToken'> & {
+  kind: string;
+  uploadId?: string;
+  quotaLeaseToken?: string;
+};
 
 export const DEFAULT_JOB_OPTIONS: JobsOptions = {
   attempts: 2,
@@ -56,8 +60,8 @@ export interface EnqueueResult {
   reason?: string;
 }
 
-export function mediaJobId(uploadId: string, quotaLeaseToken?: string) {
-  return quotaLeaseToken ? `upload-${uploadId}-${quotaLeaseToken}` : `upload-${uploadId}`;
+export function mediaJobId(uploadId: string, quotaLeaseToken: string) {
+  return `upload-${uploadId}-${quotaLeaseToken}`;
 }
 
 /** Stable group IDs make dispatch retries safe, including retrying a retained failed job. */
@@ -65,7 +69,7 @@ export async function enqueueMediaJobOn(
   mediaQueue: Pick<Queue<MediaJobData>, 'getJob' | 'add'>,
   data: MediaJobData,
 ): Promise<EnqueueResult> {
-  if (!data.uploadId) throw new Error('Grouped uploadId is required for media jobs');
+  if (!data.uploadId || !data.quotaLeaseToken) throw new Error('Media jobs require an upload ID and quota reservation');
   const jobId = mediaJobId(data.uploadId, data.quotaLeaseToken);
   const existing = await mediaQueue.getJob(jobId);
   if (existing) {
@@ -77,7 +81,7 @@ export async function enqueueMediaJobOn(
 }
 
 export async function enqueueMediaJob(data: MediaJobData): Promise<EnqueueResult> {
-  if (!data.uploadId) throw new Error('Grouped uploadId is required for media jobs');
+  if (!data.uploadId || !data.quotaLeaseToken) throw new Error('Media jobs require an upload ID and quota reservation');
   try {
     return await enqueueMediaJobOn(getMediaQueue(), data);
   } catch (error) {

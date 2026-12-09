@@ -352,7 +352,6 @@ export async function recordTerminalFailure(
   expiredBefore?: Date,
 ): Promise<void> {
   const token = data.quotaLeaseToken;
-  if (!token) return;
 
   const message = publicFailureMessage(error);
   const isTimeout =

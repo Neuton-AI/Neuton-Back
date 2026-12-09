@@ -58,6 +58,11 @@ function hasCurrentKind(data: ReceivedMediaJob): data is ReceivedMediaJob & Pick
   return MEDIA_KINDS.some((kind) => kind === data.kind);
 }
 
+function hasJobIdentity(data: ReceivedMediaJob): data is ReceivedMediaJob & Pick<MediaJobData, 'uploadId' | 'quotaLeaseToken'> {
+  return groupId.safeParse(data.uploadId).success && groupId.safeParse(data.shopId).success &&
+    groupId.safeParse(data.quotaLeaseToken).success;
+}
+
 /**
  * Routes a job to its handler and translates failures into BullMQ semantics.
  * Permanent errors stop the retry schedule and surface a shop-safe message.
@@ -75,11 +80,9 @@ export async function runJob(
   if (!hasCurrentKind(data)) {
     throw new UnrecoverableError(`Unsupported job kind: ${String(data.kind)}`);
   }
-  const uploadId = groupId.safeParse(data.uploadId);
-  if (!uploadId.success || !groupId.safeParse(data.shopId).success) {
-    throw new UnrecoverableError('A valid upload ID and shop ID are required');
+  if (!hasJobIdentity(data)) {
+    throw new UnrecoverableError('Media jobs require a valid upload ID, shop ID, and quota reservation');
   }
-  const mediaJob = { ...data, uploadId: uploadId.data };
   jobLogger.info('job started');
 
   // Check circuit breaker before starting
@@ -104,7 +107,7 @@ export async function runJob(
 
   try {
     checkDeadline();
-    await new DocumentProcessingService(deps).run(mediaJob, job);
+    await new DocumentProcessingService(deps).run(data, job);
     // Record success for circuit breaker
     geminiCircuitBreaker.recordSuccess();
   } catch (error) {
@@ -117,13 +120,13 @@ export async function runJob(
     // Billing/auth/malformed-payload errors will not resolve on retry, so
     // drop them straight to failed instead of spending the backoff schedule.
     if (permanent) {
-      await recordTerminalFailure(deps, mediaJob, error);
+      await recordTerminalFailure(deps, data, error);
       throw new UnrecoverableError(publicFailureMessage(error));
     }
 
     // Processing deadline exceeded - treat as permanent failure to avoid retries
     if (error instanceof Error && error.message.includes('deadline exceeded')) {
-      await recordTerminalFailure(deps, mediaJob, error);
+      await recordTerminalFailure(deps, data, error);
       throw new UnrecoverableError(publicFailureMessage(error));
     }
     throw error;
@@ -134,9 +137,9 @@ export async function runJob(
 
 export async function recordFinalJobFailure(deps: WorkerDeps, job: Pick<Job<ReceivedMediaJob>, 'data' | 'getState'>, error: Error) {
   const data = job.data;
-  if (!hasCurrentKind(data) || !data.uploadId || !groupId.safeParse(data.uploadId).success || !groupId.safeParse(data.shopId).success) return;
+  if (!hasCurrentKind(data) || !hasJobIdentity(data)) return;
   // BullMQ emits failed during retries too. Only a job in the failed set is terminal.
-  if (await job.getState() === 'failed') await recordTerminalFailure(deps, { ...data, uploadId: data.uploadId }, error);
+  if (await job.getState() === 'failed') await recordTerminalFailure(deps, data, error);
 }
 
 export async function recoverExpiredQueuedUploads(

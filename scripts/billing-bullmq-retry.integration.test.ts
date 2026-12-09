@@ -33,7 +33,7 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
   const oldJobMayFinish = new Promise<void>((resolve) => { finishOld = resolve; });
   const oldWorker = new Worker<ReceivedMediaJob>(name, async (job) => {
     if (job.name === 'already-failed') throw new Error('Failure before retirement');
-    assert.equal(job.name, 'active-at-cutoff');
+    assert.equal(job.name, 'active-retired-job');
     signalOldActive();
     await oldJobMayFinish;
   }, { connection: redis });
@@ -54,7 +54,7 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
     await events.waitUntilReady();
     const retried = await queue.add('already-failed', legacy, { attempts: 1 });
     await assert.rejects(retried.waitUntilFinished(events, 10_000), /Failure before retirement/);
-    const active = await queue.add('active-at-cutoff', legacy);
+    const active = await queue.add('active-retired-job', legacy);
     await oldActive;
     assert.equal(await active.getState(), 'active');
     const stopped = oldWorker.close();

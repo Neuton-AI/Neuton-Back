@@ -64,9 +64,8 @@ export async function reserveUploadCapacity(
 }
 
 export async function settleUploadUsage(
-  transaction: DatabaseTransaction, upload: Upload, token: string | undefined, now: Date,
+  transaction: DatabaseTransaction, upload: Upload, token: string, now: Date,
 ) {
-  if (!token) throw new Error('Upload reservation is missing');
   const [settled] = await transaction.update(documentUsage).set({ committedAt: now, leaseUntil: null })
     .where(and(uploadUsageScope(upload.shopId, upload.kind, upload.id), eq(documentUsage.leaseToken, token),
       isNotNull(documentUsage.leaseUntil))).returning({ id: documentUsage.documentId });
@@ -82,8 +81,8 @@ async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) 
 // The caller holds the upload row lock across renewal, expiry, and queue admission.
 export async function refreshUploadHold(transaction: DatabaseTransaction, upload: Upload) {
   const hold = await readUploadHold(transaction, upload);
-  if (upload.processedAt || hold?.committedAt) return hold?.leaseToken;
-  if (!hold) return reserveUploadCapacity(transaction, upload.shopId, upload.kind, upload.id);
+  if (!hold) throw new Error('Upload reservation is missing');
+  if (upload.processedAt || hold.committedAt) return hold.leaseToken;
 
   const now = new Date();
   if (hold.leaseUntil && (hold.leaseUntil > now || upload.queuedAt)) {
@@ -96,8 +95,7 @@ export async function refreshUploadHold(transaction: DatabaseTransaction, upload
   return reserveUploadCapacity(transaction, upload.shopId, upload.kind, upload.id, true);
 }
 
-export async function matchesUploadHold(transaction: DatabaseTransaction, upload: Upload, token?: string, expiredBefore?: Date) {
-  if (!token) return false;
+export async function matchesUploadHold(transaction: DatabaseTransaction, upload: Upload, token: string, expiredBefore?: Date) {
   const hold = await readUploadHold(transaction, upload);
   return hold?.leaseUntil != null && hold.leaseToken === token &&
     (!expiredBefore || hold.leaseUntil <= expiredBefore);
