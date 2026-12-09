@@ -9,9 +9,9 @@ test('shop billing defaults to Free and usage reservations cannot cross shops', 
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const sql = postgres(testDatabaseUrl!, { max: 1 });
+  const shopId = randomUUID();
+  const otherShopId = randomUUID();
   try {
-    const shopId = randomUUID();
-    const otherShopId = randomUUID();
     const documentId = randomUUID();
     const periodStart = '2026-11-01T00:00:00Z';
     await sql`insert into shops (country_code, id, name, slug) values
@@ -21,7 +21,7 @@ test('shop billing defaults to Free and usage reservations cannot cross shops', 
     const rerun = execFileSync(process.execPath,
       ['--import', 'tsx', '--import', './scripts/support/testEnv.ts', 'src/db/migrate.ts'],
       { encoding: 'utf8', env: { ...process.env, NEUTON_SKIP_ENV_FILES: '1', DIRECT_DATABASE_URL: testDatabaseUrl! } });
-    assert.match(rerun, /skipped 0046_shop_billing_usage.sql/);
+    assert.match(rerun, /skipped 0000_baseline\.sql \(already applied\)/);
     const [preserved] = await sql`select name from shops where id = ${shopId}`;
     assert.equal(preserved?.name, 'Billing fixture');
     await sql`insert into receipt_usage_periods (shop_id, starts_at, ends_at, timezone)
@@ -32,6 +32,7 @@ test('shop billing defaults to Free and usage reservations cannot cross shops', 
     await assert.rejects(reserve(shopId), { code: '23505' });
     await assert.rejects(reserve(otherShopId), { code: '23503' });
   } finally {
+    await sql`delete from shops where id in (${shopId}, ${otherShopId})`;
     await sql.end();
   }
 });

@@ -32,31 +32,42 @@ test('recipe matching is exact, normalized, material-first, deterministic and sh
   }
 });
 
-// Use a dedicated test URL only. Temporary tables shadow production names and
-// disappear on commit; this test never applies a migration to application tables.
-const databaseUrl = testDatabaseUrl;
-test('repeated recipe lines survive the migration without merging amounts or units', { skip: skipWithoutDisposableDatabase }, async () => {
+test('a recipe stores repeated linked and unlinked ingredients with their own quantities and units', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
   const { default: postgres } = await import('postgres');
-  const { readFileSync } = await import('node:fs');
-  const connection = postgres(databaseUrl!, { max: 1 });
+  const { randomUUID } = await import('node:crypto');
+  const connection = postgres(testDatabaseUrl!, { max: 1 });
+  const shopId = randomUUID();
+  const recipeId = randomUUID();
+  const inventoryId = randomUUID();
   try {
     await connection.begin(async tx => {
-      await tx.unsafe(`CREATE TEMP TABLE recipe_ingredients (
-        id integer PRIMARY KEY, recipe_id integer, inventory_item_id integer,
-        raw_name text, quantity numeric(12,3), raw_src_unit text
-      ) ON COMMIT DROP;
-      CREATE UNIQUE INDEX recipe_ingredients_recipe_id_inventory_item_id_unique ON recipe_ingredients(recipe_id, inventory_item_id);
-      CREATE UNIQUE INDEX recipe_ingredients_recipe_id_raw_name_unique ON recipe_ingredients(recipe_id, raw_name);
-      INSERT INTO recipe_ingredients VALUES (1, 1, 1, 'Flour', 100, 'g');`);
-      const migration = readFileSync(new URL('../drizzle/0026_recipe_repeated_lines.sql', import.meta.url), 'utf8');
-      for (const statement of migration.split('--> statement-breakpoint')) await tx.unsafe(statement);
-      await tx.unsafe(`INSERT INTO recipe_ingredients VALUES
-        (2, 1, 1, 'Flour', 2, 'kg'), (3, 1, NULL, 'Unknown', 1, 'cup'), (4, 1, NULL, 'Unknown', 3, 'g');`);
-      const lines = await tx`SELECT quantity, raw_src_unit FROM recipe_ingredients ORDER BY id`;
+      await tx`INSERT INTO shops (id, name, slug, country_code)
+        VALUES (${shopId}, 'Repeated recipe ingredients', ${shopId}, 'ES')`;
+      await tx`INSERT INTO recipes (id, shop_id, name) VALUES (${recipeId}, ${shopId}, 'Bread')`;
+      await tx`INSERT INTO inventory_items (
+        id, shop_id, name, raw_material_name, unit, base_unit, base_unit_amount, base_unit_cost
+      ) VALUES (${inventoryId}, ${shopId}, 'Flour', 'flour', 'g', 'g', 1000, 0.01)`;
+      await tx`INSERT INTO recipe_ingredients (
+        shop_id, recipe_id, inventory_item_id, raw_name, raw_material_name, quantity, raw_src_unit
+      ) VALUES
+        (${shopId}, ${recipeId}, ${inventoryId}, 'Flour', 'flour', 100, 'g'),
+        (${shopId}, ${recipeId}, ${inventoryId}, 'Flour', 'flour', 2, 'kg'),
+        (${shopId}, ${recipeId}, NULL, 'Unknown', 'unknown', 1, 'cup'),
+        (${shopId}, ${recipeId}, NULL, 'Unknown', 'unknown', 3, 'g')`;
+      const lines = await tx`SELECT inventory_item_id, quantity, raw_src_unit FROM recipe_ingredients
+        WHERE recipe_id = ${recipeId} ORDER BY quantity`;
       assert.deepEqual(Array.from(lines), [
-        { quantity: '100.000', raw_src_unit: 'g' }, { quantity: '2.000', raw_src_unit: 'kg' },
-        { quantity: '1.000', raw_src_unit: 'cup' }, { quantity: '3.000', raw_src_unit: 'g' },
+        { inventory_item_id: null, quantity: '1.000', raw_src_unit: 'cup' },
+        { inventory_item_id: inventoryId, quantity: '2.000', raw_src_unit: 'kg' },
+        { inventory_item_id: null, quantity: '3.000', raw_src_unit: 'g' },
+        { inventory_item_id: inventoryId, quantity: '100.000', raw_src_unit: 'g' },
       ]);
+      await tx`DELETE FROM recipe_ingredients WHERE recipe_id = ${recipeId}`;
+      await tx`DELETE FROM shops WHERE id = ${shopId}`;
     });
-  } finally { await connection.end(); }
+  } finally {
+    await connection.end();
+  }
 });

@@ -20,10 +20,6 @@ import { shops, users } from './identity.js';
  * nothing about whether a human has approved the receipt. `receipts.status` is
  * the single source of truth for verification, so read `progress_stage` only
  * while `status` is `pending` or `processing` and ignore it after.
- *
- * `applying` was dropped in N-28 along with the worker's inventory writes;
- * `validating` now covers reading the lines back in. Anything reading a stored
- * value from before that change must expect it.
  */
 export const RECEIPT_PROGRESS_STAGES = [
   'pending',
@@ -61,7 +57,7 @@ export const receipts = pgTable('receipts', {
 }, (t) => ({
   shopDateIdx: index('receipts_shop_id_receipt_date_idx').on(t.shopId, t.receiptDate),
   shopStatusIdx: index('receipts_shop_id_status_idx').on(t.shopId, t.status),
-}));
+})).enableRLS();
 
 export const receiptItems = pgTable('receipt_items', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
@@ -97,7 +93,7 @@ export const receiptItems = pgTable('receipt_items', {
   shopSkuIdx: index('receipt_items_shop_id_raw_sku_idx')
     .on(t.shopId, t.rawSku)
     .where(sql`${t.rawSku} IS NOT NULL`),
-}));
+})).enableRLS();
 
 export type Receipt = typeof receipts.$inferSelect;
 export type NewReceipt = typeof receipts.$inferInsert;

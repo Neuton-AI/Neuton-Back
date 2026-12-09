@@ -3,7 +3,7 @@ import { boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey,
 import { shops, users } from './identity.js';
 
 export const shopBilling = pgTable('shop_billing', {
-  shopId: uuid('shop_id').primaryKey().references(() => shops.id, { onDelete: 'cascade' }),
+  shopId: uuid('shop_id').primaryKey(),
   plan: text('plan', { enum: ['free', 'solo', 'team'] }).notNull().default('free'),
   environment: text('environment', { enum: ['sandbox', 'live'] }),
   customerId: text('customer_id'),
@@ -22,6 +22,9 @@ export const shopBilling = pgTable('shop_billing', {
   projectionVersion: integer('projection_version').notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
+  shopForeignKey: foreignKey({
+    name: 'shop_billing_shop_id_fkey', columns: [t.shopId], foreignColumns: [shops.id],
+  }).onDelete('cascade'),
   planCheck: check('shop_billing_plan_check', sql`${t.plan} in ('free', 'solo', 'team')`),
   environmentCheck: check('shop_billing_environment_check', sql`${t.environment} is not null and ${t.environment} in ('sandbox', 'live') or (${t.environment} is null and ${t.customerId} is null and ${t.subscriptionId} is null)`),
   customerUnique: unique('shop_billing_customer_unique').on(t.environment, t.customerId),
@@ -40,8 +43,8 @@ export const shopBilling = pgTable('shop_billing', {
 
 export const paddleCheckoutIntents = pgTable('paddle_checkout_intents', {
   id: uuid('id').primaryKey().defaultRandom(),
-  shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),
-  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  shopId: uuid('shop_id').notNull(),
+  ownerId: uuid('owner_id'),
   environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
   priceId: text('price_id').notNull(),
   customerId: text('customer_id').notNull(),
@@ -52,6 +55,12 @@ export const paddleCheckoutIntents = pgTable('paddle_checkout_intents', {
   reconcileAt: timestamp('reconcile_at', { withTimezone: true }).notNull().defaultNow(),
   closedAt: timestamp('closed_at', { withTimezone: true }),
 }, (t) => ({
+  ownerForeignKey: foreignKey({
+    name: 'paddle_checkout_intents_owner_id_fkey', columns: [t.ownerId], foreignColumns: [users.id],
+  }).onDelete('set null'),
+  shopForeignKey: foreignKey({
+    name: 'paddle_checkout_intents_shop_id_fkey', columns: [t.shopId], foreignColumns: [shops.id],
+  }).onDelete('cascade'),
   environmentCheck: check('paddle_checkout_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
   transactionUnique: unique('paddle_checkout_transaction_unique').on(t.environment, t.transactionId),
   openShop: uniqueIndex('paddle_checkout_open_shop_idx').on(t.shopId).where(sql`${t.closedAt} is null`),
@@ -60,9 +69,9 @@ export const paddleCheckoutIntents = pgTable('paddle_checkout_intents', {
 })).enableRLS();
 
 export const paddleUpgrades = pgTable('paddle_upgrades', {
-  shopId: uuid('shop_id').primaryKey().references(() => shops.id, { onDelete: 'cascade' }),
+  shopId: uuid('shop_id').primaryKey(),
   id: uuid('id').notNull(),
-  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  ownerId: uuid('owner_id'),
   environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
   customerId: text('customer_id').notNull(),
   subscriptionId: text('subscription_id').notNull(),
@@ -76,6 +85,12 @@ export const paddleUpgrades = pgTable('paddle_upgrades', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   status: text('status', { enum: ['quoted', 'confirming', 'declined', 'failed', 'completed'] }).notNull(),
 }, (t) => ({
+  ownerForeignKey: foreignKey({
+    name: 'paddle_upgrades_owner_id_fkey', columns: [t.ownerId], foreignColumns: [users.id],
+  }).onDelete('set null'),
+  shopForeignKey: foreignKey({
+    name: 'paddle_upgrades_shop_id_fkey', columns: [t.shopId], foreignColumns: [shops.id],
+  }).onDelete('cascade'),
   environmentCheck: check('paddle_upgrades_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
   periodCheck: check('paddle_upgrades_check', sql`${t.periodEnd} > ${t.periodStart}`),
   dueNowCheck: check('paddle_upgrades_due_now_check', sql`${t.dueNow} > 0`),
@@ -85,9 +100,9 @@ export const paddleUpgrades = pgTable('paddle_upgrades', {
 })).enableRLS();
 
 export const paddleDowngrades = pgTable('paddle_downgrades', {
-  shopId: uuid('shop_id').primaryKey().references(() => shops.id, { onDelete: 'cascade' }),
+  shopId: uuid('shop_id').primaryKey(),
   id: uuid('id').notNull(),
-  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  ownerId: uuid('owner_id'),
   environment: text('environment', { enum: ['sandbox', 'live'] }).notNull(),
   subscriptionId: text('subscription_id').notNull(),
   customerId: text('customer_id').notNull(),
@@ -96,6 +111,12 @@ export const paddleDowngrades = pgTable('paddle_downgrades', {
   requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
   status: text('status', { enum: ['confirming', 'scheduled', 'failed', 'closed'] }).notNull(),
 }, (t) => ({
+  ownerForeignKey: foreignKey({
+    name: 'paddle_downgrades_owner_id_fkey', columns: [t.ownerId], foreignColumns: [users.id],
+  }).onDelete('set null'),
+  shopForeignKey: foreignKey({
+    name: 'paddle_downgrades_shop_id_fkey', columns: [t.shopId], foreignColumns: [shops.id],
+  }).onDelete('cascade'),
   environmentCheck: check('paddle_downgrades_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
   statusCheck: check('paddle_downgrades_status_check', sql`${t.status} in ('confirming', 'scheduled', 'failed', 'closed')`),
   boundaryCheck: check('paddle_downgrades_check', sql`${t.effectiveAt} > ${t.requestedAt}`),
@@ -114,7 +135,7 @@ export const paddleAdjustments = pgTable('paddle_adjustments', {
   status: text('status', { enum: ['pending_approval', 'approved', 'rejected', 'reversed'] }).notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 }, (t) => ({
-  pk: primaryKey({ columns: [t.environment, t.id] }),
+  pk: primaryKey({ name: 'paddle_adjustments_pkey', columns: [t.environment, t.id] }),
   environmentCheck: check('paddle_adjustments_environment_check', sql`${t.environment} in ('sandbox', 'live')`),
   actionCheck: check('paddle_adjustments_action_check', sql`${t.action} in ('credit', 'refund', 'chargeback', 'chargeback_reverse', 'chargeback_warning', 'chargeback_warning_reverse', 'credit_reverse')`),
   typeCheck: check('paddle_adjustments_type_check', sql`${t.adjustmentType} is null or ${t.adjustmentType} in ('full', 'partial')`),
@@ -123,17 +144,20 @@ export const paddleAdjustments = pgTable('paddle_adjustments', {
 })).enableRLS();
 
 export const receiptUsagePeriods = pgTable('receipt_usage_periods', {
-  shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),
+  shopId: uuid('shop_id').notNull(),
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
   timezone: text('timezone').notNull(),
 }, (t) => ({
-  pk: primaryKey({ columns: [t.shopId, t.startsAt] }),
+  shopForeignKey: foreignKey({
+    name: 'receipt_usage_periods_shop_id_fkey', columns: [t.shopId], foreignColumns: [shops.id],
+  }).onDelete('cascade'),
+  pk: primaryKey({ name: 'receipt_usage_periods_pkey', columns: [t.shopId, t.startsAt] }),
   bounds: check('receipt_usage_period_bounds', sql`${t.endsAt} > ${t.startsAt}`),
 }));
 
 export const documentUsage = pgTable('document_usage', {
-  shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),
+  shopId: uuid('shop_id').notNull(),
   kind: text('kind', { enum: ['recipe', 'receipt'] }).notNull(),
   documentId: uuid('document_id').notNull(),
   periodStart: timestamp('period_start', { withTimezone: true }),
@@ -142,7 +166,10 @@ export const documentUsage = pgTable('document_usage', {
   committedAt: timestamp('committed_at', { withTimezone: true }),
   releasedAt: timestamp('released_at', { withTimezone: true }),
 }, (t) => ({
-  pk: primaryKey({ columns: [t.shopId, t.kind, t.documentId] }),
+  shopForeignKey: foreignKey({
+    name: 'document_usage_shop_id_fkey', columns: [t.shopId], foreignColumns: [shops.id],
+  }).onDelete('cascade'),
+  pk: primaryKey({ name: 'document_usage_pkey', columns: [t.shopId, t.kind, t.documentId] }),
   period: foreignKey({
     name: 'document_usage_receipt_period_fk',
     columns: [t.shopId, t.periodStart],
@@ -167,7 +194,7 @@ export const paddleEventInbox = pgTable('paddle_event_inbox', {
   leaseUntil: timestamp('lease_until', { withTimezone: true }),
   processedAt: timestamp('processed_at', { withTimezone: true }),
 }, (t) => ({
-  pk: primaryKey({ columns: [t.environment, t.eventId] }),
+  pk: primaryKey({ name: 'paddle_event_inbox_pkey', columns: [t.environment, t.eventId] }),
   environmentCheck: check('paddle_event_inbox_environment', sql`${t.environment} in ('sandbox', 'live')`),
   leaseCheck: check('paddle_event_inbox_lease', sql`(${t.leaseToken} is null) = (${t.leaseUntil} is null)`),
   due: index('paddle_event_inbox_due_idx').on(t.environment, t.availableAt, t.receivedAt).where(sql`${t.processedAt} is null`),

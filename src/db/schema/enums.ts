@@ -11,12 +11,6 @@ export type ShopRole = (typeof SHOP_ROLES)[number];
  * `verified` is only ever written by `POST /receipts/:id/verify`, and that same
  * word is what analytics counts as spend, so `unverified` receipts are
  * deliberately absent from revenue and expense totals.
- *
- * `completed` is retired as of N-28. Every historical `completed` row was
- * rewritten to `verified` by `0007_receipt_status_switchover.sql`, which matters
- * more than it sounds: there is no CHECK constraint on `receipts.status`, so
- * nothing but that backfill stops a stray `completed` from surviving as a value
- * no query in the codebase matches.
  */
 export const RECEIPT_STATUSES = [
   'pending',
@@ -41,17 +35,12 @@ export type RecipeStatus = (typeof RECIPE_STATUSES)[number];
  *
  * `processing` → `delivered`, with `cancelled` reachable from either
  *
- * Every order starts as `processing`. It moves to `delivered` only after
- * explicit human verification via `POST /orders/:id/verify`. No transition out
- * of `delivered` exists.
+ * Every order starts as `processing`. A person verifies it via
+ * `POST /orders/:id/verify` to move it to `delivered`.
  *
- * `cancelled` is what `DELETE /orders/:id` writes instead of removing the row
- * (N-105): invoicing needs a gapless per-shop sequence, so the number an order
- * was issued stays assigned and the void is visible rather than a hole. A
- * cancelled order is frozen — no transition out of it — and it never counts as
- * a sale in analytics. Like the receipt statuses there is no CHECK constraint,
- * so this list and the routes that write it are all that keep the values
- * honest.
+ * A cancellation that retains the order sets its status to `cancelled` via
+ * `POST /orders/:id/cancel`. The invoice number stays assigned, and analytics
+ * excludes the void from sales.
  */
 export const ORDER_STATUSES = ['processing', 'delivered', 'cancelled'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];

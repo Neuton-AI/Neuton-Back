@@ -42,12 +42,12 @@ export const storageObjectDeletions = pgTable(
       sql`${t.attempts} >= 0`,
     ),
     leaseCheck: check(
-      "storage_object_deletions_lease_check",
+      "storage_object_deletions_check",
       sql`(${t.leaseToken} is null) = (${t.leaseUntil} is null)`,
     ),
     tenantPath: check(
-      "storage_object_deletions_tenant_path",
+      "storage_object_deletions_check1",
       sql`left(${t.storagePath}, 37) = ${t.shopId}::text || '/'`,
     ),
   }),
-);
+).enableRLS();

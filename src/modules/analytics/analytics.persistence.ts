@@ -114,14 +114,6 @@ export const expenseTotalsFields = {
  * As of N-28 the worker only extracts, so a receipt sits at `unverified` until a
  * person approves it — and money spent but not yet approved is not money spent.
  * An `unverified` receipt therefore contributes nothing to any total here.
- *
- * This is the one predicate that has to agree with the backfill in
- * `0007_receipt_status_switchover.sql`: history was rewritten `completed` →
- * `verified`, so filtering on `verified` reproduces exactly the rows the old
- * `completed` filter matched. The two are asserted equal over real shop data in
- * that migration's PR, because getting it wrong does not throw — it quietly
- * reports plausible zeros. Exported so `scripts/analytics.test.ts` can pin the
- * predicate itself, which is the only kind of failure this can produce.
  */
 export const countedAsSpend = eq(receipts.status, 'verified');
 

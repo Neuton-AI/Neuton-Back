@@ -1,7 +1,6 @@
 import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import postgres from 'postgres';
@@ -94,57 +93,41 @@ test('a committed invitation reaches only the connected recipient, without an ac
   }
 });
 
-test('the invitation migration preserves memberships and enforces the new storage rules', {
+test('invitation storage enforces pending uniqueness, allowed roles and tenant deletion rules', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
-  const connection = postgres(testDatabaseUrl!, { onnotice: () => {} });
+  const connection = postgres(testDatabaseUrl!);
+  const shopId = randomUUID();
+  const inviteeId = randomUUID();
+  const otherId = randomUUID();
   try {
     await connection.begin(async (tx) => {
-      await tx`CREATE SCHEMA invitation_migration_rehearsal`;
-      await tx`SET LOCAL search_path TO invitation_migration_rehearsal, public`;
-      await tx`CREATE TABLE users (LIKE public.users INCLUDING ALL)`;
-      await tx`CREATE TABLE shops (LIKE public.shops INCLUDING ALL)`;
-      await tx`CREATE TABLE shop_members (LIKE public.shop_members INCLUDING ALL)`;
-
-      const [shop] = await tx<{ id: string }[]>`
-        INSERT INTO shops (country_code, name, slug) VALUES ('ES', 'Prior Shop', 'prior-shop') RETURNING id
-      `;
-      const accounts = await tx<{ id: string }[]>`
-        INSERT INTO users (email) VALUES ('owner@example.test'), ('admin@example.test'),
-          ('member@example.test'), ('invitee@example.test'), ('other@example.test') RETURNING id
-      `;
-      const [owner, admin, member, invitee, other] = accounts;
-      assert.ok(shop && owner && admin && member && invitee && other);
-      await tx`INSERT INTO shop_members (shop_id, user_id, role) VALUES
-        (${shop.id}, ${owner.id}, 'owner'), (${shop.id}, ${admin.id}, 'admin'),
-        (${shop.id}, ${member.id}, 'member')`;
-      const memberships = await tx`SELECT id, user_id, role FROM shop_members ORDER BY id`;
-
-      const migration = await readFile(new URL('../drizzle/0044_shop_invitations.sql', import.meta.url), 'utf8');
-      for (const statement of migration.split('--> statement-breakpoint')) {
-        await tx.unsafe(statement.trim());
-      }
-      assert.deepEqual(await tx`SELECT id, user_id, role FROM shop_members ORDER BY id`, memberships);
+      await tx`INSERT INTO shops (id, country_code, name, slug)
+        VALUES (${shopId}, 'ES', 'Invitation storage', ${shopId})`;
+      await tx`INSERT INTO users (id, email)
+        VALUES (${inviteeId}, ${`${inviteeId}@example.test`}), (${otherId}, ${`${otherId}@example.test`})`;
 
       const insertInvite = (sql: typeof tx, recipientId: string, role = 'member') => sql`
         INSERT INTO shop_invitations (shop_id, recipient_id, offered_role)
-        VALUES (${shop.id}, ${recipientId}, ${role}) RETURNING status, read_at, resolved_at
+        VALUES (${shopId}, ${recipientId}, ${role}) RETURNING status, read_at, resolved_at
       `;
-      const [pending] = await insertInvite(tx, invitee.id);
+      const [pending] = await insertInvite(tx, inviteeId);
       assert.deepEqual(pending, { status: 'pending', read_at: null, resolved_at: null });
-      await assert.rejects(tx.savepoint((sql) => insertInvite(sql, invitee.id, 'admin')), { code: '23505' });
-      await assert.rejects(tx.savepoint((sql) => insertInvite(sql, other.id, 'owner')), { code: '23514' });
-      await tx`UPDATE shop_invitations SET status = 'declined', resolved_at = now() WHERE recipient_id = ${invitee.id}`;
-      await insertInvite(tx, invitee.id, 'admin');
-      await insertInvite(tx, other.id);
+      await assert.rejects(tx.savepoint((sql) => insertInvite(sql, inviteeId, 'admin')), { code: '23505' });
+      await assert.rejects(tx.savepoint((sql) => insertInvite(sql, otherId, 'owner')), { code: '23514' });
+      await tx`UPDATE shop_invitations SET status = 'declined', resolved_at = now()
+        WHERE shop_id = ${shopId} AND recipient_id = ${inviteeId}`;
+      await insertInvite(tx, inviteeId, 'admin');
+      await insertInvite(tx, otherId);
 
-      await tx`DELETE FROM users WHERE id = ${invitee.id}`;
-      const remaining = await tx<{ recipient_id: string }[]>`SELECT recipient_id FROM shop_invitations`;
-      assert.deepEqual(remaining.map((row) => row.recipient_id), [other.id]);
-      await tx`DELETE FROM shops WHERE id = ${shop.id}`;
-      const afterShopDelete = await tx`SELECT id FROM shop_invitations`;
+      await tx`DELETE FROM users WHERE id = ${inviteeId}`;
+      const remaining = await tx<{ recipient_id: string }[]>`
+        SELECT recipient_id FROM shop_invitations WHERE shop_id = ${shopId}`;
+      assert.deepEqual(remaining.map((row) => row.recipient_id), [otherId]);
+      await tx`DELETE FROM shops WHERE id = ${shopId}`;
+      const afterShopDelete = await tx`SELECT id FROM shop_invitations WHERE shop_id = ${shopId}`;
       assert.equal(afterShopDelete.length, 0);
-      await tx`DROP SCHEMA invitation_migration_rehearsal CASCADE`;
+      await tx`DELETE FROM users WHERE id = ${otherId}`;
     });
   } finally {
     await connection.end();

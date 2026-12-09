@@ -25,7 +25,7 @@ export const categories = pgTable('categories', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   shopNameUnique: uniqueIndex('categories_shop_id_name_unique').on(t.shopId, t.name),
-}));
+})).enableRLS();
 
 export const inventoryItems = pgTable('inventory_items', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
@@ -54,7 +54,7 @@ export const inventoryItems = pgTable('inventory_items', {
   skuIdx: index('inventory_items_shop_id_sku_idx')
     .on(t.shopId, t.sku)
     .where(sql`${t.sku} IS NOT NULL`),
-}));
+})).enableRLS();
 
 export const recipes = pgTable('recipes', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
@@ -80,7 +80,7 @@ export const recipes = pgTable('recipes', {
   shopNameUnique: uniqueIndex('recipes_shop_id_name_unique').on(t.shopId, t.name),
   shopIdx: index('recipes_shop_id_idx').on(t.shopId),
   shopStatusIdx: index('recipes_shop_id_status_idx').on(t.shopId, t.status),
-}));
+})).enableRLS();
 
 /** Country-scoped catalog offers and shop-owned manual prices. */
 export const generalPrices = pgTable('general_prices', {
@@ -139,7 +139,7 @@ export const recipeIngredients = pgTable('recipe_ingredients', {
     'recipe_ingredients_price_link_check',
     sql`num_nonnulls(${t.inventoryItemId}, ${t.generalPriceId}) <= 1`,
   ),
-}));
+})).enableRLS();
 
 export type Category = typeof categories.$inferSelect;
 export type InventoryItem = typeof inventoryItems.$inferSelect;

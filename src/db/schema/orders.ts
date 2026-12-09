@@ -33,7 +33,7 @@ export const orders = pgTable('orders', {
   userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
   customerName: text('customer_name'),
   orderDate: timestamp('order_date', { withTimezone: true }).notNull().defaultNow(),
-  /** Requested calendar date; null means historically unknown. */
+  /** Requested calendar date. */
   deliveryDate: date('delivery_date', { mode: 'string' }),
   destinationAddress: text('destination_address'),
   deliveryFee: numeric('delivery_fee', { precision: 10, scale: 2 }).notNull().default('0.00'),
@@ -46,8 +46,11 @@ export const orders = pgTable('orders', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   cancellationMadeItems: boolean('cancellation_made_items'),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
-  cancelledByUserId: uuid('cancelled_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  cancelledByUserId: uuid('cancelled_by_user_id'),
 }, (t) => ({
+  cancelledByUserForeignKey: foreignKey({
+    name: 'orders_cancelled_by_user_id_fkey', columns: [t.cancelledByUserId], foreignColumns: [users.id],
+  }).onDelete('set null'),
   shopDateIdx: index('orders_shop_id_order_date_idx').on(t.shopId, t.orderDate),
   shopStatusIdx: index('orders_shop_id_status_idx').on(t.shopId, t.status),
   cancellationDetailsCheck: check('orders_cancellation_details_check', sql`(
@@ -55,17 +58,23 @@ export const orders = pgTable('orders', {
     OR (${t.status} <> 'cancelled' AND ${t.cancellationMadeItems} IS NULL AND ${t.cancelledAt} IS NULL AND ${t.cancelledByUserId} IS NULL)
   )`),
   shopOrderNumberUnique: uniqueIndex('orders_shop_id_order_number_unique').on(t.shopId, t.orderNumber),
-}));
+})).enableRLS();
 
 export const orderPayments = pgTable('order_payments', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
-  orderId: uuid('order_id').notNull().references(() => orders.id, { onDelete: 'restrict' }),
+  orderId: uuid('order_id').notNull(),
   kind: text('kind', { enum: ['deposit', 'payment', 'refund'] }).notNull(),
   amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
   occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
   recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
-  recordedByUserId: uuid('recorded_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  recordedByUserId: uuid('recorded_by_user_id'),
 }, (t) => ({
+  orderForeignKey: foreignKey({
+    name: 'order_payments_order_id_fkey', columns: [t.orderId], foreignColumns: [orders.id],
+  }).onDelete('restrict'),
+  recordedByUserForeignKey: foreignKey({
+    name: 'order_payments_recorded_by_user_id_fkey', columns: [t.recordedByUserId], foreignColumns: [users.id],
+  }).onDelete('set null'),
   orderIdx: index('order_payments_order_id_idx').on(t.orderId),
   refundUnique: uniqueIndex('order_payments_one_refund_per_order').on(t.orderId).where(sql`${t.kind} = 'refund'`),
   kindCheck: check('order_payments_kind_check', sql`${t.kind} IN ('deposit', 'payment', 'refund')`),
@@ -93,12 +102,12 @@ export const orderItems = pgTable('order_items', {
 }, (t) => ({
   orderIdx: index('order_items_order_id_idx').on(t.orderId),
   stockSource: uniqueIndex('order_items_stock_source_unique').on(t.id, t.shopId, t.recipeId),
-}));
+})).enableRLS();
 
 export const finishedStock = pgTable('finished_stock', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
-  shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'restrict' }),
-  recipeId: uuid('recipe_id').notNull().references(() => recipes.id, { onDelete: 'restrict' }),
+  shopId: uuid('shop_id').notNull(),
+  recipeId: uuid('recipe_id').notNull(),
   sourceOrderItemId: uuid('source_order_item_id').notNull(),
   quantityAdded: integer('quantity_added').notNull(),
   quantityRemaining: integer('quantity_remaining').notNull(),
@@ -106,6 +115,12 @@ export const finishedStock = pgTable('finished_stock', {
   costComplete: boolean('cost_complete').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
+  recipeForeignKey: foreignKey({
+    name: 'finished_stock_recipe_id_fkey', columns: [t.recipeId], foreignColumns: [recipes.id],
+  }).onDelete('restrict'),
+  shopForeignKey: foreignKey({
+    name: 'finished_stock_shop_id_fkey', columns: [t.shopId], foreignColumns: [shops.id],
+  }).onDelete('restrict'),
   shopIdx: index('finished_stock_shop_id_idx').on(t.shopId),
   lineUnique: uniqueIndex('finished_stock_source_line_unique').on(t.sourceOrderItemId),
   sourceLine: foreignKey({ name: 'finished_stock_source_line_fk', columns: [t.sourceOrderItemId, t.shopId, t.recipeId],
