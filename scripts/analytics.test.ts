@@ -2,10 +2,9 @@ import {orderRow} from './support/orderFixture.js';
 /**
  * Analytics aggregation tests for N-21a.
  *
- * These drive the real `analyticsRoutes` over a Fastify instance whose two auth
- * guards are stubbed (`scripts/support/testApp.ts`). The route bodies are the
- * production ones; only the collaborators are replaced — `request.analyticsDeps`
- * swaps in a `FakeDb` and a pinned clock, so no query, clock read, or network
+ * These drive the NestJS analytics controller through the shared domain harness
+ * (`scripts/support/testApp.ts`), substituting session/shop resolution, a
+ * `FakeDb`, and a pinned clock so no database query, clock read, or network
  * call is live.
  *
  * The database answers from a per-table FIFO of scripted rows. A dashboard read

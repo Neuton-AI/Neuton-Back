@@ -3,10 +3,9 @@
  * for N-107, and the sequential invoice numbers / void-instead-of-delete
  * contract for N-105.
  *
- * These drive the real `orderRoutes` over a Fastify instance whose three auth
- * guards are stubbed (`scripts/support/ordersApp.ts`). The route bodies are the
- * production ones; only the collaborators are replaced — `request.ordersDeps`
- * swaps in a `FakeDb`, so no query or network call is live.
+ * These drive the NestJS orders controller through the shared domain harness
+ * (`scripts/support/ordersApp.ts`), substituting session/shop resolution and a
+ * `FakeDb` so no database query or network call is live.
  *
  * The statements a test pins are the statements the route actually sends, so a
  * contract that lives in SQL (the counter increment, the listing's sort keys)

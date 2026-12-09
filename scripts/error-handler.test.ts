@@ -7,23 +7,15 @@ import { buildApp } from '../src/app.js';
 /**
  * Regression net for N-3.
  *
- * `setErrorHandler` used to sit *after* the five route plugins. Fastify
- * snapshots a route context's error handler when the route is added
- * (`lib/context.js`: `this.errorHandler = errorHandler || server[kErrorHandler]`),
- * so every production route kept Fastify's built-in handler. Every `AppError`
- * 4xx/409/413 and every `z.parse()` failure came back as a 500 carrying the raw
- * internal message, to unauthenticated callers.
+ * Every HTTP error returned by the Nest application must use the canonical
+ * `{ error: { code, message } }` envelope with its intended status code and
+ * without disclosing internal server messages to unauthenticated callers.
  *
- * These assert the response *shape*, not just the status code, because a
- * status-code-only assertion is exactly what let the bug through: 500 was the
- * status in both the broken and the fixed world.
- *
- * They drive the real `buildApp`. A plugin registered after `buildApp` resolves
- * inherits the root handler regardless of where it was set, so a synthetic
- * probe would pass against the unfixed code and prove nothing.
+ * These tests drive the real `buildApp` entrypoint so guards, global filters,
+ * unknown-route handling, and CORS rejections are exercised end to end.
  */
 
-let app:ReturnType<typeof httpClient>;
+let app: ReturnType<typeof httpClient>;
 
 before(async () => {
   app = httpClient(await buildApp({ logger: false }));
@@ -32,23 +24,6 @@ before(async () => {
 after(async () => {
   await app.close();
 });
-
-/**
- * Fastify's default serializer emits `{statusCode, code, error, message}` with
- * `error` as a plain string. The app's envelope is `{error: {code, message}}`,
- * so the discriminator is the *type* of `error` plus the absence of
- * `statusCode` — not the mere presence of the key.
- */
-function assertNotFastifyDefaultShape(response: { body: string; json: () => unknown }): void {
-  const payload = response.json() as Record<string, unknown>;
-
-  assert.ok(!('statusCode' in payload), `leaked default "statusCode" key: ${response.body}`);
-  assert.notEqual(
-    typeof payload.error,
-    'string',
-    `leaked default flat "error" string: ${response.body}`,
-  );
-}
 
 interface AppEnvelope {
   code: unknown;
@@ -89,20 +64,7 @@ test('401 from a route guard keeps its status and uses the app envelope', async 
   assertAppEnvelope(response, 401, 'UNAUTHORIZED');
 });
 
-test('no guarded route returns Fastify default error shape', async () => {
-  for (const url of [
-    '/api/v1/session',
-    '/api/v1/categories',
-    '/api/v1/receipts',
-    '/api/v1/orders',
-    '/api/v1/analytics/dashboard',
-  ]) {
-    const response = await app.inject({ method: 'GET', url });
-    assertNotFastifyDefaultShape(response);
-  }
-});
-
-test('every route plugin surfaces the custom error handler, not the default', async () => {
+test('every guarded route surfaces the canonical error envelope', async () => {
   for (const url of [
     '/api/v1/session',
     '/api/v1/categories',
