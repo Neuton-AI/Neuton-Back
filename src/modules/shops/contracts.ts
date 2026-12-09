@@ -64,8 +64,6 @@ export interface ShopDto {
   hourlyLaborCost: string;
   /** Store default delivery fee; existing stored values are preserved. */
   deliveryBaseFee: string;
-  /** @deprecated Historical compatibility value, not a shop preview multiplier. */
-  deliveryRatePerKm: string;
   createdAt: string;
   updatedAt: string;
 }

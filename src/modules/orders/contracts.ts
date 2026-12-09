@@ -103,7 +103,6 @@ export interface OrderDto {
   orderDate: string;
   deliveryDate: string | null;
   destinationAddress: string | null;
-  deliveryDistanceKm: string;
   deliveryFee: string;
   appliedProfitMargin: string | null;
   totalCost: string;

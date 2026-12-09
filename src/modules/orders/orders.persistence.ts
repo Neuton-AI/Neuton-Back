@@ -20,7 +20,6 @@ export function mapOrder(order: Order): OrderDto {
     orderDate: order.orderDate.toISOString(),
     deliveryDate: order.deliveryDate ?? null,
     destinationAddress: order.destinationAddress,
-    deliveryDistanceKm: order.deliveryDistanceKm,
     deliveryFee: order.deliveryFee,
     appliedProfitMargin: order.appliedProfitMargin,
     totalCost: order.totalCost,
@@ -156,7 +155,6 @@ export class OrdersPersistence {
           orderDate: body.orderDate,
           deliveryDate: body.deliveryDate,
           destinationAddress: body.destinationAddress,
-          deliveryDistanceKm: '0.00',
           deliveryFee: money(totals.deliveryFee),
           appliedProfitMargin: priced[0]?.appliedProfitMargin !== undefined
             ? priced[0].appliedProfitMargin.toFixed(2)

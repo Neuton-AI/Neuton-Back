@@ -16,8 +16,8 @@ async function fixture() {
   ]);
   const shopId = randomUUID(), userId = randomUUID(), recipeId = randomUUID(), inventoryId = randomUUID(), ingredientId = randomUUID();
   await db.execute(sql`INSERT INTO users(id,email) VALUES (${userId}::uuid,${`${userId}@example.test`})`);
-  await db.execute(sql`INSERT INTO shops(id,name,slug,target_profit_margin,hourly_labor_cost,delivery_base_fee,delivery_rate_per_km)
-    VALUES (${shopId}::uuid,'Race fixture',${shopId},30,0,5,999)`);
+  await db.execute(sql`INSERT INTO shops(id,name,slug,target_profit_margin,hourly_labor_cost,delivery_base_fee)
+    VALUES (${shopId}::uuid,'Race fixture',${shopId},30,0,5)`);
   await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
     VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,2,2)`);
   await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status) VALUES (${recipeId}::uuid,${shopId}::uuid,'Focaccia','verified')`);
@@ -26,7 +26,7 @@ async function fixture() {
   const gate = pauseBeforeOrderWrite(db);
   const app = await buildSyncApplication(gate.database, {
     id: shopId, name: 'Race fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
-    targetProfitMargin: '30', hourlyLaborCost: '0', deliveryBaseFee: '5', deliveryRatePerKm: '999',
+    targetProfitMargin: '30', hourlyLaborCost: '0', deliveryBaseFee: '5',
   }, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   const payload = { customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2026-11-20T12:00:00Z', deliveryDate: '2026-11-20', deliveryFee: '0.00',

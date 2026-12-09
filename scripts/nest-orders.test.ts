@@ -25,7 +25,7 @@ const storedOrder: Order = {
   cancelledAt: null,
   cancelledByUserId: null,
   deliveryDate: null,
-  id: ORDER_ID, orderNumber: 1, shopId: SHOP_ID, userId: USER_ID, customerName: 'Dana', orderDate: new Date('2026-01-01T00:00:00Z'), destinationAddress: null, deliveryDistanceKm: '0.00', deliveryFee: '5.00', appliedProfitMargin: '30.00', totalCost: '4.00', totalAmount: '15.00', status: 'processing', createdAt: new Date('2026-01-01T00:00:00Z'), deletedAt: null
+  id: ORDER_ID, orderNumber: 1, shopId: SHOP_ID, userId: USER_ID, customerName: 'Dana', orderDate: new Date('2026-01-01T00:00:00Z'), destinationAddress: null, deliveryFee: '5.00', appliedProfitMargin: '30.00', totalCost: '4.00', totalAmount: '15.00', status: 'processing', createdAt: new Date('2026-01-01T00:00:00Z'), deletedAt: null
 };
 const auth = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
 const reviewedInput = {
@@ -91,7 +91,7 @@ test('Nest create uses transactional invoice numbering, projects Admin totals an
       recipeName: string;
     }[])[0]?.recipeName, 'Focaccia');
     h.use({ db: new FakeDb(pricingResponses()) as never });
-    const quote = await request(h.app.getHttpServer()).post('/api/v1/orders/quote').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', deliveryDistanceKm: 2, items: [{
+    const quote = await request(h.app.getHttpServer()).post('/api/v1/orders/quote').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', items: [{
           recipeId: RECIPE_ID, quantity: 2, unitPrice: 5
         }] });
     assert.equal(quote.status, 404);
@@ -221,7 +221,6 @@ for (const fee of [0, 2.35, '1.23']) {
       assert.equal(totals.netProfit, 0.6, 'delivery remains excluded from profit');
       const inserted = fake.onlyCallTo('insert', 'orders').values as Record<string, unknown>;
       assert.equal(inserted.deliveryFee, expectedFee.toFixed(2));
-      assert.equal(inserted.deliveryDistanceKm, '0.00');
     } finally {
       await h.close();
     }

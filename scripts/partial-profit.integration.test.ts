@@ -50,7 +50,7 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
     VALUES (${shopId}::uuid,'Profit fixture',${shopId},30,1)`);
   const shop = {
     id: shopId, name: 'Profit fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
-    targetProfitMargin: '30', hourlyLaborCost: '1', deliveryBaseFee: '0', deliveryRatePerKm: '0',
+    targetProfitMargin: '30', hourlyLaborCost: '1', deliveryBaseFee: '0',
   };
   const app = await buildSyncApplication(db, shop, userId);
   const member = await buildSyncApplication(db, shop, userId, 'member');
@@ -88,6 +88,7 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
         } });
         assert.equal(detail.statusCode, 200, detail.body);
         assert.equal(detail.json().order.netProfit, 2.3);
+        assert.equal(detail.json().order.deliveryFee, '1.00');
         assert.equal(detail.json().order.items.find((item: { recipeId: string }) => item.recipeId === partialId).costComplete, false);
         assert.equal('profitSnapshot' in detail.json().order, false, 'internal precision snapshot is not an API field');
       }
@@ -166,7 +167,7 @@ test('fully costed orders save profit on create and line edits and preserve it w
   await db.execute(sql`INSERT INTO shops(id,name,slug) VALUES (${shopId}::uuid,'Complete profit fixture',${shopId})`);
   const app = await buildSyncApplication(db, {
     id: shopId, name: 'Complete profit fixture', slug: shopId, currency: 'USD', countryCode: null, timezone: 'UTC', storeAddress: null,
-    targetProfitMargin: '0', hourlyLaborCost: '0', deliveryBaseFee: '0', deliveryRatePerKm: '0',
+    targetProfitMargin: '0', hourlyLaborCost: '0', deliveryBaseFee: '0',
   }, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   try {

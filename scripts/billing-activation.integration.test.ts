@@ -135,7 +135,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
       shop: {
         id: shopId, name: 'Activation shop', slug: shopId, currency: 'USD', timezone: 'UTC',
         countryCode: null, storeAddress: null, targetProfitMargin: '0.00', hourlyLaborCost: '0.00',
-        deliveryBaseFee: '0.00', deliveryRatePerKm: '0.00',
+        deliveryBaseFee: '0.00',
       },
       role: 'owner' as const, requestId: randomUUID(), traceId: randomUUID(), log,
     };

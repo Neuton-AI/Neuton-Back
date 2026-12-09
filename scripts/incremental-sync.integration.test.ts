@@ -19,7 +19,7 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
   const foreignId = randomUUID();
   const app = await buildSyncApplication(db, {
     id: shopId, name: 'Incremental sync', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
-    targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5', deliveryRatePerKm: '1',
+    targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5',
   }, userId);
   const hints: string[] = [];
   const events = new SyncEvents();

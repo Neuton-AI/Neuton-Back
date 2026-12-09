@@ -68,9 +68,6 @@ export const shops = pgTable('shops', {
   deliveryBaseFee: numeric('delivery_base_fee', { precision: 10, scale: 2 })
     .notNull()
     .default('0.00'),
-  deliveryRatePerKm: numeric('delivery_rate_per_km', { precision: 10, scale: 2 })
-    .notNull()
-    .default('0.00'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

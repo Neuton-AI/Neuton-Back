@@ -19,7 +19,6 @@ export interface ShopContext {
   targetProfitMargin: string;
   hourlyLaborCost: string;
   deliveryBaseFee: string;
-  deliveryRatePerKm: string;
 }
 
 /** Verified identity and explicit tenant scope passed into application services. */

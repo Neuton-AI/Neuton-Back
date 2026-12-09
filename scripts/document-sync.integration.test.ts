@@ -28,7 +28,7 @@ test(
     ] as const;
     const userId = randomUUID();
     const recipeId = randomUUID();
-    const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',countryCode:null, storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5',deliveryRatePerKm:'1'},userId);
+    const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',countryCode:null, storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5'},userId);
     try {
       await db.execute(
         sql`insert into public.users(id,email, password_hash) VALUES (${userId}::uuid, 'sync@example.com', 'unused-fixture-hash')`,
@@ -74,7 +74,7 @@ test(
       const actor: ActorContext = {
         role: 'owner', user: { id: userId, email: null, fullName: null, avatarUrl: null },
         shop: { id: shopId, name: 'Sync fixture', slug: shopId, currency: 'USD', timezone: 'UTC',
-          countryCode: null, storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5', deliveryRatePerKm: '1' },
+          countryCode: null, storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5' },
         requestId: randomUUID(), traceId: randomUUID(), log: apiLogger,
       };
       const guarded: SyncMutation = {
@@ -293,7 +293,6 @@ test(
       const createdOrderId = created.json().order.id;
       assert.equal(created.json().order.deliveryDate, '2024-02-29');
       assert.equal(created.json().order.deliveryFee, '0.00');
-      assert.equal(created.json().order.deliveryDistanceKm, '0.00');
       const downloaded = await app.inject({ method: 'GET', url: `/api/v1/orders/${createdOrderId}`,
         headers: { ...headers, 'x-sync-snapshot': 'true' } });
       assert.equal(downloaded.statusCode, 200, downloaded.body);

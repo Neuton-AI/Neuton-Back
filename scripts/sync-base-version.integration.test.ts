@@ -31,7 +31,6 @@ test(
         targetProfitMargin: '30',
         hourlyLaborCost: '25',
         deliveryBaseFee: '5',
-        deliveryRatePerKm: '1',
       },
       userId,
     );

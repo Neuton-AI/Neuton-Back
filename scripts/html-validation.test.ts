@@ -110,7 +110,6 @@ test('POST /orders stores plain text verbatim — the guard rejects, it never re
       cancellationMadeItems: null,
       cancelledAt: null,
       cancelledByUserId: null,
-      deliveryDistanceKm: '0.00',
       deliveryFee: '5.00',
       appliedProfitMargin: '30.00',
       totalCost: '3.63',

@@ -18,7 +18,7 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
   const shop = {
     id: shopId, name: 'Pricing sync', slug: shopId, currency: 'USD', timezone: 'UTC',
     countryCode: null, storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '0',
-    deliveryBaseFee: '0', deliveryRatePerKm: '0',
+    deliveryBaseFee: '0',
   };
   const app = await buildSyncApplication(db, shop, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };

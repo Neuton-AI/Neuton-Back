@@ -143,13 +143,12 @@ test('onboarding creates shop and owner in one transaction; the delivery preview
     const response = await request(h.app.getHttpServer())
       .post('/api/v1/shops')
       .set('Cookie', '__Host-neuton-session=test')
-      .send({ name: 'Shop', countryCode: 'es', deliveryRatePerKm: 999 });
+      .send({ name: 'Shop', countryCode: 'es' });
     assert.equal(response.status, 201);
     assert.equal(response.body.shop.targetProfitMargin, '30.00');
     assert.equal(response.body.shop.countryCode, 'ES');
     assert.equal('privateColumn' in response.body.shop, false);
     assert.equal(db.onlyCallTo('insert', 'shopMembers').inTransaction, true);
-    assert.equal((db.onlyCallTo('insert', 'shops').values as Record<string, unknown>).deliveryRatePerKm, undefined);
     assert.equal((db.onlyCallTo('insert', 'shops').values as Record<string, unknown>).countryCode, 'ES');
     const preview = await request(h.app.getHttpServer())
       .get('/api/v1/shop/delivery-preview?distanceKm=2')
@@ -160,15 +159,14 @@ test('onboarding creates shop and owner in one transaction; the delivery preview
   }
 });
 
-test('shop settings persist an explicit zero default fee without rewriting legacy rates', async () => {
+test('shop settings persist an explicit zero default fee', async () => {
   const db = new FakeDb({ 'update:shops': [[{ ...shop, deliveryBaseFee: '0.00' }]] });
   const h = await fixture(db);
   try {
-    const response = await request(h.app.getHttpServer()).patch('/api/v1/shop').set(headers).send({ deliveryBaseFee: 0, deliveryRatePerKm: 999 });
+    const response = await request(h.app.getHttpServer()).patch('/api/v1/shop').set(headers).send({ deliveryBaseFee: 0 });
     assert.equal(response.status, 200, response.text);
     assert.equal(response.body.shop.deliveryBaseFee, '0.00');
     assert.equal(db.onlyCallTo('update', 'shops').set?.deliveryBaseFee, '0.00');
-    assert.equal(db.onlyCallTo('update', 'shops').set?.deliveryRatePerKm, undefined);
   } finally {
     await h.app.close();
   }

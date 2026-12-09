@@ -45,7 +45,6 @@ export const TEST_SHOP: ShopContext = {
   targetProfitMargin: '30.00',
   hourlyLaborCost: '25.00',
   deliveryBaseFee: '5.00',
-  deliveryRatePerKm: '1.50',
 };
 export interface DomainDeps {
   db: Database;

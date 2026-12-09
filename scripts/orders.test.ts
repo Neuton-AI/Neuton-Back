@@ -33,7 +33,6 @@ const orderRow = {
   customerName: null,
   orderDate: new Date('2026-01-01T00:00:00.000Z'),
   destinationAddress: null,
-  deliveryDistanceKm: '0.00',
   deliveryFee: '0.00',
   appliedProfitMargin: null,
   totalCost: '4.00',

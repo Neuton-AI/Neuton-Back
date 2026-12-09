@@ -36,9 +36,6 @@ export const orders = pgTable('orders', {
   /** Requested calendar date; null means historically unknown. */
   deliveryDate: date('delivery_date', { mode: 'string' }),
   destinationAddress: text('destination_address'),
-  deliveryDistanceKm: numeric('delivery_distance_km', { precision: 8, scale: 2 })
-    .notNull()
-    .default('0.00'),
   deliveryFee: numeric('delivery_fee', { precision: 10, scale: 2 }).notNull().default('0.00'),
   appliedProfitMargin: numeric('applied_profit_margin', { precision: 5, scale: 2 }),
   totalCost: numeric('total_cost', { precision: 10, scale: 2 }).notNull().default('0.00'),

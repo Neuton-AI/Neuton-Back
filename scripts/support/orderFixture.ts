@@ -9,7 +9,6 @@ export function orderRow(overrides: Partial<Order> = {}): Order {
     deliveryDate: null,
     orderDate: new Date('2026-06-15'),
     destinationAddress: null,
-    deliveryDistanceKm: '0.00',
     deliveryFee: '0.00',
     appliedProfitMargin: null,
     totalCost: '0.00',
