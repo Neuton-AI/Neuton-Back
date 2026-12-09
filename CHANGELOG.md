@@ -20,4 +20,4 @@
 - Recipes with invalid yield report a pricing-data error without manufacturing a price or preventing other catalog recipes from loading.
 
 ### Removed
-- Pre-alpha backward-compatibility shims, historical SQL upgrade migrations, `db:mark-applied`, `/api/v1/sync/check`, order upload and `product` upload aliases, billing rollout activation tooling, login password-hash upgrade tools, order `DELETE` and soft-delete columns, and retired receipt, recipe `DELETE`, inventory CRUD, order picker, quote, and delivery-preview routes.
+- Pre-alpha backward-compatibility shims, historical SQL upgrade migrations, manual migration ledger reconciliation, comparison-based document sync, order upload and product upload aliases, billing rollout activation tooling, login password-hash upgrade tools, order `DELETE` and soft-delete columns, and retired receipt, recipe `DELETE`, inventory CRUD, order picker, quote, and delivery-preview routes.

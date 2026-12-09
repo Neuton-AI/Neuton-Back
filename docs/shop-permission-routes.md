@@ -27,7 +27,7 @@ The server checks the selected shop's current membership on requests with `ShopG
 | `GET /api/v1/analytics/recent-orders` | `orders.view`. Applies the same financial and payment projection to the recent orders. | [Analytics](../scripts/analytics.test.ts) |
 | `GET /api/v1/analytics/low-stock` | `inventory.view` for operational stock counts. | [Analytics](../scripts/analytics.test.ts) |
 
-All order mutations project fresh output, nested totals, conflict details, and stored results using current grants. The legacy quote route is retired. [Order financial fields](order-profit.md#order-api-responses), [order HTTP tests](../scripts/nest-orders.test.ts)
+All order mutations project fresh output, nested totals, conflict details, and stored results using current grants. [Order financial fields](order-profit.md#order-api-responses), [order HTTP tests](../scripts/nest-orders.test.ts)
 
 ## Receipts, recipes and inventory
 

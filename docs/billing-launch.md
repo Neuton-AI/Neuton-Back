@@ -23,7 +23,7 @@ The sandbox default payment link is still `https://localhost:4492/checkout`. Pad
 
 ## Staging rollback
 
-The checkout switch controls new purchases. Quota enforcement uses the shop's effective tier.
+Quota enforcement is active from the first request and uses the shop's effective tier. New shops start on Free. The checkout switch controls whether shops can start new purchases.
 
 1. Keep the webhook secrets and the environment API key in place so signed events and existing entitlements continue.
 2. Set `BILLING_CHECKOUT_ENABLED=false` and restart the API. Checkout and the plan list stop offering Solo and Team. Portal, upgrades for an existing subscription, and webhook intake stay available.
