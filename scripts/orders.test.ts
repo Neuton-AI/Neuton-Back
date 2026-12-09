@@ -53,6 +53,10 @@ const recipeRow = {
   yieldQuantity: '4',
   targetMarginPct: null,
 };
+const reviewedInput = {
+  orderDate: '2026-11-20T12:00:00Z', deliveryDate: '2026-11-20', deliveryFee: 0,
+  items: [{ recipeId: RECIPE_ID, quantity: 2, expectedUnitPrice: '4.71' }],
+};
 
 function recipeResponses() {
   return {
@@ -88,7 +92,7 @@ async function harness(role = 'owner', responses: Record<string, unknown[]> = {}
   };
 }
 
-test('POST /orders always creates processing orders, even when the client sends a status', async () => {
+test('POST /orders always creates processing orders', async () => {
   const h = await harness('owner', {
     ...recipeResponses(),
     'update:shops': [[{ lastOrderNumber: 1 }]],
@@ -96,13 +100,7 @@ test('POST /orders always creates processing orders, even when the client sends 
     'insert:orderItems': [[]],
   });
   try {
-    const { status, body } = await h.post('/api/v1/orders', {
-      customerName: 'Dana',
-
-      // A stray / forged field must never promote the order to delivered.
-      status: 'delivered',
-      items: [{ recipeId: RECIPE_ID, quantity: 2 }],
-    });
+    const { status, body } = await h.post('/api/v1/orders', reviewedInput);
     assert.equal(status, 201);
     assert.equal(body.order.status, 'processing');
 
@@ -253,11 +251,7 @@ test('POST /orders freezes the recipe name onto every line as it is created', as
     'insert:orderItems': [[]],
   });
   try {
-    const { status } = await h.post('/api/v1/orders', {
-      customerName: 'Dana',
-
-      items: [{ recipeId: RECIPE_ID, quantity: 2 }],
-    });
+    const { status } = await h.post('/api/v1/orders', reviewedInput);
     assert.equal(status, 201);
 
     const lines = h.db.onlyCallTo('insert', 'orderItems').values as Array<Record<string, unknown>>;
@@ -316,11 +310,7 @@ test('POST /orders claims the next per-shop number inside the creation transacti
     'insert:orderItems': [[]],
   });
   try {
-    const { status, body } = await h.post('/api/v1/orders', {
-      customerName: 'Dana',
-
-      items: [{ recipeId: RECIPE_ID, quantity: 2 }],
-    });
+    const { status, body } = await h.post('/api/v1/orders', reviewedInput);
     assert.equal(status, 201);
     assert.equal(
       body.order.orderNumber,
@@ -435,8 +425,8 @@ test('POST /orders rejects fractional, zero and negative quantities before check
   try {
     for (const quantity of [1.5, 2.7, 0, -5]) {
       const { status, body } = await h.post('/api/v1/orders', {
-        customerName: 'Dana', destinationAddress: 'Market Street',
-        items: [{ recipeId: RECIPE_ID, quantity }],
+        ...reviewedInput,
+        items: [{ ...reviewedInput.items[0], quantity }],
       });
       assert.equal(status, 400, `quantity=${quantity} must be rejected`);
       assert.equal(body.error.code, 'VALIDATION_ERROR');
@@ -449,16 +439,17 @@ test('POST /orders rejects fractional, zero and negative quantities before check
   }
 });
 
-test('POST /orders rejects competing reviewed and override prices before pricing', async () => {
+test('POST /orders rejects a price override before pricing', async () => {
   const h = await harness('owner');
   try {
     const result = await h.post('/api/v1/orders', {
-      customerName: 'Dana', destinationAddress: 'Market Street', deliveryDate: '2026-11-20',
-      items: [{ recipeId: RECIPE_ID, quantity: 1, unitPrice: 20, expectedUnitPrice: '3.13' }],
+      ...reviewedInput,
+      items: [{ ...reviewedInput.items[0], unitPrice: 20 }],
     });
     assert.equal(result.status, 400);
     assert.equal(result.body.error.code, 'VALIDATION_ERROR');
-    assert.deepEqual(result.body.error.details[0].path, ['items', 0, 'unitPrice']);
+    assert.deepEqual(result.body.error.details[0].path, ['items', 0]);
+    assert.match(result.body.error.details[0].message, /unitPrice/);
     assert.deepEqual(h.db.calls, []);
   } finally {
     await h.close();

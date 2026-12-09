@@ -35,14 +35,6 @@ test('review-aware create bounds prices, lines and unique exclusion subsets', ()
     'an expected price must never be combined with an override');
 });
 
-test('legacy omission keeps unknown date and no review consent while requiring customer and address', () => {
-  const parsed = createOrderSchema.parse({ customerName: 'Dana', destinationAddress: 'Market Street', items: [{ recipeId, quantity: 1 }] });
-  assert.equal(parsed.deliveryDate, undefined);
-  assert.equal(parsed.deliveryFee, undefined);
-  assert.equal(parsed.confirmedUnavailableRecipeIds, undefined);
-  assert.equal(parsed.items[0]?.expectedUnitPrice, undefined);
-});
-
 test('cancellation validates that each finished-stock selection refers to a distinct order line', () => {
   const orderItemId = 'abcdef01-1111-4111-8111-111111111111';
   const selection = { orderItemId, quantity: 1 };

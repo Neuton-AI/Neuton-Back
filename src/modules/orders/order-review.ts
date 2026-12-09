@@ -23,7 +23,7 @@ export function reviewOrder(
   const priceChanges: Array<{ recipeId: string; name: string; expectedUnitPrice: string; currentUnitPrice: string }> = [];
   for (const item of body.items) {
     const current = currentItems.find(state => state.recipeId === item.recipeId);
-    if (current && item.expectedUnitPrice !== undefined && item.expectedUnitPrice !== current.unitPrice) {
+    if (current && item.expectedUnitPrice !== current.unitPrice) {
       priceChanges.push({ recipeId: item.recipeId, name: current.name,
         expectedUnitPrice: item.expectedUnitPrice, currentUnitPrice: current.unitPrice });
     }

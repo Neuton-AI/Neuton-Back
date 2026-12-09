@@ -160,7 +160,7 @@ test('fully costed orders save profit on create and line edits and preserve it w
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   try {
     await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
-      VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,60,60)`);
+      VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,60,60.004)`);
     await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,yield_quantity,prep_time_minutes,target_margin_pct) VALUES
       (${recipeId}::uuid,${shopId}::uuid,'Complete','verified',1,0,66.67),
       (${addedRecipeId}::uuid,${shopId}::uuid,'Added','verified',1,0,25)`);
@@ -168,15 +168,17 @@ test('fully costed orders save profit on create and line edits and preserve it w
       (${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1),
       (${shopId}::uuid,${addedRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
     const cases = [
-      { price: { expectedUnitPrice: '100.00' }, total: '105.00', profit: '40.00' },
-      { price: { unitPrice: 60 }, total: '65.00', profit: '0.00' },
-      { price: { unitPrice: 50 }, total: '55.00', profit: '-10.00' },
+      { margin: 66.66, quantity: 1, expectedUnitPrice: '100.00', total: '105.00', cost: '60.00', profit: '40.00' },
+      { margin: 0, quantity: 1, expectedUnitPrice: '60.00', total: '65.00', cost: '60.00', profit: '0.00' },
+      // Three units sell at the reviewed cent price and cost 180.012 before rounding.
+      { margin: 0, quantity: 3, expectedUnitPrice: '60.00', total: '185.00', cost: '180.01', profit: '-0.01' },
     ];
     let reviewedOrderId: string | undefined;
-    for (const { price, total, profit } of cases) {
+    for (const { margin, quantity, expectedUnitPrice, total, cost, profit } of cases) {
+      await db.execute(sql`UPDATE recipes SET target_margin_pct=${margin} WHERE id=${recipeId}::uuid`);
       const created = await app.inject({ method: 'POST', url: '/api/v1/orders', headers, payload: {
         customerName: 'Ada', destinationAddress: 'Main St', orderDate: '2026-11-19T12:00:00Z',
-        deliveryDate: '2026-11-20', deliveryFee: '5.00', items: [{ recipeId, quantity: 1, ...price }],
+        deliveryDate: '2026-11-20', deliveryFee: '5.00', items: [{ recipeId, quantity, expectedUnitPrice }],
       } });
       assert.equal(created.statusCode, 201, created.body);
       assert.equal(created.json().totals.netProfit, Number(profit));
@@ -186,9 +188,9 @@ test('fully costed orders save profit on create and line edits and preserve it w
         FROM orders JOIN order_items ON order_items.order_id = orders.id WHERE orders.id = ${id}::uuid
       `);
       assert.deepEqual(stored, {
-        profit_snapshot: profit, total_amount: total, total_cost: '60.00', delivery_fee: '5.00', cost_complete: true,
+        profit_snapshot: profit, total_amount: total, total_cost: cost, delivery_fee: '5.00', cost_complete: true,
       });
-      if (price.expectedUnitPrice !== undefined) reviewedOrderId = id;
+      reviewedOrderId ??= id;
     }
 
     assert.ok(reviewedOrderId);

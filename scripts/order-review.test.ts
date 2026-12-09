@@ -2,15 +2,14 @@ import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reviewOrder, type OrderReviewState } from '../src/modules/orders/order-review.js';
-import type { CreateOrderInput } from '../src/modules/orders/contracts.js';
 
 const first = '11111111-1111-1111-1111-111111111111';
 const second = '22222222-2222-2222-2222-222222222222';
-const input: CreateOrderInput = { customerName: 'Dana', destinationAddress: 'Market Street',
+const input: Parameters<typeof reviewOrder>[0] = {
   items: [{ recipeId: first, quantity: 1, expectedUnitPrice: '2.60' }, { recipeId: second, quantity: 1, expectedUnitPrice: '0.00' }] };
 const available: OrderReviewState = { recipeId: first, reason: null, name: 'First recipe', unitPrice: '2.60', costComplete: true };
 const partial: OrderReviewState = { recipeId: second, reason: null, name: 'Partial recipe', unitPrice: '0.00', costComplete: false };
-function errorOf(body: CreateOrderInput, states: OrderReviewState[]) {
+function errorOf(body: Parameters<typeof reviewOrder>[0], states: OrderReviewState[]) {
   try { reviewOrder(body, states); } catch (error) { return error as { statusCode: number; code: string; details: any }; }
   throw new Error('Expected review failure');
 }
@@ -39,8 +38,4 @@ test('every unavailable selection fails even with confirmation, preventing fee-o
     { recipeId: first, reason: 'NOT_FOUND' }, { recipeId: second, reason: 'UNVERIFIED' },
   ]);
   assert.equal(error.code, 'NO_AVAILABLE_ITEMS');
-});
-test('legacy omitted expected prices retain compatibility without inventing review consent', () => {
-  const body = { ...input, items: [{ recipeId: first, quantity: 1 }] };
-  assert.doesNotThrow(() => reviewOrder(body, [available]));
 });

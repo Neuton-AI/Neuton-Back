@@ -1,11 +1,9 @@
-# Order delivery fees
+# Reviewed order input
 
-Quote and create use the supplied `deliveryFee`, including zero or values below the shop default. Legacy requests omitting it use `deliveryBaseFee`. Fee inputs accept finite nonnegative numbers or decimal strings with at most two fractional digits, up to 99,999,999.99 (the existing numeric(10,2) range).
+`POST /api/v1/orders` requires the final `deliveryFee`, including an explicit zero when delivery is free. The shop default prefills the draft. Fees accept finite nonnegative numbers or decimal strings with up to two fractional digits, up to 99,999,999.99. Delivery is excluded from net profit.
 
-Distance never influences newly computed fees. The temporary quote compatibility fields report ratePerKm=0; new orders store neutral deliveryDistanceKm=0. Historical stored fees and distances are unchanged. Delivery remains excluded from net profit. Legacy endpoint/field retirement belongs to T17.
+Send a trimmed nonblank `customerName` of up to 160 characters, a trimmed nonblank `destinationAddress` of up to 300 characters, and a calendar `deliveryDate` in `YYYY-MM-DD` format. Delivery must be on or after the order date in the shop's time zone. The server uses the current time when `orderDate` is omitted.
 
-Create validates its inputs and then runs [atomic source review](order-review.md). Coordinate the frontend workflow, partial-profit accounting and shop-preview rollout before production deployment.
+Submit one to 100 lines with a `recipeId`, a positive whole-number `quantity`, and an `expectedUnitPrice` as a bounded, exactly two-decimal string. The optional `confirmedUnavailableRecipeIds` array contains unique UUIDs from the submitted lines. The server rejects unrecognized fields, including `unitPrice` and `deliveryDistanceKm`.
 
-Create requires trimmed nonblank `customerName` (up to 160 characters) and `destinationAddress` (up to 300). Historical nullable read DTOs are unchanged. Date omission still means unknown for legacy clients; the new form supplies the date.
-
-Requests contain at most 100 lines. Each optional `expectedUnitPrice` is a bounded, exactly two-decimal string, distinct from the deprecated override `unitPrice`; combining them is rejected. `confirmedUnavailableRecipeIds` is an optional bounded array of unique UUIDs, all present among submitted recipe IDs. Neither field grants authority to alter server prices or skip arbitrary lines. Server review classifies current availability, verifies exact exclusion consent and compares expected prices within the same transaction that persists the order. Unavailable or restored selections and changed prices require renewed review.
+The server compares expected prices and verifies exclusions in the same transaction that saves the order. Changed prices and unconfirmed changes in availability require renewed review. [Atomic source review](order-review.md)

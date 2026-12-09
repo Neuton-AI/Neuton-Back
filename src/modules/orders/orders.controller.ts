@@ -69,19 +69,11 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    let reportedLegacyContract = false;
     const result = await this.sync.mutate(
       actor,
       { ...orderMutation(request, null, 'orders.create', 201), transactionIsolation: 'serializable' },
       async (tx, afterCommit) => {
         const input = createOrderSchema.parse(body);
-        if (!reportedLegacyContract && (
-          input.deliveryDate === undefined || input.deliveryFee === undefined ||
-          input.items.some(item => item.expectedUnitPrice === undefined)
-        )) {
-          request.log.info({ event: 'legacy_order_create_contract' }, 'Legacy order create contract used');
-          reportedLegacyContract = true;
-        }
         const service =
           tx && afterCommit
             ? this.orders.inTransaction(tx, afterCommit)

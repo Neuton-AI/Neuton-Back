@@ -30,10 +30,10 @@ test('Member can create and edit an order while fulfillment requires a separate 
   try {
     await database.insert(users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
     await database.insert(shops).values(shop);
-    await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Bread', status: 'verified' });
+    await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Bread', status: 'verified', prepTimeMinutes: 48 });
     const created = await member.inject({ method: 'POST', url: '/api/v1/orders', headers, payload: {
-      customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', refundDue: '80.00',
-      deliveryFee: '0.00', items: [{ recipeId, quantity: 1, unitPrice: 20 }],
+      customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2026-11-20T12:00:00Z',
+      deliveryDate: '2026-11-20', deliveryFee: '0.00', items: [{ recipeId, quantity: 1, expectedUnitPrice: '20.00' }],
     } });
     assert.equal(created.statusCode, 201, created.body);
     assert.equal(created.json().order.status, 'processing');

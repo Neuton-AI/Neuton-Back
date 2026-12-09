@@ -45,47 +45,28 @@ export const orderItemSchema = z.object({
     .positive('Quantity must be a positive integer')
     .max(100000),
   /** The price shown to the user, compared by atomic review; never an override. */
-  expectedUnitPrice: z.string().max(11).regex(/^(0|[1-9]\d{0,7})\.\d{2}$/).optional(),
-  /** Legacy override, incompatible with expectedUnitPrice. */
-  unitPrice: z.coerce.number().min(0).nullable().optional(),
-});
+  expectedUnitPrice: z.string().max(11).regex(/^(0|[1-9]\d{0,7})\.\d{2}$/),
+}).strict();
 export const createOrderSchema = z.object({
   customerName: htmlFree(z.string().trim().min(1).max(160)),
   orderDate: z.coerce.date().optional(),
-  /** Legacy clients may omit this; omission is stored as null. */
-  deliveryDate: z.string().date().refine(value => !value.startsWith('0000-'), 'Date must have a nonzero year').optional(),
+  deliveryDate: z.string().date().refine(value => !value.startsWith('0000-'), 'Date must have a nonzero year'),
   destinationAddress: htmlFree(z.string().trim().min(1).max(300)),
-  deliveryFee: deliveryFeeSchema.optional(),
-  documentUrl: z.never().optional(),
+  deliveryFee: deliveryFeeSchema,
   items: z.array(orderItemSchema).min(1).max(100),
   confirmedUnavailableRecipeIds: z.array(z.string().uuid()).max(100).optional(),
-}).superRefine((body, context) => {
-  const isReviewed = body.confirmedUnavailableRecipeIds !== undefined ||
-    body.items.some(item => item.expectedUnitPrice !== undefined);
-  if (isReviewed && body.deliveryDate === undefined) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ['deliveryDate'],
-      message: 'Delivery date is required for a reviewed order' });
-  }
+}).strict().superRefine((body, context) => {
   const confirmedIds = body.confirmedUnavailableRecipeIds ?? [];
   const submittedIds = new Set(body.items.map(item => item.recipeId));
   if (new Set(confirmedIds).size !== confirmedIds.length || confirmedIds.some(id => !submittedIds.has(id))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['confirmedUnavailableRecipeIds'],
       message: 'Confirmed exclusions must be unique submitted recipe IDs' });
   }
-  body.items.forEach((item, index) => {
-    if (item.expectedUnitPrice !== undefined && item.unitPrice !== undefined && item.unitPrice !== null) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ['items', index, 'unitPrice'],
-        message: 'An expected price cannot be combined with a price override' });
-    }
-  });
 });
 export const orderIdSchema = z.object({ id: z.string().uuid() });
 const savedOrderItemSchema = z.object({
   lineId: z.string().uuid(),
   quantity: z.number().positive().max(999_999_999.999).multipleOf(0.001),
-}).strict();
-const newOrderItemSchema = orderItemSchema.pick({ recipeId: true, quantity: true }).extend({
-  expectedUnitPrice: orderItemSchema.shape.expectedUnitPrice.unwrap(),
 }).strict();
 export const updateOrderSchema = z.object({
   customerName: htmlFree(z.string().trim().min(1).max(160)).optional(),
@@ -93,7 +74,7 @@ export const updateOrderSchema = z.object({
   orderDate: z.string().datetime({ offset: true }).transform(value => new Date(value)).optional(),
   deliveryDate: z.string().date().refine(value => !value.startsWith('0000-')).nullable().optional(),
   deliveryFee: deliveryFeeSchema,
-  items: z.array(z.union([savedOrderItemSchema, newOrderItemSchema])).min(1).max(100),
+  items: z.array(z.union([savedOrderItemSchema, orderItemSchema])).min(1).max(100),
   confirmedUnavailableRecipeIds: z.array(z.string().uuid()).max(100).optional(),
 }).strict().superRefine((body, context) => {
   const saved = body.items.filter(item => 'lineId' in item).map(item => item.lineId);

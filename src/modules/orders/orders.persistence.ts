@@ -157,10 +157,10 @@ export class OrdersPersistence {
           orderNumber: counter.lastOrderNumber,
           shopId: shopId,
           userId: userId,
-          customerName: body.customerName ?? null,
+          customerName: body.customerName,
           orderDate: body.orderDate,
-          deliveryDate: body.deliveryDate ?? null,
-          destinationAddress: body.destinationAddress ?? null,
+          deliveryDate: body.deliveryDate,
+          destinationAddress: body.destinationAddress,
           deliveryDistanceKm: '0.00',
           deliveryFee: money(totals.deliveryFee),
           appliedProfitMargin: priced[0]?.appliedProfitMargin !== undefined

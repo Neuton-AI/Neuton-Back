@@ -127,12 +127,11 @@ export class OrdersService {
     }
     const shop = await this.persistence.currentShop(actor.shop.id);
     const orderDate = body.orderDate ?? new Date();
-    if (body.deliveryDate && isDeliveryBeforeOrder(body.deliveryDate, orderDate, shop.timezone)) {
+    if (isDeliveryBeforeOrder(body.deliveryDate, orderDate, shop.timezone)) {
       throw badRequest('Delivery date must be on or after the order date.');
     }
     const priced = await this.priceNewLines(actor, shop, body.items, body.confirmedUnavailableRecipeIds);
-    const deliveryFee = body.deliveryFee ?? toNumber(shop.deliveryBaseFee);
-    const totals = calculateOrderTotals({ items: priced, deliveryFee });
+    const totals = calculateOrderTotals({ items: priced, deliveryFee: body.deliveryFee });
     if (totals.totalAmount > 99_999_999.99 || totals.totalCost > 99_999_999.99) {
       throw badRequest('Order total exceeds the supported amount.');
     }
@@ -187,7 +186,7 @@ export class OrdersService {
       }
       states.push({ recipeId: recipe.id, reason: null, name: recipe.name, unitPrice: orderPricing.unitPrice, costComplete: orderPricing.costComplete });
       priced.push({ recipeId: recipe.id, name: recipe.name, quantity: item.quantity, unitCost: knownUnitCost,
-        unitPrice: item.unitPrice ?? retailPrice, costComplete: orderPricing.costComplete,
+        unitPrice: retailPrice, costComplete: orderPricing.costComplete,
         appliedProfitMargin: toNumber(recipe.targetMarginPct ?? shop.targetProfitMargin) });
     }
     try {

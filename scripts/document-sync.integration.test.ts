@@ -213,7 +213,8 @@ test(
         values (${shopId}::uuid,${orderRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1000,'g','g',1000)`);
       const rejectedMutation = randomUUID();
       const constraintName = `sync_order_rollback_${shopId.replaceAll('-', '')}`;
-      const orderPayload = { customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2024-02-29T12:00:00Z', deliveryFee: '0.00', deliveryDistanceKm: 123, deliveryDate: '2024-02-29', items: [{ recipeId: orderRecipeId, quantity: 1 }] };
+      const orderPayload = { customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2024-02-29T12:00:00Z',
+        deliveryFee: '0.00', deliveryDate: '2024-02-29', items: [{ recipeId: orderRecipeId, quantity: 1, expectedUnitPrice: '4.05' }] };
       const orderVersion = Date.now() + 100_000;
       const mutateOrder = (path: string, mutation: string, version: number, payload?: object, baseVersion?: number) =>
         app.inject({ method: 'POST', url: `/api/v1/orders${path}`, headers: {

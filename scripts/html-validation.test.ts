@@ -25,6 +25,10 @@ import type { Order } from '../src/db/schema/orders.js';
 
 const RECIPE_ID = '11111111-1111-1111-1111-111111111111';
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
+const reviewedOrderFields = {
+  orderDate: '2026-10-08T09:00:00.000Z', deliveryDate: '2026-10-08', deliveryFee: 0,
+  items: [{ recipeId: RECIPE_ID, quantity: 1, expectedUnitPrice: '4.71' }],
+};
 
 type Harness = {
   app: { inject: Function; close: () => Promise<void> };
@@ -70,9 +74,7 @@ test('POST /orders refuses the ticket payloads with 400 and writes nothing', asy
     const { status, body } = await post(h, '/api/v1/orders', {
       customerName: '<script>alert(1)</script><img src=x onerror=alert(2)>',
       destinationAddress: '<svg onload=alert(3)>',
-      orderDate: '2026-10-08T09:00:00.000Z',
-
-      items: [{ recipeId: RECIPE_ID, quantity: 1 }],
+      ...reviewedOrderFields,
     });
 
     assert.equal(status, 400);
@@ -101,7 +103,7 @@ test('POST /orders stores plain text verbatim — the guard rejects, it never re
       customerName,
       destinationAddress,
       orderDate: new Date('2026-01-01T00:00:00.000Z'),
-      deliveryDate: null,
+      deliveryDate: reviewedOrderFields.deliveryDate,
       profitSnapshot: '6.55',
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
       deletedAt: null,
@@ -118,10 +120,7 @@ test('POST /orders stores plain text verbatim — the guard rejects, it never re
   });
   try {
     const { status } = await post(h, '/api/v1/orders', {
-      customerName,
-      destinationAddress,
-
-      items: [{ recipeId: RECIPE_ID, quantity: 1 }],
+      customerName, destinationAddress, ...reviewedOrderFields,
     });
 
     assert.equal(status, 201, 'apostrophes, quotes and ampersands are text, not markup');

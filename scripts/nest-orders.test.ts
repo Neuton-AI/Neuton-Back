@@ -6,11 +6,6 @@ import { OrdersPersistence } from '../src/modules/orders/orders.persistence.js';
 import { OrdersAudit } from '../src/modules/orders/orders.audit.js';
 import { createOrderSchema } from '../src/modules/orders/contracts.js';
 import { actorFor } from './support/nestOrdersApp.js';
-test('create input rejects fractional quantity and strips caller supplied lifecycle', () => {
-  assert.throws(() => createOrderSchema.parse({ customerName: 'Dana', destinationAddress: 'Market Street', items: [{ recipeId: '44444444-4444-4444-4444-444444444444', quantity: 1.5 }] }));
-  const body = createOrderSchema.parse({ customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', items: [{ recipeId: '44444444-4444-4444-4444-444444444444', quantity: 1 }] });
-  assert.equal('status' in body, false);
-});
 test('business service refuses member fulfillment before touching persistence', async () => {
   const repository = new OrdersPersistence({} as never);
   const service = new OrdersService(repository, new OrdersAudit());
@@ -33,6 +28,11 @@ const storedOrder: Order = {
   id: ORDER_ID, orderNumber: 1, shopId: SHOP_ID, userId: USER_ID, customerName: 'Dana', orderDate: new Date('2026-01-01T00:00:00Z'), destinationAddress: null, deliveryDistanceKm: '0.00', deliveryFee: '5.00', appliedProfitMargin: '30.00', totalCost: '4.00', totalAmount: '15.00', status: 'processing', createdAt: new Date('2026-01-01T00:00:00Z'), deletedAt: null
 };
 const auth = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
+const reviewedInput = {
+  customerName: 'Dana', destinationAddress: 'Market Street',
+  orderDate: '2026-11-20T12:00:00Z', deliveryDate: '2026-11-20', deliveryFee: 0,
+  items: [{ recipeId: RECIPE_ID, quantity: 1, expectedUnitPrice: '2.60' }],
+};
 function pricingResponses() { return { 'select:shops': [[actorFor().shop]], 'select:recipes': [[{
         id: RECIPE_ID, name: 'Focaccia', isActive: true, status: 'verified', prepTimeMinutes: 0, yieldQuantity: '1', targetMarginPct: null
       }]], 'select:recipeIngredients': [[{
@@ -77,12 +77,11 @@ test('Nest create uses transactional invoice numbering, projects Admin totals an
   });
   const h = await buildNestOrdersApp('admin', fake as never);
   try {
-    const created = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', items: [{
-          recipeId: RECIPE_ID, quantity: 2, unitPrice: 5
-        }] });
+    const created = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth)
+      .send({ ...reviewedInput, deliveryFee: 5, items: [{ ...reviewedInput.items[0], quantity: 2 }] });
     assert.equal(created.status, 201);
     assert.equal(created.body.order.status, 'processing');
-    assert.equal(created.body.totals.totalAmount, 15);
+    assert.equal(created.body.totals.totalAmount, 10.2);
     assert.doesNotMatch(created.text, /"(?:netProfit|profitMarginPercent|appliedProfitMargin|totalCost|unitCost)"\s*:/);
     assert.equal(h.audits.length, 1);
     assert.equal((fake.onlyCallTo('insert', 'orders').values as {
@@ -108,8 +107,7 @@ test('Nest rejects a retired order document field before writing a manual order'
     const server = h.app.getHttpServer();
     for (const documentUrl of [null, 'https://example.test/order.pdf']) {
       const created = await request(server).post('/api/v1/orders').set(auth).send({
-        customerName: 'Dana', destinationAddress: 'Market Street', documentUrl,
-        items: [{ recipeId: RECIPE_ID, quantity: 1 }],
+        ...reviewedInput, documentUrl,
       });
       assert.equal(created.status, 400);
       const edited = await request(server).patch(`/api/v1/orders/${ORDER_ID}`).set(auth).send({
@@ -156,15 +154,14 @@ test('Nest order authorization, missing resources and input validation have stab
   }
 });
 
-test('delivery dates accept only calendar strings and preserve legacy omission', () => {
-  const input = { customerName: 'Dana', destinationAddress: 'Market Street', items: [{ recipeId: RECIPE_ID, quantity: 1 }] };
+test('delivery dates require valid calendar strings', () => {
+  const input = reviewedInput;
   for (const date of ['2024-02-29', '2026-11-20']) {
     assert.equal(createOrderSchema.parse({ ...input, deliveryDate: date }).deliveryDate, date);
   }
   for (const date of ['0000-01-01', '2026-02-29', '2026-11-31', '2026-1-1', '2026-11-20T00:00:00Z', '', null]) {
     assert.equal(createOrderSchema.safeParse({ ...input, deliveryDate: date }).success, false);
   }
-  assert.equal(createOrderSchema.parse(input).deliveryDate, undefined);
 });
 
 test('order create persists the requested calendar date and server costing completeness', async () => {
@@ -174,9 +171,8 @@ test('order create persists the requested calendar date and server costing compl
   });
   const h = await buildNestOrdersApp('owner', fake as never);
   try {
-    const created = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth).send({ customerName: 'Dana', destinationAddress: 'Market Street',
-      orderDate: '2026-11-19T23:30:00-08:00', deliveryDate: '2026-11-20',
-      items: [{ recipeId: RECIPE_ID, quantity: 1, costComplete: false }],
+    const created = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth).send({
+      ...reviewedInput, orderDate: '2026-11-19T23:30:00-08:00',
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.order.deliveryDate, '2026-11-20');
@@ -209,22 +205,20 @@ test('list and detail expose unknown historical dates and frozen line completene
   }
 });
 
-for (const fee of [undefined, 0, 2.35, '1.23']) {
-  test(`create uses final fee ${String(fee)} and ignores retired distance inputs`, async () => {
+for (const fee of [0, 2.35, '1.23']) {
+  test(`create uses final fee ${String(fee)}`, async () => {
     const fake = new FakeDb({ ...pricingResponses(), 'update:shops': [[{ lastOrderNumber: 1 }]],
       'insert:orders': [[storedOrder]], 'insert:orderItems': [[]] });
     const h = await buildNestOrdersApp('owner', fake as never);
     try {
       const result = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth)
-        .send({ customerName: 'Dana', destinationAddress: 'Market Street',
-          deliveryDistanceKm: 'obsolete', deliveryFee: fee,
-          items: [{ recipeId: RECIPE_ID, quantity: 1, unitPrice: 5 }] });
+        .send({ ...reviewedInput, deliveryFee: fee });
       assert.equal(result.status, 201, result.text);
       const { totals } = result.body;
-      const expectedFee = fee === undefined ? 5 : Number(fee);
+      const expectedFee = Number(fee);
       assert.equal(totals.deliveryFee, expectedFee);
-      assert.equal(totals.totalAmount, 5 + expectedFee);
-      assert.equal(totals.netProfit, 3, 'delivery remains excluded from profit');
+      assert.equal(totals.totalAmount, Number((2.6 + expectedFee).toFixed(2)));
+      assert.equal(totals.netProfit, 0.6, 'delivery remains excluded from profit');
       const inserted = fake.onlyCallTo('insert', 'orders').values as Record<string, unknown>;
       assert.equal(inserted.deliveryFee, expectedFee.toFixed(2));
       assert.equal(inserted.deliveryDistanceKm, '0.00');
@@ -240,7 +234,7 @@ test('final delivery fees reject invalid values before pricing or persistence', 
   try {
     for (const fee of ['', null, -1, 1.001, 100000000, '0x10', '1e2', {}]) {
       const result = await request(h.app.getHttpServer()).post('/api/v1/orders').set(auth)
-        .send({ customerName: 'Dana', destinationAddress: 'Market Street', deliveryFee: fee, items: [{ recipeId: RECIPE_ID, quantity: 1 }] });
+        .send({ ...reviewedInput, deliveryFee: fee });
       assert.equal(result.status, 400, `invalid fee ${JSON.stringify(fee)}`);
     }
     assert.equal(fake.calls.length, 0);
