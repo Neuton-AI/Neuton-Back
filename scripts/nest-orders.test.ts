@@ -25,7 +25,7 @@ const storedOrder: Order = {
   cancelledAt: null,
   cancelledByUserId: null,
   deliveryDate: null,
-  id: ORDER_ID, orderNumber: 1, shopId: SHOP_ID, userId: USER_ID, customerName: 'Dana', orderDate: new Date('2026-01-01T00:00:00Z'), destinationAddress: null, deliveryFee: '5.00', appliedProfitMargin: '30.00', totalCost: '4.00', totalAmount: '15.00', status: 'processing', createdAt: new Date('2026-01-01T00:00:00Z'), deletedAt: null
+  id: ORDER_ID, orderNumber: 1, shopId: SHOP_ID, userId: USER_ID, customerName: 'Dana', orderDate: new Date('2026-01-01T00:00:00Z'), destinationAddress: null, deliveryFee: '5.00', appliedProfitMargin: '30.00', totalCost: '4.00', totalAmount: '15.00', status: 'processing', createdAt: new Date('2026-01-01T00:00:00Z')
 };
 const auth = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
 const reviewedInput = {
@@ -122,7 +122,7 @@ test('Nest rejects a retired order document field before writing a manual order'
   }
 });
 
-test('Nest verify enforces terminal and compare-and-set errors; legacy cancellation requires a reload', async () => {
+test('Nest verify enforces terminal and compare-and-set errors', async () => {
   const fake = new FakeDb({ 'select:orders': [[storedOrder], [{ ...storedOrder, status: 'delivered' }], [storedOrder]],
     'update:orders': [[{ ...storedOrder, status: 'delivered' }], []] });
   const h = await buildNestOrdersApp('owner', fake as never);
@@ -131,7 +131,7 @@ test('Nest verify enforces terminal and compare-and-set errors; legacy cancellat
     assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 200);
     assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 400);
     assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 409);
-    assert.equal((await request(server).delete(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 409);
+    assert.equal((await request(server).delete(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 404);
     assert.deepEqual(h.audits.map(audit => audit.eventType), ['ORDER_DELIVERED']);
   }
   finally {
@@ -146,7 +146,6 @@ test('Nest order authorization, missing resources and input validation have stab
     assert.equal((await request(server).get('/api/v1/orders').set({ ...auth, 'x-shop-id': USER_ID })).status, 403);
     assert.equal((await request(server).get('/api/v1/orders/not-id').set(auth)).status, 400);
     assert.equal((await request(server).get(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 404);
-    assert.equal((await request(server).delete(`/api/v1/orders/${ORDER_ID}`).set(auth)).status, 403);
     assert.equal((await request(server).post(`/api/v1/orders/${ORDER_ID}/verify`).set(auth)).status, 403);
   }
   finally {

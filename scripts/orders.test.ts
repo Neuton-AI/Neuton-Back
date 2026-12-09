@@ -40,7 +40,6 @@ const orderRow = {
   profitSnapshot: '6.00',
   status: 'processing',
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
-  deletedAt: null,
 };
 
 const recipeRow = {
@@ -142,7 +141,7 @@ test('GET /orders rejects an unknown status with 400', async () => {
 test('POST /orders/:id/verify moves processing -> delivered for Owner and Admin', async () => {
   for (const role of ['owner', 'admin']) {
     const h = await harness(role, {
-      'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing', deletedAt: null }]],
+      'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing' }]],
       'update:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered' }]],
     });
     try {
@@ -159,7 +158,7 @@ test('POST /orders/:id/verify moves processing -> delivered for Owner and Admin'
 
 test('POST /orders/:id/verify rejects an already-delivered order with 400', async () => {
   const h = await harness('admin', {
-    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered', deletedAt: null }]],
+    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered' }]],
   });
   try {
     const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
@@ -177,7 +176,7 @@ test('POST /orders/:id/verify rejects an already-delivered order with 400', asyn
 
 test('POST /orders/:id/verify reports a concurrent transition as 409', async () => {
   const h = await harness('admin', {
-    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing', deletedAt: null }]],
+    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing' }]],
     // Cancellation or another verification wins after the initial read.
     'update:orders': [[]],
   });
@@ -376,13 +375,12 @@ test('GET /orders accepts ?status=cancelled so a void stays findable', async () 
   }
 });
 
-test('DELETE /orders/:id directs old clients to the new flow without touching the order', async () => {
+test('DELETE /orders/:id is unregistered and cannot change the order', async () => {
   const h = await harness();
   try {
     const { status, body } = await h.del(`/api/v1/orders/${ORDER_ID}`);
-    assert.equal(status, 409);
-    assert.equal(body.error.code, 'CONFLICT');
-    assert.match(body.error.message, /Reload the app/);
+    assert.equal(status, 404);
+    assert.equal(body.error.code, 'NOT_FOUND');
     assert.deepEqual(h.db.callsTo('select', 'orders'), []);
     assert.deepEqual(h.db.callsTo('update', 'orders'), []);
     assert.deepEqual(h.db.callsTo('delete', 'orders'), []);
@@ -393,7 +391,7 @@ test('DELETE /orders/:id directs old clients to the new flow without touching th
 
 test('POST /orders/:id/verify cannot revive a cancelled order', async () => {
   const h = await harness('admin', {
-    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'cancelled', deletedAt: null }]],
+    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'cancelled' }]],
   });
   try {
     const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);

@@ -10,7 +10,6 @@ import {
   Res,
   Body,
   Controller,
-  Delete,
   Get,
   HttpCode,
   Inject,
@@ -22,7 +21,6 @@ import {
 } from '@nestjs/common';
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
-import { requireShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { OrdersService } from './orders.service.js';
 import { projectOrderResponse } from './order-response.js';
@@ -255,12 +253,5 @@ export class OrdersController {
       throw conflict('This order changed. Reload it before canceling.');
     }
     return sendMutation(response, result);
-  }
-
-  @Delete(':id')
-  legacyCancel(@CurrentActor() actor: ActorContext, @Param() params: unknown) {
-    orderIdSchema.parse(params);
-    requireShopPermission(actor, 'orders.cancel');
-    throw conflict('Reload the app and use Cancel from the order details.');
   }
 }

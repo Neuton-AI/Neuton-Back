@@ -44,14 +44,16 @@ export const orders = pgTable('orders', {
   profitSnapshot: numeric('profit_snapshot', { precision: 10, scale: 2 }).notNull(),
   status: text('status').notNull().default('processing'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  deletedAt: timestamp('deleted_at', { withTimezone: true }),
   cancellationMadeItems: boolean('cancellation_made_items'),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
   cancelledByUserId: uuid('cancelled_by_user_id').references(() => users.id, { onDelete: 'set null' }),
 }, (t) => ({
   shopDateIdx: index('orders_shop_id_order_date_idx').on(t.shopId, t.orderDate),
-  shopDeletedIdx: index('orders_shop_id_deleted_at_idx').on(t.shopId, t.deletedAt),
   shopStatusIdx: index('orders_shop_id_status_idx').on(t.shopId, t.status),
+  cancellationDetailsCheck: check('orders_cancellation_details_check', sql`(
+    (${t.status} = 'cancelled' AND ${t.cancellationMadeItems} IS NOT NULL AND ${t.cancelledAt} IS NOT NULL)
+    OR (${t.status} <> 'cancelled' AND ${t.cancellationMadeItems} IS NULL AND ${t.cancelledAt} IS NULL AND ${t.cancelledByUserId} IS NULL)
+  )`),
   shopOrderNumberUnique: uniqueIndex('orders_shop_id_order_number_unique').on(t.shopId, t.orderNumber),
 }));
 

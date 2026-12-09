@@ -101,7 +101,7 @@ export class OrdersService {
           recordedAt: payment.recordedAt.toISOString(),
           recordedByUserId: payment.recordedByUserId,
         })),
-        cancellationMadeItems: order.cancellationMadeItems ?? null,
+        cancellationMadeItems: order.cancellationMadeItems,
         cancelledAt: order.cancelledAt?.toISOString() ?? null,
         cancelledByUserId: order.cancelledByUserId ?? null,
         stockAdded: stock.map(({ shopId: _shopId, createdAt, ...row }) => ({ ...row, createdAt: createdAt.toISOString() })),

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import postgres from 'postgres';
 
-test('finished stock belongs to a saved line and legacy cancellations keep an unknown decision', {
+test('finished stock belongs to a saved line and retained cancellations require a production decision', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const db = postgres(testDatabaseUrl!);
@@ -18,9 +18,13 @@ test('finished stock belongs to a saved line and legacy cancellations keep an un
       const line = randomUUID();
       const crossShopLine = randomUUID();
       await tx`INSERT INTO shops (id, name, slug) VALUES (${shop}, 'Stock', ${shop}), (${other}, 'Other', ${other})`;
-      const [legacy] = await tx`INSERT INTO orders (id, shop_id, order_number, status, profit_snapshot) VALUES (${order}, ${shop}, 1, 'cancelled', 0)
-        RETURNING cancellation_made_items, cancelled_at, cancelled_by_user_id`;
-      assert.deepEqual(legacy, { cancellation_made_items: null, cancelled_at: null, cancelled_by_user_id: null });
+      await assert.rejects(tx.savepoint(save => save`INSERT INTO orders (shop_id, order_number, status, profit_snapshot)
+        VALUES (${shop}, 1, 'cancelled', 0)`), { constraint_name: 'orders_cancellation_details_check' });
+      await assert.rejects(tx.savepoint(save => save`INSERT INTO orders (shop_id, order_number, profit_snapshot, cancellation_made_items)
+        VALUES (${shop}, 1, 0, false)`), { constraint_name: 'orders_cancellation_details_check' });
+      const [cancelled] = await tx`INSERT INTO orders (id, shop_id, order_number, status, profit_snapshot, cancellation_made_items, cancelled_at)
+        VALUES (${order}, ${shop}, 1, 'cancelled', 0, true, now()) RETURNING cancellation_made_items, cancelled_by_user_id`;
+      assert.deepEqual(cancelled, { cancellation_made_items: true, cancelled_by_user_id: null });
       await tx`INSERT INTO recipes (id, shop_id, name) VALUES (${recipe}, ${shop}, 'Bread'), (${otherRecipe}, ${other}, 'Cake')`;
       await tx`INSERT INTO order_items (id, shop_id, order_id, recipe_id, recipe_name, quantity, cost_complete) VALUES
         (${line}, ${shop}, ${order}, ${recipe}, 'Bread', 3.75, true), (${crossShopLine}, ${other}, ${order}, ${otherRecipe}, 'Cake', 3, false)`;

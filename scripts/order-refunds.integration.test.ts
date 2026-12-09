@@ -46,11 +46,11 @@ test('records the full refund once from received money and publishes the updated
     await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
     await database.insert(schema.shops).values([shop, { id: foreignShopId, slug: foreignShopId, name: 'Other shop' }]);
     await database.insert(schema.orders).values([
-      { id: orderId, shopId, orderNumber: 1, status: 'cancelled', totalAmount: '240.00', profitSnapshot: '240.00' },
-      { id: unpaidId, shopId, orderNumber: 2, status: 'cancelled', totalAmount: '50.00', profitSnapshot: '50.00' },
+      { id: orderId, shopId, orderNumber: 1, status: 'cancelled', cancellationMadeItems: false, cancelledAt: new Date(), totalAmount: '240.00', profitSnapshot: '240.00' },
+      { id: unpaidId, shopId, orderNumber: 2, status: 'cancelled', cancellationMadeItems: false, cancelledAt: new Date(), totalAmount: '50.00', profitSnapshot: '50.00' },
       { id: deliveredId, shopId, orderNumber: 3, status: 'delivered', totalAmount: '50.00', profitSnapshot: '50.00' },
       { id: processingId, shopId, orderNumber: 4, status: 'processing', totalAmount: '50.00', profitSnapshot: '50.00' },
-      { id: foreignId, shopId: foreignShopId, orderNumber: 1, status: 'cancelled', totalAmount: '50.00', profitSnapshot: '50.00' },
+      { id: foreignId, shopId: foreignShopId, orderNumber: 1, status: 'cancelled', cancellationMadeItems: false, cancelledAt: new Date(), totalAmount: '50.00', profitSnapshot: '50.00' },
     ]);
     await database.insert(schema.orderPayments).values([
       { orderId, kind: 'deposit', amount: '50.00', occurredAt: new Date('2026-11-01') },

@@ -109,7 +109,6 @@ export interface OrderDto {
   totalAmount: string;
   status: string;
   createdAt: string;
-  deletedAt: string | null;
 }
 export interface OrderItemDto {
   id: string;

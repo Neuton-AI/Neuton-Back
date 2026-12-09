@@ -101,7 +101,7 @@ test('cancellation syncs both outcomes, rejects stale decisions, and replays a d
     assert.equal((await mutate(delivered, '/verify', deliveredBase, {})).statusCode, 200);
     assert.equal((await mutate(delivered, '/cancel', deliveredBase, nothingMade)).statusCode, 409);
     assert.equal((await mutate(delivered, '/cancel', await version(delivered), nothingMade)).statusCode, 409);
-    assert.equal((await app.inject({ method: 'DELETE', url: url(delivered), headers })).statusCode, 409);
+    assert.equal((await app.inject({ method: 'DELETE', url: url(delivered), headers })).statusCode, 404);
     assert.equal((await snapshot(delivered)).json().order.status, 'delivered');
 
     const racingBase = await version(racing);

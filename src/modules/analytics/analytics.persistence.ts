@@ -1,5 +1,5 @@
 import type {DashboardSummary} from './contracts.js';
-import { and, desc, eq, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, ne, sql, type SQL } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { mapOrder } from '../orders/orders.persistence.js';
 import { db, type Database } from '../../db/client.js';
@@ -135,7 +135,7 @@ export const countedAsSpend = eq(receipts.status, 'verified');
  * `scripts/analytics.test.ts` can pin the predicate itself, because a wrong one
  * here does not throw, it just reports plausible numbers.
  */
-export const countedAsSale = sql`${isNull(orders.deletedAt)} and ${ne(orders.status, 'cancelled')}`;
+export const countedAsSale = ne(orders.status, 'cancelled');
 const totalOrderProfit = sql<string>`coalesce(sum(${orders.profitSnapshot}),0)`;
 
 export const ANALYTICS_DEPS = Symbol('ANALYTICS_DEPS');

@@ -124,7 +124,7 @@ test('a cancelled order never counts as a sale', () => {
   // orders the shop voided — so pin the predicate itself, like `countedAsSpend`.
   const dialect = new PgDialect();
   const query = dialect.sqlToQuery(countedAsSale);
-  assert.match(query.sql, /"orders"\."deleted_at" is null and "orders"\."status" <> \$\d/);
+  assert.match(query.sql, /"orders"\."status" <> \$\d/);
   assert.deepEqual(query.params, ['cancelled']);
 });
 

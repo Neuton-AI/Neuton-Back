@@ -40,7 +40,7 @@ function pauseAfterSelect(target: object, selected: ReturnType<typeof deferred>,
   });
 }
 
-test('order verification cannot overwrite a concurrent cancellation, verification or soft deletion', {
+test('order verification cannot overwrite a concurrent cancellation, verification or physical deletion', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const connection = postgres(databaseUrl!, { max: 1 });
@@ -70,19 +70,18 @@ test('order verification cannot overwrite a concurrent cancellation, verificatio
         }),
       ]);
       if (competitor === 'cancelled') {
-        await connection`UPDATE orders SET status = 'cancelled' WHERE id = ${ORDER_ID}`;
+        await connection`UPDATE orders SET status = 'cancelled', cancellation_made_items = false, cancelled_at = now() WHERE id = ${ORDER_ID}`;
       } else if (competitor === 'delivered') {
         await connection`UPDATE orders SET status = 'delivered' WHERE id = ${ORDER_ID}`;
       } else {
-        await connection`UPDATE orders SET deleted_at = now() WHERE id = ${ORDER_ID}`;
+        await connection`DELETE FROM orders WHERE id = ${ORDER_ID}`;
       }
       resume.resolve();
       const response = await result;
       assert.equal(response.statusCode, 409, `${competitor} must win over the stale verification`);
       assert.equal(response.json().error.code, 'CONFLICT');
       const [stored] = await database.select().from(orders);
-      assert.equal(stored?.status, competitor === 'deleted' ? 'processing' : competitor);
-      assert.equal(stored?.deletedAt !== null, competitor === 'deleted');
+      assert.equal(stored?.status, competitor === 'deleted' ? undefined : competitor);
     }
   } finally {
     await app.close();
