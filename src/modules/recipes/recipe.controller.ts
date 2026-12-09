@@ -89,11 +89,12 @@ export class RecipeController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = recipeIdSchema.parse(params).id;
+    const input = recipePatchSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
       syncMutation(request, 'recipe', id, 'recipes.edit'),
       async (tx, afterCommit) => {
-        return this.recipeService.inTransaction(tx, afterCommit).editRecipe(actor, id, recipePatchSchema.parse(body));
+        return this.recipeService.inTransaction(tx, afterCommit).editRecipe(actor, id, input);
       },
     );
     return sendMutation(response, result);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeDb } from './support/fakeDb.js';
 import { buildReceiptsApp } from './support/receiptsApp.js';
+import { queueVersionedMutation } from './support/versionedMutation.js';
 
 const RECEIPT_ID = '55555555-5555-5555-5555-555555555555';
 const LINE_ID = '66666666-6666-6666-6666-666666666666';
@@ -52,6 +53,7 @@ async function harness(options: {
     verify: (corrections: Record<string, unknown> = {}, accepted = true) => h.app.inject({
       method: 'POST',
       url: `/api/v1/receipts/${RECEIPT_ID}/verify`,
+      headers: queueVersionedMutation(db, RECEIPT_ID),
       payload: { items: [{ id: LINE_ID, accepted, ...corrections }] },
     }),
   };
@@ -79,7 +81,7 @@ test('receipt verification saves extracted material details for new and existing
       assert.equal(h.db.onlyCallTo('update', 'receiptItems').set?.inventoryItemId, INVENTORY_ID);
       assert.equal(h.db.onlyCallTo('update', 'receipts').set?.status, 'verified');
       assert.ok(h.db.calls.every((call) => call.inTransaction));
-      assert.equal(h.db.transactionCount, 1);
+      assert.equal(h.db.transactionCount, 2);
     } finally { await h.close(); }
   }
 });
@@ -198,7 +200,10 @@ test('already verified receipts cannot change stock or material details', async 
   try {
     const response = await h.verify({ rawMaterialName: 'Changed' });
     assert.equal(response.statusCode, 409);
-    assert.deepEqual(h.db.callSequence(), ['select:receipts']);
+    assert.deepEqual(
+      h.db.callSequence().filter((statement) => statement !== 'execute:sql'),
+      ['select:receipts'],
+    );
   } finally { await h.close(); }
 });
 
@@ -213,7 +218,9 @@ test('multiple receipt lines for one item preserve every quantity contribution',
   h.use({ db: db as never, deleteObject: async () => {} });
   try {
     const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/receipts/${RECEIPT_ID}/verify`,
+      method: 'POST',
+      url: `/api/v1/receipts/${RECEIPT_ID}/verify`,
+      headers: queueVersionedMutation(db, RECEIPT_ID),
       payload: { items: [{ id: LINE_ID, accepted: true }, { id: secondId, accepted: true }] },
     });
     assert.equal(response.statusCode, 200, response.body);
@@ -289,7 +296,9 @@ test('duplicate submitted receipt lines fail before inventory can be changed twi
   const h = await harness();
   try {
     const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/receipts/${RECEIPT_ID}/verify`,
+      method: 'POST',
+      url: `/api/v1/receipts/${RECEIPT_ID}/verify`,
+      headers: queueVersionedMutation(h.db, RECEIPT_ID),
       payload: { items: [{ id: LINE_ID, accepted: true }, { id: LINE_ID, accepted: true }] },
     });
     assert.equal(response.statusCode, 400, response.body);

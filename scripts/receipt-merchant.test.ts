@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeDb } from './support/fakeDb.js';
 import { domainHarness, SHOP_ID } from './support/domainApp.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
 
 const id = '55555555-5555-5555-5555-555555555555';
 const url = `/api/v1/receipts/${id}`;
@@ -13,7 +14,12 @@ test('receipt merchant correction persists a trimmed name without changing revie
   const h = await domainHarness();
   h.use({ db: db as never });
   try {
-    const response = await h.app.inject({ method: 'PATCH', url, payload: { merchantName: '  Market  ' } });
+    const response = await h.app.inject({
+      method: 'PATCH',
+      url,
+      headers: queueVersionedMutation(db, id),
+      payload: { merchantName: '  Market  ' },
+    });
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().receipt.merchantName, 'Market');
     assert.equal(response.json().receipt.status, 'unverified');
@@ -36,7 +42,8 @@ test('merchant correction rejects unauthorized roles, invalid fields, and unavai
     const h = await domainHarness(role);
     h.use({ db: db as never });
     try {
-      const response = await h.app.inject({ method: 'PATCH', url, payload });
+      const headers = rows.length > 0 ? queueVersionedMutation(db, id) : versionedMutationHeaders();
+      const response = await h.app.inject({ method: 'PATCH', url, headers, payload });
       assert.equal(response.statusCode, expected, JSON.stringify({ role, payload, body: response.body }));
       assert.equal(db.callsTo('update', 'receipts').length, 0);
     } finally { await h.close(); }

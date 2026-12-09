@@ -79,11 +79,12 @@ export class ReceiptsController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = receiptIdSchema.parse(params).id;
+    const input = verifySchema.parse(body);
     const result = await this.sync.mutate(
       actor,
       syncMutation(request, 'receipt', id, 'receipts.verify'),
       async (tx, afterCommit) => {
-        return this.receipts.inTransaction(tx, afterCommit).verify(actor, id, verifySchema.parse(body));
+        return this.receipts.inTransaction(tx, afterCommit).verify(actor, id, input);
       },
     );
     return sendMutation(response, result);
