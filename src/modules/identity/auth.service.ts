@@ -3,7 +3,7 @@ import type { Database } from '../../db/client.js';
 import { googleIdentities, users } from '../../db/schema/index.js';
 import { AppError, badRequest, conflict, unauthorized } from '../../lib/errors.js';
 import { SessionService, type SessionRecord } from './session.service.js';
-import { hashPassword, isLegacyPasswordHash, verifyPassword } from './password-hash.js';
+import { hashPassword, verifyPassword } from './password-hash.js';
 import type { SignInLimiter, SignInReservation } from './signin-limiter.js';
 
 type Credentials = { email: string; password: string };
@@ -66,8 +66,7 @@ export class AuthService {
     const { id, email: accountEmail, fullName, avatarUrl, passwordHash, securityVersion } = account;
     const user = { id, email: accountEmail, fullName, avatarUrl };
     const proofAt = new Date();
-    const upgradedHash = isLegacyPasswordHash(passwordHash) ? await hashPassword(password) : undefined;
-    const issued = await this.sessions.issue({ id, securityVersion, passwordHash }, proofAt, upgradedHash, contextSecret, platform);
+    const issued = await this.sessions.issue({ id, securityVersion, passwordHash }, proofAt, contextSecret, platform);
     if (!issued) throw unauthorized('Credentials changed. Sign in again.');
     return { user, ...issued };
   }

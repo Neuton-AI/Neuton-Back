@@ -34,7 +34,3 @@ export async function verifyPassword(password: string, passwordHash: string | nu
   const matches = await runHashOperation(() => verify(passwordHash ?? dummyHash, password));
   return passwordHash !== null && matches;
 }
-
-export function isLegacyPasswordHash(passwordHash: string): boolean {
-  return passwordHash.startsWith('$argon2id$v=19$m=19456,t=2,p=1$');
-}
