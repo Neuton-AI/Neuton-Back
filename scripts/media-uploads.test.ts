@@ -219,7 +219,10 @@ test('completion verifies every source then enqueues one ordered document', asyn
   const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
   assert.equal(result.receiptId, 'receipt-id');
   assert.equal(h.enqueued.length, 1);
-  assert.deepEqual(h.enqueued[0]?.sources, sources);
+  assert.deepEqual(h.enqueued[0], {
+    uploadId: UPLOAD, shopId: SHOP, kind: 'receipt', uploadedBy: USER,
+    quotaLeaseToken: LEASE, traceId: undefined,
+  });
   assert.equal(h.db.onlyCallTo('update', 'mediaUploads').inTransaction, true);
 });
 
@@ -318,7 +321,7 @@ test('multi-image/PDF input preserves source order and PDF bytes', async () => {
   const requested: string[] = [];
   const input = await loadDocumentInput({ getObjectBytes: async (path) => {
     requested.push(path); return new Uint8Array([sources.findIndex((source) => source.storagePath === path), 1]);
-  } } as WorkerDeps, { shopId: SHOP, sources } as MediaJobData);
+  } }, { shopId: SHOP, sources });
   assert.deepEqual(requested, sources.map((source) => source.storagePath));
   assert.deepEqual(input.sources?.map((source) => source.mimeType), sources.map((source) => source.contentType));
   const parts = documentParts(input);
@@ -331,7 +334,7 @@ test('a missing source stops the worker before any partial extraction', async ()
   await assert.rejects(loadDocumentInput({ getObjectBytes: async (path) => {
     if (path === sources[1]!.storagePath) throw new Error('Missing');
     return new Uint8Array([0, 1]);
-  } } as WorkerDeps, { shopId: SHOP, sources } as MediaJobData), /Missing/);
+  } }, { shopId: SHOP, sources }), /Missing/);
 });
 
 test('durably processed group skips all worker effects after queue redelivery', async () => {
@@ -341,8 +344,12 @@ test('durably processed group skips all worker effects after queue redelivery', 
   assert.deepEqual(h.db.callSequence(), ['select:mediaUploads']);
 });
 
-test('legacy single input retains the previous one-part vision contract', () => {
-  assert.deepEqual(documentParts({ mimeType: 'image/png', data: 'AA==' }), [{ inlineData: { mimeType: 'image/png', data: 'AA==' } }]);
+test('a one-source group sends one inline part to Gemini', async () => {
+  const source = sources[0]!;
+  const input = await loadDocumentInput({
+    getObjectBytes: async () => new Uint8Array([0, 1]),
+  }, { shopId: SHOP, sources: [source] });
+  assert.deepEqual(documentParts(input), [{ inlineData: { mimeType: source.contentType, data: 'AAE=' } }]);
 });
 
 test('a failed stable queue job is restarted rather than acknowledged without work', async () => {
@@ -370,6 +377,6 @@ test('ungrouped jobs are rejected before queue, database, or extraction effects'
   const forbidden = async () => { throw new Error('Queue must not be touched'); };
   await assert.rejects(enqueueMediaJobOn({ getJob: forbidden, add: forbidden } as never, data), /Grouped uploadId is required/);
   const db = new FakeDb();
-  await assert.rejects(runJob(data, { id: 'legacy' } as Job<MediaJobData>, { db } as unknown as WorkerDeps), /Legacy upload jobs are no longer supported/);
+  await assert.rejects(runJob(data, { id: 'legacy' } as Job<MediaJobData>, { db } as unknown as WorkerDeps), /A valid upload ID and shop ID are required/);
   assert.equal(db.calls.length, 0);
 });

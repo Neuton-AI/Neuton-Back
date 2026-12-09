@@ -1,7 +1,6 @@
 import { Queue, type JobsOptions } from 'bullmq';
 import { Redis } from 'ioredis';
 import { env } from '../env.js';
-import type { UploadSource } from '../db/schema/uploads.js';
 import type { MediaKind } from '../db/schema/enums.js';
 
 export const QUEUE_NAME = 'neuton-media';
@@ -20,21 +19,17 @@ export function createRedisConnection(): Redis {
 }
 
 export interface MediaJobData {
-  uploadId?: string;
+  uploadId: string;
   quotaLeaseToken?: string;
-  sources?: UploadSource[];
   shopId: string;
   uploadedBy: string | null;
   kind: MediaKind;
-  storagePath: string | null;
-  contentType: string;
-  originalFilename: string | null;
   /** Correlation id of the API request that enqueued this job (issue #99). */
   traceId?: string;
 }
 
-/** Persisted queue entries can outlive the application that submitted them. */
-export type ReceivedMediaJob = Omit<MediaJobData, 'kind'> & { kind: string };
+/** The worker validates the identity and kind before processing a queue payload. */
+export type ReceivedMediaJob = Omit<MediaJobData, 'kind' | 'uploadId'> & { kind: string; uploadId?: string };
 
 export const DEFAULT_JOB_OPTIONS: JobsOptions = {
   attempts: 2,

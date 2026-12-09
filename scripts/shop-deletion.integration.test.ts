@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import request from 'supertest';
 import postgres from 'postgres';
-import type { MediaJobData } from '../src/lib/queue.js';
+import type { ProcessingDocument } from '../src/modules/processing/contracts.js';
 
 const origin = 'https://app.example.test';
 process.env.APP_ORIGIN = origin;
@@ -31,10 +31,10 @@ test('a deleted shop stops a media job before it reads or writes the document', 
     shopId: randomUUID(),
     uploadedBy: null,
     kind: 'recipe',
-    storagePath: 'shop/recipes/late.jpg',
-    contentType: 'image/jpeg',
-    originalFilename: null,
-  } satisfies MediaJobData;
+    uploadId: randomUUID(),
+    documentId: randomUUID(),
+    sources: [],
+  } satisfies ProcessingDocument;
   await processRecipe({
     db: { select: () => chain } as never,
     getObjectBytes: async () => { throw new Error('read'); },

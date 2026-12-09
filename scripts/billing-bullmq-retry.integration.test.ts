@@ -26,7 +26,6 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
   const userId = randomUUID();
   const legacy: ReceivedMediaJob = {
     kind: 'order', uploadId: randomUUID(), shopId, uploadedBy: userId,
-    storagePath: `${shopId}/orders/stale.jpg`, contentType: 'image/jpeg', originalFilename: 'order.jpg',
   };
   let signalOldActive!: () => void;
   let finishOld!: () => void;

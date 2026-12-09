@@ -1,6 +1,7 @@
 import { db, type Database } from '../../db/client.js';
 import type { MediaJobData } from '../../lib/queue.js';
 import { getObjectBytes, putPreviewBytes } from '../../lib/storage.js';
+import { badRequest } from '../../lib/errors.js';
 import { createDocumentPreview, previewStoragePath } from '../../lib/documentPreviews.js';
 import type { SourcePreview, UploadSource } from '../../db/schema/uploads.js';
 import {
@@ -17,7 +18,7 @@ import {
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
 import { prepareRecipeFallbackPrices } from '../../lib/recipePriceFallback.js';
 import { setUnitsData } from '../../lib/supermarket/conversion.js';
-import type { ProcessingJob } from './contracts.js';
+import type { ProcessingDocument, ProcessingJob } from './contracts.js';
 import {
   startReceipt,
   updateReceiptProgress,
@@ -76,26 +77,22 @@ function toBase64(bytes: Uint8Array): string {
 
 /** Download all parts before extraction; a missing later part never yields a partial document. */
 export async function loadDocumentInput(
-  deps: WorkerDeps,
-  data: MediaJobData,
+  deps: Pick<WorkerDeps, 'getObjectBytes'>,
+  { sources, shopId }: Pick<ProcessingDocument, 'sources' | 'shopId'>,
 ): Promise<DocumentInput> {
-  const sources = data.sources ?? [
-    { storagePath: data.storagePath, contentType: data.contentType },
-  ];
+  if (sources.some((source) => typeof source.storagePath !== 'string' || !source.storagePath.startsWith(`${shopId}/`))) {
+    throw badRequest('Invalid document source');
+  }
   const documents = [];
   for (const source of sources) {
-    if (
-      !source.storagePath ||
-      !source.storagePath.startsWith(`${data.shopId}/`)
-    )
-      throw new Error('Invalid document source');
     const bytes = await deps.getObjectBytes(source.storagePath);
-    if ('byteSize' in source && bytes.byteLength !== source.byteSize)
-      throw new Error('Document source size changed after submission');
+    if (bytes.byteLength !== source.byteSize) {
+      throw badRequest('Document source size changed after submission');
+    }
     documents.push({ mimeType: source.contentType, data: toBase64(bytes) });
   }
-  if (!documents[0]) throw new Error('Document has no sources');
-  return { ...documents[0], ...(data.sources ? { sources: documents } : {}) };
+  if (!documents[0]) throw badRequest('Document has no sources');
+  return { ...documents[0], sources: documents };
 }
 
 function checkDeadline(deadline: Date | null): void {
@@ -106,14 +103,9 @@ function checkDeadline(deadline: Date | null): void {
 
 export async function processReceipt(
   deps: WorkerDeps,
-  data: MediaJobData,
+  data: ProcessingDocument,
   job: ProcessingJob,
 ) {
-  const storagePath = data.storagePath;
-  if (!storagePath) {
-    throw new Error('Cannot process receipt without storagePath');
-  }
-
   const shop = await recipeShop(deps, data.shopId);
   if (!shop) return;
   const jobLogger = workerLogger.child(jobLogContext(data, job));
@@ -122,14 +114,14 @@ export async function processReceipt(
     startedAt.getTime() + env.RECEIPT_PROCESSING_TIMEOUT_MS,
   );
 
-  await startReceipt(deps, data, storagePath, startedAt, deadline);
+  await startReceipt(deps, data, startedAt, deadline);
   const document = await loadDocumentInput(deps, data);
   checkDeadline(deadline);
 
   await updateReceiptProgress(
     deps,
     data.shopId,
-    storagePath,
+    data.documentId,
     'extracting',
     'Extracting receipt data with AI',
   );
@@ -151,7 +143,7 @@ export async function processReceipt(
   await updateReceiptProgress(
     deps,
     data.shopId,
-    storagePath,
+    data.documentId,
     'validating',
     'Validating extracted data',
   );
@@ -162,11 +154,9 @@ export async function processReceipt(
     deps,
     data,
     job,
-    storagePath,
     deadline,
     extraction,
     itemsWithUnitsAmounts,
-    jobLogger,
   );
   committedLog(
     deps,
@@ -178,23 +168,14 @@ export async function processReceipt(
 
 export async function processRecipe(
   deps: WorkerDeps,
-  data: MediaJobData,
+  data: ProcessingDocument,
   job: ProcessingJob,
 ) {
-  const storagePath = data.storagePath;
-  if (!storagePath) {
-    throw new Error('Cannot process recipe without storagePath');
-  }
   if (!(await recipeShop(deps, data.shopId))) return;
   const jobLogger = workerLogger.child(jobLogContext(data, job));
 
-  // Claim the row by (shopId, storagePath) and set to 'processing'
-  const existingRecipe = await claimRecipe(deps, data, storagePath);
-  if (
-    existingRecipe?.status === 'unverified' ||
-    existingRecipe?.status === 'verified'
-  )
-    return;
+  const existingRecipe = await claimRecipe(deps, data);
+  if (existingRecipe.status === 'unverified' || existingRecipe.status === 'verified') return;
   const document = await loadDocumentInput(deps, data);
   const extraction = await deps.extractRecipe(
     document,
@@ -225,8 +206,6 @@ export async function processRecipe(
   await saveRecipe(
     deps,
     data,
-    storagePath,
-    existingRecipe,
     extraction,
     convertedRecipe,
     linkedIngredientIds,
@@ -248,7 +227,6 @@ export { findOrCreateInventoryItem } from './processing.persistence.js';
 export class DocumentProcessingService {
   constructor(private readonly deps: WorkerDeps = defaultWorkerDeps) {}
   async run(data: MediaJobData, job: ProcessingJob) {
-    if (!data.uploadId) throw new Error('Grouped uploadId is required');
     const effects: Array<() => Promise<void>> = [];
     await processGroup(
       {
@@ -263,7 +241,7 @@ export class DocumentProcessingService {
     );
     for (const effect of effects) await effect();
   }
-  async process(data: MediaJobData, job: ProcessingJob) {
+  private async process(data: ProcessingDocument, job: ProcessingJob) {
     switch (data.kind) {
       case 'receipt':
         return processReceipt(this.deps, data, job);

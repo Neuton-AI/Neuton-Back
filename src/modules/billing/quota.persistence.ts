@@ -63,17 +63,6 @@ export async function reserveUploadCapacity(
   return hold.leaseToken;
 }
 
-export async function assertRecipeExtractionCapacity(
-  transaction: DatabaseTransaction, shopId: string, uploadId?: string, token?: string,
-) {
-  if (!uploadId) return assertRecipeCapacity(transaction, shopId);
-  if (!token) throw new Error('Recipe upload reservation is missing');
-  const [admitted] = await transaction.select({ id: documentUsage.documentId }).from(documentUsage)
-    .where(and(uploadUsageScope(shopId, 'recipe', uploadId), eq(documentUsage.leaseToken, token),
-      isNotNull(documentUsage.leaseUntil))).limit(1);
-  if (!admitted) throw new Error('Recipe upload reservation is no longer active');
-}
-
 export async function settleUploadUsage(
   transaction: DatabaseTransaction, upload: Upload, token: string | undefined, now: Date,
 ) {
@@ -139,11 +128,8 @@ export async function releaseAbandonedUploads(database: Database) {
 export async function findExpiredQueuedUploads(database: Database, now: Date) {
   return database.execute<{
     uploadId: string; shopId: string; quotaLeaseToken: string; kind: UsageKind;
-    storagePath: string; contentType: string; originalFilename: string | null;
   }>(sql`
-    SELECT u.id AS "uploadId", u.shop_id AS "shopId", d.lease_token AS "quotaLeaseToken", u.kind,
-      u.sources->0->>'storagePath' AS "storagePath", u.sources->0->>'contentType' AS "contentType",
-      u.sources->0->>'originalFilename' AS "originalFilename"
+    SELECT u.id AS "uploadId", u.shop_id AS "shopId", d.lease_token AS "quotaLeaseToken", u.kind
     FROM document_usage d JOIN media_uploads u ON u.id = d.document_id AND u.shop_id = d.shop_id
     WHERE d.lease_until <= ${now.toISOString()}::timestamptz AND u.queued_at IS NOT NULL AND u.processed_at IS NULL
       AND u.kind IN ('receipt', 'recipe')

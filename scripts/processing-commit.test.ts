@@ -80,9 +80,6 @@ test('processing success waits for the durable processed marker to commit', asyn
         shopId,
         uploadedBy: null,
         kind: 'receipt',
-        storagePath: path,
-        contentType: 'image/jpeg',
-        originalFilename: null,
       } satisfies MediaJobData,
       { id: 'job', updateProgress: async () => {} },
     );

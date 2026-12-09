@@ -47,9 +47,14 @@ export interface MediaUploadDeps {
 export const mediaUploadServices = { createPresignedUploadUrl, getObjectMetadata, enqueueMediaJob };
 
 export function validateSourceLimits(sources: z.infer<typeof sourceSchema>[]) {
-  if (!sources.length || sources.length > MAX_DOCUMENT_SOURCES) throw badRequest('Select between 1 and 4 files');
+  if (!Array.isArray(sources) || !sources.length || sources.length > MAX_DOCUMENT_SOURCES) {
+    throw badRequest('Select between 1 and 4 files');
+  }
   let total = 0;
   for (const source of sources) {
+    if (!source || !Number.isInteger(source.byteSize) || source.byteSize <= 0) {
+      throw badRequest('Invalid document source size');
+    }
     assertContentType(source.contentType);
     if (source.byteSize > Math.min(MAX_SOURCE_BYTES, env.MAX_UPLOAD_BYTES)) throw tooLarge('Each file must be 10 MB or smaller');
     total += source.byteSize;
@@ -207,11 +212,9 @@ export async function completeDocument(deps: MediaUploadDeps, input: {
   });
   const identity = { uploadId: upload.id, receiptId: upload.receiptId, recipeId: upload.recipeId };
   if (upload.processedAt) return { ...identity, queued: true, jobId: mediaJobId(upload.id, quotaLeaseToken) };
-  const first = upload.sources[0]!;
   const enqueued = await deps.enqueueMediaJob({
     uploadId: upload.id, shopId: upload.shopId, uploadedBy: upload.uploadedBy,
-    kind, sources: upload.sources, storagePath: first.storagePath,
-    contentType: first.contentType, originalFilename: first.originalFilename,
+    kind,
     ...(quotaLeaseToken ? { quotaLeaseToken } : {}), traceId: input.traceId,
   });
   return { ...identity, ...enqueued };

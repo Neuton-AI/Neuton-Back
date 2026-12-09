@@ -1,4 +1,4 @@
-import type { ProcessingJob } from './contracts.js';
+import type { ProcessingDocument, ProcessingJob } from './contracts.js';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import type { DatabaseTransaction } from '../../db/types.js';
@@ -15,6 +15,7 @@ import { type MediaJobData } from '../../lib/queue.js';
 
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
 import { publicFailureMessage } from '../../lib/jobErrors.js';
+import { badRequest } from '../../lib/errors.js';
 import { money, quantity as qty, unitCost } from '../../lib/money.js';
 import { findOrCreateInventoryItem as findOrCreateInventoryItemOn } from '../../lib/inventory.js';
 
@@ -30,7 +31,7 @@ import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
 import { type ReceiptProgressStage } from '../../db/schema/receipts.js';
 import { setUnitsData } from '../../lib/supermarket/conversion.js';
 import { validateSourceLimits } from '../../lib/mediaUploads.js';
-import { assertRecipeExtractionCapacity, matchesUploadHold, releaseUploadHold, settleUploadUsage } from '../billing/quota.persistence.js';
+import { matchesUploadHold, releaseUploadHold, settleUploadUsage } from '../billing/quota.persistence.js';
 
 import type {
   ReceiptExtraction,
@@ -54,7 +55,7 @@ export function committedLog(
 export async function updateReceiptProgress(
   deps: WorkerDeps,
   shopId: string,
-  storagePath: string,
+  receiptId: string,
   stage: ReceiptProgressStage,
   message: string,
 ): Promise<void> {
@@ -66,14 +67,13 @@ export async function updateReceiptProgress(
       updatedAt: new Date(),
     })
     .where(
-      and(eq(receipts.shopId, shopId), eq(receipts.storagePath, storagePath)),
+      and(eq(receipts.shopId, shopId), eq(receipts.id, receiptId)),
     );
 }
 
 export async function startReceipt(
   deps: WorkerDeps,
-  data: MediaJobData,
-  storagePath: string,
+  data: ProcessingDocument,
   startedAt: Date,
   deadline: Date,
 ) {
@@ -91,42 +91,25 @@ export async function startReceipt(
     .where(
       and(
         eq(receipts.shopId, data.shopId),
-        eq(receipts.storagePath, storagePath),
+        eq(receipts.id, data.documentId),
       ),
     );
 }
 export async function saveReceipt(
   deps: WorkerDeps,
-  data: MediaJobData,
+  data: ProcessingDocument,
   job: ProcessingJob,
-  storagePath: string,
   deadline: Date,
   extraction: ReceiptExtraction,
   itemsWithUnitsAmounts: ReturnType<typeof setUnitsData>,
-  jobLogger: Logger,
 ) {
+  const receiptId = data.documentId;
   await deps.db.transaction(async (tx) => {
-    const receiptRows = await tx
-      .select({ id: receipts.id })
-      .from(receipts)
-      .where(
-        and(
-          eq(receipts.shopId, data.shopId),
-          eq(receipts.storagePath, storagePath),
-        ),
-      )
-      .limit(1);
-    const receiptId = receiptRows[0]?.id;
-    if (!receiptId) {
-      jobLogger.warn('receipt row missing for storage path');
-      return;
-    }
-
     checkDeadline(deadline);
     await updateReceiptProgress(
       deps,
       data.shopId,
-      storagePath,
+      receiptId,
       'validating',
       'Clearing previous line items',
     );
@@ -140,7 +123,7 @@ export async function saveReceipt(
       await updateReceiptProgress(
         deps,
         data.shopId,
-        storagePath,
+        receiptId,
         'validating',
         `Saving line item ${i + 1} of ${itemsWithUnitsAmounts.length}`,
       );
@@ -183,7 +166,7 @@ export async function saveReceipt(
     await updateReceiptProgress(
       deps,
       data.shopId,
-      storagePath,
+      receiptId,
       'validating',
       'Saving receipt',
     );
@@ -219,8 +202,7 @@ export async function saveReceipt(
 }
 export async function claimRecipe(
   deps: WorkerDeps,
-  data: MediaJobData,
-  storagePath: string,
+  data: ProcessingDocument,
 ) {
   const claimRows = await deps.db
     .select({ id: recipes.id, status: recipes.status })
@@ -228,26 +210,26 @@ export async function claimRecipe(
     .where(
       and(
         eq(recipes.shopId, data.shopId),
-        eq(recipes.storagePath, storagePath),
+        eq(recipes.id, data.documentId),
       ),
     )
     .limit(1);
   const existingRecipe = claimRows[0];
+  if (!existingRecipe) throw badRequest('Upload has no associated recipe');
 
   // A completed extraction may be redelivered by the queue. Preserve its links
   // (and any subsequent manual verification) instead of extracting it again.
   if (
-    existingRecipe?.status === 'unverified' ||
-    existingRecipe?.status === 'verified'
-  )
+    existingRecipe.status === 'unverified' ||
+    existingRecipe.status === 'verified'
+  ) {
     return existingRecipe;
-
-  if (existingRecipe) {
-    await deps.db
-      .update(recipes)
-      .set({ status: 'processing', errorMessage: null, updatedAt: new Date() })
-      .where(eq(recipes.id, existingRecipe.id));
   }
+
+  await deps.db
+    .update(recipes)
+    .set({ status: 'processing', errorMessage: null, updatedAt: new Date() })
+    .where(eq(recipes.id, data.documentId));
 
   return existingRecipe;
 }
@@ -274,9 +256,7 @@ export function recipeLinks(
 }
 export async function saveRecipe(
   deps: WorkerDeps,
-  data: MediaJobData,
-  storagePath: string,
-  existingRecipe: { id: string; status: string } | undefined,
+  data: ProcessingDocument,
   extraction: RecipeExtraction,
   convertedRecipe: ReturnType<typeof convertRecipeToBaseUnits>,
   linkedIngredientIds: (string | null)[],
@@ -294,154 +274,76 @@ export async function saveRecipe(
     steps,
   } = extraction;
   if (!name) throw new Error('Recipe extraction has no name');
-  const safeName = name;
-  if (existingRecipe) {
-    // Update existing row: replace extracted fields + ingredients + set unverified
-    await deps.db.transaction(async (tx) => {
-      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId, data.quotaLeaseToken);
-      // Re-extraction may yield a name another recipe already holds, so suffix
-      // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
-      const uniqueName = await resolveUniqueRecipeName(
-        tx,
-        data.shopId,
-        safeName,
-        existingRecipe.id,
-      );
-      await tx
-        .update(recipes)
-        .set({
-          name: uniqueName,
-          description,
-          prepTimeMinutes: Math.max(Math.round(prepTimeMinutes ?? 0), 0),
-          yieldQuantity: qty(
-            yieldQuantity && yieldQuantity > 0 ? yieldQuantity : 1,
-          ),
-          yieldUnit: yieldUnit ?? 'portion',
-          allergens,
-          steps,
-          status: 'unverified',
-          errorMessage: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(recipes.id, existingRecipe.id));
+  await deps.db.transaction(async (tx) => {
+    // Re-extraction may yield a name another recipe already holds, so suffix
+    // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
+    const uniqueName = await resolveUniqueRecipeName(
+      tx,
+      data.shopId,
+      name,
+      data.documentId,
+    );
+    await tx
+      .update(recipes)
+      .set({
+        name: uniqueName,
+        description,
+        prepTimeMinutes: Math.max(Math.round(prepTimeMinutes ?? 0), 0),
+        yieldQuantity: qty(
+          yieldQuantity && yieldQuantity > 0 ? yieldQuantity : 1,
+        ),
+        yieldUnit: yieldUnit ?? 'portion',
+        allergens,
+        steps,
+        status: 'unverified',
+        errorMessage: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(recipes.id, data.documentId));
 
-      // Replace ingredients
-      await tx
-        .delete(recipeIngredients)
-        .where(eq(recipeIngredients.recipeId, existingRecipe.id));
+    // Replace ingredients
+    await tx
+      .delete(recipeIngredients)
+      .where(eq(recipeIngredients.recipeId, data.documentId));
 
-      const bill = convertedRecipe.ingredients.map((ingredient, index) => {
-        const inventoryItemId = linkedIngredientIds[index] ?? null;
-        return {
-          shopId: data.shopId,
-          recipeId: existingRecipe.id,
-          inventoryItemId,
-          rawName: ingredient.rawName,
-          rawMaterialName: ingredient.rawMaterialName,
-          quantity: qty(
-            ingredient.quantity && ingredient.quantity > 0
-              ? ingredient.quantity
-              : 1,
-          ),
-          rawSrcUnit: ingredient.rawSrcUnit ?? 'unit',
-          baseUnit: ingredient.baseUnit,
-          baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
-        };
-      });
-
-      await tx.insert(recipeIngredients).values(bill);
-      await persistRecipeFallbackPrices(
-        tx,
-        data.shopId,
-        shop.countryCode,
-        existingRecipe.id,
-        fallbackPrices,
-      );
+    const bill = convertedRecipe.ingredients.map((ingredient, index) => {
+      const inventoryItemId = linkedIngredientIds[index] ?? null;
+      return {
+        shopId: data.shopId,
+        recipeId: data.documentId,
+        inventoryItemId,
+        rawName: ingredient.rawName,
+        rawMaterialName: ingredient.rawMaterialName,
+        quantity: qty(
+          ingredient.quantity && ingredient.quantity > 0
+            ? ingredient.quantity
+            : 1,
+        ),
+        rawSrcUnit: ingredient.rawSrcUnit ?? 'unit',
+        baseUnit: ingredient.baseUnit,
+        baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
+      };
     });
 
-    committedLog(
-      deps,
-      jobLogger,
-      {
-        recipeId: existingRecipe.id,
-        hourlyLaborCost: shop?.hourlyLaborCost,
-      },
-      'recipe extracted and set to unverified',
+    if (bill.length) await tx.insert(recipeIngredients).values(bill);
+    await persistRecipeFallbackPrices(
+      tx,
+      data.shopId,
+      shop.countryCode,
+      data.documentId,
+      fallbackPrices,
     );
-  } else {
-    // Legacy fallback: no row exists, insert directly as 'unverified' with storagePath
-    const inserted = await deps.db.transaction(async (tx) => {
-      await assertRecipeExtractionCapacity(tx, data.shopId, data.uploadId, data.quotaLeaseToken);
-      // The (shopId, name) unique index rejects a name already in the shop, so
-      // suffix the duplicate ("Recipe Name (2)") instead of failing the job.
-      const uniqueName = await resolveUniqueRecipeName(
-        tx,
-        data.shopId,
-        safeName,
-      );
-      const newRecipe = await tx
-        .insert(recipes)
-        .values({
-          shopId: data.shopId,
-          name: uniqueName,
-          description,
-          prepTimeMinutes: Math.max(Math.round(prepTimeMinutes ?? 0), 0),
-          yieldQuantity: qty(
-            yieldQuantity && yieldQuantity > 0 ? yieldQuantity : 1,
-          ),
-          yieldUnit: yieldUnit ?? 'portion',
-          allergens,
-          steps,
-          storagePath,
-          status: 'unverified',
-        })
-        .returning();
+  });
 
-      const recipe = newRecipe[0];
-      if (!recipe) throw new Error('recipe insert returned no row');
-
-      const bill = convertedRecipe.ingredients.map((ingredient, index) => {
-        const inventoryItemId = linkedIngredientIds[index] ?? null;
-        return {
-          shopId: data.shopId,
-          recipeId: recipe.id,
-          inventoryItemId,
-          rawName: ingredient.rawName,
-          rawMaterialName:
-            ingredient.rawMaterialName?.trim() || ingredient.rawName,
-          quantity: qty(
-            ingredient.quantity && ingredient.quantity > 0
-              ? ingredient.quantity
-              : 1,
-          ),
-          rawSrcUnit: ingredient.rawSrcUnit ?? 'unit',
-          baseUnit: ingredient.baseUnit,
-          baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
-        };
-      });
-
-      await tx.insert(recipeIngredients).values(bill);
-      await persistRecipeFallbackPrices(
-        tx,
-        data.shopId,
-        shop.countryCode,
-        recipe.id,
-        fallbackPrices,
-      );
-
-      return recipe;
-    });
-
-    committedLog(
-      deps,
-      jobLogger,
-      {
-        recipeId: inserted.id,
-        hourlyLaborCost: shop?.hourlyLaborCost,
-      },
-      'recipe drafted from document (legacy fallback)',
-    );
-  }
+  committedLog(
+    deps,
+    jobLogger,
+    {
+      recipeId: data.documentId,
+      hourlyLaborCost: shop?.hourlyLaborCost,
+    },
+    'recipe extracted and set to unverified',
+  );
 }
 export async function recordTerminalFailure(
   deps: WorkerDeps,
@@ -449,28 +351,20 @@ export async function recordTerminalFailure(
   error: unknown,
   expiredBefore?: Date,
 ): Promise<void> {
-  const storagePath = data.storagePath;
-  if (!storagePath) return;
+  const token = data.quotaLeaseToken;
+  if (!token) return;
 
   const message = publicFailureMessage(error);
   const isTimeout =
     error instanceof Error && error.message.includes('deadline exceeded');
   try {
-    if (data.uploadId) {
-      const token = data.quotaLeaseToken;
-      if (!token) return;
-      await deps.db.transaction(async (tx) => {
-        const upload = await lockGroupedUpload(tx, data);
-        if (!upload?.queuedAt || !(await matchesUploadHold(tx, upload, token, expiredBefore))) return;
-        const source = upload.sources[0];
-        if (!source) throw new Error('Upload has no sources');
-        await writeTerminalFailure(tx, data, source.storagePath, message, isTimeout);
-        await releaseUploadHold(tx, upload, token);
-        await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, upload.id));
-      });
-      return;
-    }
-    await writeTerminalFailure(deps.db, data, storagePath, message, isTimeout);
+    await deps.db.transaction(async (tx) => {
+      const group = await lockGroupedUpload(tx, data);
+      if (!group?.upload.queuedAt || !(await matchesUploadHold(tx, group.upload, token, expiredBefore))) return;
+      await writeTerminalFailure(tx, data, group.documentId, message, isTimeout);
+      await releaseUploadHold(tx, group.upload, token);
+      await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, group.upload.id));
+    });
   } catch (updateError) {
     workerLogger
       .child({
@@ -492,7 +386,7 @@ export async function recordTerminalFailure(
 }
 
 async function writeTerminalFailure(
-  database: Pick<Database, 'update'>, data: MediaJobData, storagePath: string, message: string, isTimeout: boolean,
+  database: Pick<Database, 'update'>, data: MediaJobData, documentId: string, message: string, isTimeout: boolean,
 ) {
   if (data.kind === 'receipt') {
     await database
@@ -507,7 +401,7 @@ async function writeTerminalFailure(
       .where(
         and(
           eq(receipts.shopId, data.shopId),
-          eq(receipts.storagePath, storagePath),
+          eq(receipts.id, documentId),
           inArray(receipts.status, ['pending', 'processing', 'failed']),
         ),
       );
@@ -522,7 +416,7 @@ async function writeTerminalFailure(
       .where(
         and(
           eq(recipes.shopId, data.shopId),
-          eq(recipes.storagePath, storagePath),
+          eq(recipes.id, documentId),
           inArray(recipes.status, ['pending', 'processing', 'failed']),
         ),
       );
@@ -549,7 +443,7 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
     .from(mediaUploads)
     .where(
       and(
-        eq(mediaUploads.id, data.uploadId!),
+        eq(mediaUploads.id, data.uploadId),
         eq(mediaUploads.shopId, data.shopId),
       ),
     )
@@ -558,7 +452,7 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
   const isReceipt = data.kind === 'receipt';
   const documentTable = isReceipt ? receipts : recipes;
   const documentId = isReceipt ? association.receiptId : association.recipeId;
-  if (!documentId) throw new Error('Upload has no associated document');
+  if (!documentId) throw badRequest('Upload has no associated document');
   // Deletion and processing share document -> upload lock order.
   const [document] = await tx
     .select({ id: documentTable.id })
@@ -577,7 +471,7 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
     .from(mediaUploads)
     .where(
       and(
-        eq(mediaUploads.id, data.uploadId!),
+        eq(mediaUploads.id, data.uploadId),
         eq(mediaUploads.shopId, data.shopId),
       ),
     )
@@ -586,23 +480,22 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
   if (!upload || upload.processedAt) return;
   const currentDocumentId = isReceipt ? upload.receiptId : upload.recipeId;
   if (currentDocumentId !== documentId || upload.kind !== data.kind) {
-    throw new Error('Upload document association changed during processing');
+    throw badRequest('Upload document association changed during processing');
   }
-  return upload;
+  return { upload, documentId };
 }
 
 export async function processGroup(
   deps: WorkerDeps,
   data: MediaJobData,
-  operation: (deps: WorkerDeps, data: MediaJobData) => Promise<void>,
+  operation: (deps: WorkerDeps, data: ProcessingDocument) => Promise<void>,
 ) {
   await deps.db.transaction(async (tx) => {
-    const upload = await lockGroupedUpload(tx, data);
-    if (!upload || !(await matchesUploadHold(tx, upload, data.quotaLeaseToken))) return;
-    if (!upload.queuedAt)
-      throw new Error('Document has not completed uploading');
+    const group = await lockGroupedUpload(tx, data);
+    if (!group || !(await matchesUploadHold(tx, group.upload, data.quotaLeaseToken))) return;
+    const { upload, documentId } = group;
+    if (!upload.queuedAt) throw badRequest('Document has not completed uploading');
     validateSourceLimits(upload.sources);
-    const first = upload.sources[0]!;
     const sourceBytes = new Map<string, Uint8Array>();
     await operation(
       {
@@ -615,13 +508,7 @@ export async function processGroup(
           return bytes;
         },
       },
-      {
-        ...data,
-        sources: upload.sources,
-        storagePath: first.storagePath,
-        contentType: first.contentType,
-        originalFilename: first.originalFilename,
-      },
+      { ...data, documentId, sources: upload.sources },
     );
     const createPreview = deps.createSourcePreview;
     const sources = createPreview

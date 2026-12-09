@@ -11,7 +11,6 @@ import { FakeDb } from './support/fakeDb.js';
 const source = { sourceId: 'source-1', storagePath: 'shop/receipts/scan.png', contentType: 'image/png', originalFilename: 'scan.png', byteSize: 1 };
 const data: MediaJobData = {
   uploadId: 'upload', shopId: 'shop', uploadedBy: null, kind: 'receipt',
-  storagePath: source.storagePath, contentType: source.contentType, originalFilename: source.originalFilename,
   quotaLeaseToken: '11111111-1111-4111-8111-111111111111',
 };
 

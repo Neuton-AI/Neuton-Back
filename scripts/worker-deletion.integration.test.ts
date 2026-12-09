@@ -122,9 +122,6 @@ test(
         shopId,
         uploadedBy: null,
         kind: 'receipt',
-        storagePath,
-        contentType: 'image/jpeg',
-        originalFilename: 'page.jpg',
       };
       let extracted = 0;
       const working = runJob(
