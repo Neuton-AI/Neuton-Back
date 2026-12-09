@@ -172,11 +172,6 @@ const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
     instruction: EXTRACT_RECIPE_PROMPT,
     schema: RECIPE_SCHEMA,
   },
-  product: {
-    instruction:
-      'Extract this finished food or packaged product photo. Return a short product name, description, approximate preparation time in minutes and the ingredient list you can infer. Use null for anything you cannot read. Never invent values.',
-    schema: RECIPE_SCHEMA,
-  },
 };
 
 const client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });

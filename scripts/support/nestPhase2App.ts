@@ -1,9 +1,10 @@
-import {SyncModule} from '../../src/modules/sync/sync.module.js';
+import { SyncModule } from '../../src/modules/sync/sync.module.js';
+import { SYNC_DATABASE } from '../../src/modules/sync/sync.persistence.js';
 import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import type { Database } from '../../src/db/client.js';
 import { mediaJobId } from '../../src/lib/queue.js';
-import { createHttpApplication } from '../../src/http/application.js';
+import { testApplication } from './httpClient.js';
 import { IdentityModule } from '../../src/modules/identity/identity.module.js';
 import type { ShopRole } from '../../src/modules/identity/contracts.js';
 import { ReceiptsController } from '../../src/modules/receipts/receipts.controller.js';
@@ -32,7 +33,7 @@ export async function buildNestPhase2App(
     getObjectMetadata: async () => ({ byteSize: 8, contentType: 'image/jpeg' }),
     enqueueMediaJob: async (data) => {
       dispatched.push(data);
-      return { queued: true, jobId: mediaJobId(data.uploadId!, data.quotaLeaseToken) };
+      return { queued: true, jobId: mediaJobId(data.uploadId, data.quotaLeaseToken) };
     },
     createPresignedDownloadUrl: async () => 'https://storage.test/download',
   };
@@ -59,7 +60,7 @@ export async function buildNestPhase2App(
     ],
   })
   class TestPhase2Module {}
-  const app = await createHttpApplication(TestPhase2Module, {
+  const app = await testApplication(TestPhase2Module, [[SYNC_DATABASE, database]], {
     origins: [],
     bodyLimit: 100000,
     rateLimit: { max: 1000, windowMs: 60000 },

@@ -6,10 +6,8 @@ import request from 'supertest';
 import postgres from 'postgres';
 import { SignJWT } from 'jose';
 import { pino } from 'pino';
-import { argon2id, hash } from 'argon2';
 import { SIGN_IN_LIMITER } from '../src/modules/identity/signin-limiter.js';
 import type { SessionMembershipDto } from '../src/modules/shops/contracts.js';
-import { countPasswordHashSettings } from './password-hash-report.js';
 import { waitForBlockedTransactions } from './support/postgresLocks.js';
 
 const origin = 'https://app.example.test';
@@ -54,8 +52,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
   const email = `auth-${randomUUID()}@example.test`;
   const otherEmail = `other-${randomUUID()}@example.test`;
   const googleOnlyEmail = `google-${randomUUID()}@example.test`;
-  const signupPassword = 'testpass10';
-  const password = 'testpass';
+  const password = 'testpass10';
   let shopId: string | undefined;
   let foreignShopId: string | undefined;
   const getProof = (cookie = '') => api.post('/api/v1/auth/csrf').set({ Origin: origin, Cookie: cookie });
@@ -102,7 +99,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     assert.deepEqual((await api.get('/api/v1/auth/google/status').expect(200)).body, { enabled: false });
     await api.post('/api/v1/auth/google/start').set(headers(preAuth)).send({ purpose: 'sign_in' }).expect(503);
     await api.get('/api/v1/auth/google/callback').expect(303).expect('Location', '/signin?google=unavailable');
-    const signup = (candidate = signupPassword) => api.post('/api/v1/auth/signup').set(headers(preAuth)).send({
+    const signup = (candidate = password) => api.post('/api/v1/auth/signup').set(headers(preAuth)).send({
       email: ` ${email.toUpperCase()} `, password: candidate, fullName: 'Neuton Tester',
     });
     assert.equal((await signup('testpass9')).status, 400);
@@ -125,8 +122,6 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     assert.deepEqual((await read(current).expect(200)).body.memberships, []);
     const [stored] = await connection`SELECT password_hash FROM users WHERE id = ${user.id}`;
     assert.match(stored?.password_hash, /^\$argon2id\$v=19\$m=19456,t=3,p=1\$/);
-    const legacy = await hash(password, { type: argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 });
-    await connection`UPDATE users SET password_hash = ${legacy} WHERE id = ${user.id}`;
     assert.equal((await api.get('/api/v1/profile').set('Cookie', current.cookie)).status, 200);
     assert.equal((await api.patch('/api/v1/profile').set('Cookie', current.cookie).send({ fullName: 'No' })).status, 403);
     const edited = await api.patch('/api/v1/profile').set(headers(current)).send({
@@ -161,23 +156,17 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     assert.equal((await api.get('/api/v1/session').set('Authorization', `Bearer ${jwt}`)).status, 401);
     assert.equal((await read({ cookie: `__Host-neuton-session=${inspection.body.session.id}`, proof: '' })).status, 401);
 
+    const [before] = await connection`SELECT password_hash, security_version, xmin::text AS row_version
+      FROM users WHERE id = ${user.id}`;
+    assert.equal(before?.password_hash, stored?.password_hash);
     assert.equal((await signin(await anonymous(), 'wrong password')).status, 401);
-    const [before] = await connection`SELECT password_hash FROM users WHERE id = ${user.id}`;
-    assert.equal(before?.password_hash, legacy);
-    const reportBefore = await countPasswordHashSettings(db);
-    assert.ok(reportBefore.some((row) => row.settings === 'argon2id$v=19$m=19456,t=2,p=1'));
-    assert.ok(reportBefore.every((row) => Object.keys(row).sort().join(',') === 'count,settings'));
     const login = await signin(await anonymous());
     assert.equal(login.status, 200);
     assert.equal(login.body.user.id, user.id);
     const second = await authenticated(login);
-    const [upgraded] = await connection`SELECT password_hash, security_version FROM users WHERE id = ${user.id}`;
-    assert.match(upgraded?.password_hash, /^\$argon2id\$v=19\$m=19456,t=3,p=1\$/);
-    assert.notEqual(upgraded?.password_hash.split('$')[4], legacy.split('$')[4]);
-    assert.equal(upgraded?.security_version, 0);
-    const reportAfter = await countPasswordHashSettings(db);
-    assert.equal(reportAfter.find((row) => row.settings === 'argon2id$v=19$m=19456,t=2,p=1')?.count ?? 0,
-      reportBefore.find((row) => row.settings === 'argon2id$v=19$m=19456,t=2,p=1')!.count - 1);
+    const [after] = await connection`SELECT password_hash, security_version, xmin::text AS row_version
+      FROM users WHERE id = ${user.id}`;
+    assert.deepEqual(after, before);
     const secondId = (await read(second)).body.session.id;
     assert.equal((await api.get('/api/v1/session').set({ Cookie: second.cookie,
       'X-Session-Id': inspection.body.session.id })).status, 401);
@@ -224,7 +213,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const peer = await authenticated(await signin(await anonymous()));
     const signOutOnly = await authenticated(await signin(await anonymous()));
     const [afterRepeat] = await connection`SELECT password_hash FROM users WHERE id = ${user.id}`;
-    assert.equal(afterRepeat?.password_hash, upgraded?.password_hash);
+    assert.equal(afterRepeat?.password_hash, stored?.password_hash);
     assert.equal((await api.post('/api/v1/auth/logout').set(headers(signOutOnly))).status, 204);
     assert.equal((await read(signOutOnly)).status, 401);
     assert.equal((await read(current)).status, 200);
@@ -277,7 +266,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       .send({ email: otherEmail, password: unicodePassword });
     const unicodeBrowser = await authenticated(unicodeLogin);
     await api.post('/api/v1/profile/password').set(headers(unicodeBrowser))
-      .send({ currentPassword: unicodePassword, newPassword: signupPassword }).expect(200);
+      .send({ currentPassword: unicodePassword, newPassword: password }).expect(200);
   } finally {
     if (shopId) await connection`DELETE FROM shops WHERE id = ${shopId}`;
     if (foreignShopId) await connection`DELETE FROM shops WHERE id = ${foreignShopId}`;

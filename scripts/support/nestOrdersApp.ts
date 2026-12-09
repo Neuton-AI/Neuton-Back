@@ -1,8 +1,9 @@
-import {SyncModule} from '../../src/modules/sync/sync.module.js';
+import { SyncModule } from '../../src/modules/sync/sync.module.js';
+import { SYNC_DATABASE } from '../../src/modules/sync/sync.persistence.js';
 import 'reflect-metadata';
 import { Module } from '@nestjs/common';
 import type { Database } from '../../src/db/client.js';
-import { createHttpApplication } from '../../src/http/application.js';
+import { testApplication } from './httpClient.js';
 import { IdentityModule } from '../../src/modules/identity/identity.module.js';
 import type { ActorContext, ShopRole } from '../../src/modules/identity/contracts.js';
 import { OrdersController } from '../../src/modules/orders/orders.controller.js';
@@ -14,7 +15,7 @@ import type { AuditInput } from '../../src/lib/audit.js';
 export const SHOP_ID = '22222222-2222-2222-2222-222222222222';
 export const USER_ID = '33333333-3333-3333-3333-333333333333';
 export const TEST_SHOP = {
-  id: SHOP_ID, name: 'Shop', slug: 'shop', currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null, targetProfitMargin: '30.00', hourlyLaborCost: '25.00', deliveryBaseFee: '5.00', deliveryRatePerKm: '1.50'
+  id: SHOP_ID, name: 'Shop', slug: 'shop', currency: 'USD', timezone: 'UTC', countryCode: 'ES', storeAddress: null, targetProfitMargin: '30.00', hourlyLaborCost: '25.00', deliveryBaseFee: '5.00'
 };
 export function actorFor(role: ShopRole = 'owner'): ActorContext {
   return {
@@ -44,7 +45,7 @@ export async function buildNestOrdersApp(role: ShopRole = 'owner', database: Dat
   })
   class TestOrdersModule {
   }
-  const app = await createHttpApplication(TestOrdersModule, {
+  const app = await testApplication(TestOrdersModule, [[SYNC_DATABASE, databaseProxy]], {
     origins: [], bodyLimit: 100000, rateLimit: { max: 1000, windowMs: 60000 }
   });
   return {

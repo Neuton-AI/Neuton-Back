@@ -8,7 +8,7 @@ The server checks the selected shop's current membership on requests with `ShopG
 | --- | --- | --- |
 | `GET /api/v1/orders` | `orders.view`. `orders.view_profit` and `payments.view` control the respective fields. | [Order HTTP](../scripts/nest-orders.test.ts), [payment reads](../scripts/order-payment-read.integration.test.ts) |
 | `GET /api/v1/billing/usage` | Any active shop member can see the plan and quota usage. Only an owner has billing management access. | [Billing usage and membership](../scripts/billing-usage.integration.test.ts) |
-| `POST /api/v1/billing/checkout` | Shop owner only. Start, resume or verify the shop's checkout for a configured plan. `BILLING_CHECKOUT_ENABLED=false` stops new purchases while webhook processing and existing entitlements continue. Live checkout stays off until the [launch checklist](billing-launch.md) is approved. | [Checkout ownership and retry](../scripts/billing-checkout.integration.test.ts), [Activation rehearsal](../scripts/billing-activation.integration.test.ts) |
+| `POST /api/v1/billing/checkout` | Shop owner only. Start, resume or verify the shop's checkout for a configured plan. `BILLING_CHECKOUT_ENABLED=false` stops new purchases while webhook processing and existing entitlements continue. Live checkout stays off until the [launch checklist](billing-launch.md) is approved. | [Checkout ownership and retry](../scripts/billing-checkout.integration.test.ts), [Checkout control and reconciliation](../scripts/billing-checkout-reconciliation.integration.test.ts) |
 | `DELETE /api/v1/billing/checkout` | Shop owner only. Cancel the selected open checkout. Purchases awaiting provider confirmation stay open. | [Checkout ownership and retry](../scripts/billing-checkout.integration.test.ts) |
 | `POST /api/v1/billing/portal` | Shop owner only. Generate a temporary session for the selected shop's mapped Paddle customer. The API key for the shop's Paddle environment needs Customer portal session write permission. | [Portal ownership and isolation](../scripts/billing-portal.integration.test.ts) |
 | `POST /api/v1/billing/upgrade/preview` | Shop owner only. Preview a prorated Solo-to-Team upgrade using the configured Paddle environment. | [Upgrade retries and entitlement](../scripts/billing-upgrade.integration.test.ts) |
@@ -22,13 +22,12 @@ The server checks the selected shop's current membership on requests with `ShopG
 | `POST /api/v1/orders/:id/payments` | `payments.record`. Records money already received. | [Payments](../scripts/order-payments.integration.test.ts) |
 | `POST /api/v1/orders/:id/refund` | `payments.record_refund`. Records money already returned. | [Refunds](../scripts/order-refunds.integration.test.ts) |
 | `POST /api/v1/orders/:id/cancel` | `orders.cancel`. Uses the current revision and preserves the documented stock and payment outcomes. | [Cancellation](../scripts/order-cancellation.integration.test.ts) |
-| `DELETE /api/v1/orders/:id` | `orders.cancel`. Returns a reload conflict for authorized callers. | [Order HTTP](../scripts/nest-orders.test.ts) |
 | `GET /api/v1/analytics/dashboard` | `dashboard.view_financials` for the aggregate dashboard, including trends and ranked financial data. | [Analytics](../scripts/analytics.test.ts) |
 | `GET /api/v1/analytics/inventory-value` | `dashboard.view_financials` for stock valuation. | [Analytics](../scripts/analytics.test.ts) |
 | `GET /api/v1/analytics/recent-orders` | `orders.view`. Applies the same financial and payment projection to the recent orders. | [Analytics](../scripts/analytics.test.ts) |
 | `GET /api/v1/analytics/low-stock` | `inventory.view` for operational stock counts. | [Analytics](../scripts/analytics.test.ts) |
 
-All order mutations project fresh output, nested totals, conflict details, and stored results using current grants. The legacy quote route is retired. [Order financial fields](order-profit.md#order-api-responses), [order HTTP tests](../scripts/nest-orders.test.ts)
+All order mutations project fresh output, nested totals, conflict details, and stored results using current grants. [Order financial fields](order-profit.md#order-api-responses), [order HTTP tests](../scripts/nest-orders.test.ts)
 
 ## Receipts, recipes and inventory
 
@@ -40,7 +39,6 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `GET /api/v1/receipts/:id` | `receipts.view` for detail and sync snapshots, including another uploader's receipt in the same shop. | [Receipt HTTP](../scripts/nest-phase2.test.ts), [sync isolation](../scripts/document-sync.integration.test.ts) |
 | `PATCH /api/v1/receipts/:id` | `receipts.edit_draft`. The receipt must still be editable when saved. | [Receipt grants](../scripts/receipts.test.ts), [edit and verify race](../scripts/receipt-inventory-integration.test.ts) |
 | `POST /api/v1/receipts/:id/verify` | `receipts.verify`. Approval and associated stock updates form one operation. | [Verification HTTP](../scripts/verification-routes.test.ts), [receipt inventory](../scripts/receipt-inventory-integration.test.ts) |
-| `DELETE /api/v1/receipts/:id` | Explicit 403 for every role. | [Receipt grants](../scripts/receipts.test.ts) |
 | `GET /api/v1/recipes` | `recipes.view` for the active catalog. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [catalog isolation](../scripts/nest-catalog.integration.test.ts) |
 | `GET /api/v1/recipes/:id` | `recipes.view` for detail and sync snapshots. Archived records can still be read by ID. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [archive and sync](../scripts/document-sync.integration.test.ts) |
 | `POST /api/v1/recipes` | `recipes.create` for manual recipe creation in pending review. Enforces the recipe cap for the shop's effective tier. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [recipe cap](../scripts/billing-recipe-quota.integration.test.ts) |
@@ -48,12 +46,9 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `POST /api/v1/recipes/:id/manual-product` | `recipes.edit` for creating a product price in the recipe editor. | [Manual product](../scripts/manual-product.test.ts) |
 | `POST /api/v1/recipes/:id/barcode-price` | `recipes.edit` for barcode lookup and saving a price. | [Recipe editor](../scripts/recipe-editor.test.ts) |
 | `POST /api/v1/recipes/:id/verify` | `recipes.verify`. Ingredient corrections also require `recipes.edit` before replay or write. | [Verification HTTP](../scripts/verification-routes.test.ts), [atomic sync](../scripts/document-sync.integration.test.ts) |
-| `DELETE /api/v1/recipes/:id` | `recipes.archive` via the legacy URL. Retains rows, order history and media. | [Archive and sync](../scripts/document-sync.integration.test.ts) |
+| `POST /api/v1/recipes/:id/archive` | `recipes.archive` with versioned mutation metadata. Retains detail, order history and media. | [Archive and sync](../scripts/document-sync.integration.test.ts) |
 | `GET /api/v1/inventory` | `inventory.view` for item and stock reads. | [Catalog isolation](../scripts/nest-catalog.integration.test.ts) |
 | `POST /api/v1/inventory/adjust` | `inventory.adjust` for quantity-only corrections with a durable idempotency key. | [Adjustment grants](../scripts/inventory-adjustments.test.ts), [adjustment transaction](../scripts/inventory-adjustments.integration.test.ts) |
-| `POST /api/v1/inventory` | Explicit 403 for standalone item creation for every role. | [Retired stock writes](../scripts/nest-catalog.test.ts) |
-| `PATCH /api/v1/inventory/:id` | Explicit 403 for standalone metadata edits for every role. | [Retired stock writes](../scripts/nest-catalog.test.ts) |
-| `DELETE /api/v1/inventory/:id` | Explicit 403 for standalone deactivation for every role. | [Retired stock writes](../scripts/nest-catalog.test.ts) |
 
 The shared catalog verification and old orderable recipe routes are retired. [Verification HTTP](../scripts/verification-routes.test.ts), [catalog HTTP](../scripts/nest-catalog.test.ts)
 
@@ -61,14 +56,13 @@ The shared catalog verification and old orderable recipe routes are retired. [Ve
 
 | Route | Permission or effect | Test evidence |
 | --- | --- | --- |
-| `POST /api/v1/uploads/presign` | `receipts.upload` for receipts, `recipes.create` for recipe and product capture, `orders.edit` for a document attached to an existing scoped order. Renewal uses the saved kind and binding. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts) |
-| `POST /api/v1/uploads/complete` | Same grants, selected from the stored upload and its shop and document binding before dispatch. Each stable job acts on that bound document. Extraction leaves receipts and recipes for review and can autofill a processing order under the existing edit grant. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts), [worker effects](../scripts/worker.test.ts) |
-| `POST /api/v1/uploads/download-url` | `receipts.view`, `recipes.view` or `orders.view` for the document bound to the requested object. Covers originals, previews and legacy receipt and recipe paths. | [Signed downloads](../scripts/signed-download.test.ts), [group sources](../scripts/media-uploads.test.ts) |
-| `POST /api/v1/sync/check` | `receipts.view`, `recipes.view` and `orders.view` select which entity kinds participate. Requires at least one and compares only scoped records. | [Sync isolation](../scripts/document-sync.integration.test.ts), [snapshot and compare](../scripts/sync-snapshot.test.ts) |
+| `POST /api/v1/uploads/presign` | `receipts.upload` for `receipt` capture, `recipes.create` for `recipe` capture. Renewal uses the saved kind, shop and bound document. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts) |
+| `POST /api/v1/uploads/complete` | Same grants, selected from the stored upload group and its shop and document binding before dispatch. Each stable job acts on that bound document, leaves extracted receipts and recipes in pending review, and settles the bound upload quota reservation. | [Upload binding and retries](../scripts/media-uploads.test.ts), [upload HTTP](../scripts/nest-phase2.test.ts), [worker effects](../scripts/worker.test.ts) |
+| `POST /api/v1/uploads/download-url` | `receipts.view` or `recipes.view` for the document bound to the requested upload group. Covers owned originals and previews in that group. | [Signed downloads](../scripts/signed-download.test.ts), [group sources](../scripts/media-uploads.test.ts) |
 | `POST /api/v1/sync/changes` | Requires an active membership and at least one document read grant. Returns only changes in the current shop for readable kinds and resets the cursor when grants change. | [Incremental sync](../scripts/incremental-sync.integration.test.ts) |
 | `GET /api/v1/sync/events` | Requires at least one of those read grants. Sends a shop-local reconciliation signal with an empty payload and rechecks membership on hints and heartbeats. | [Sync stream](../scripts/sync-stream.test.ts) |
 
-Sync writes go through the individual document routes above. Each caller supplies its action, and authorization precedes replay lookup, conflict details and business writes. A missing or unknown action fails closed. [Policy and missing action](../scripts/shop-permissions.test.ts), [sync commit and replay](../scripts/document-sync.integration.test.ts)
+Sync writes go through the individual document routes above. Queued mutations to existing documents require `X-Sync-Id`, `X-Sync-Version`, and `X-Sync-Base-Version` (versioned creation omits `X-Sync-Base-Version`, and reviewed `POST /api/v1/orders` executes directly). Each caller supplies its action, and authorization precedes replay lookup, conflict details and business writes. A missing or unknown action fails closed. [Policy and missing action](../scripts/shop-permissions.test.ts), [sync commit and replay](../scripts/document-sync.integration.test.ts)
 
 ## Settings, session and team
 
@@ -107,10 +101,6 @@ The frontend uses the active membership's grants for routes, requests and contro
 
 Health and `/api/v1/auth/*` use health or account-level rules. See [team and session contracts](shop-team-api.md) for payload and error details.
 
-## Client and server rollout
+## Verification
 
-The [PostgreSQL role journey](../scripts/shop-permissions.integration.test.ts) verifies shop isolation, profit omission for both Admin and Member, and permission changes on an existing session, including replay.
-
-In a local Chrome smoke test, the production frontend bundle built from `6834f11` displayed `$0.00` profit and `NaN% margin` after a service-worker-controlled reload when the API omitted those fields. The current bundle denied a direct visit to `/orders/new` when the session omitted membership grants and made no order or recipe requests.
-
-Make membership grants available in the session response first. Activate the compatible frontend in browser and PWA sessions before enabling profit redaction. With the current service-worker configuration, open tabs controlled by the previous service worker can delay activation until they close. Publishing the new assets alone does not complete this step.
+The [PostgreSQL role journey](../scripts/shop-permissions.integration.test.ts) verifies shop isolation, profit omission for both Admin and Member, and permission changes on an existing session, including stored mutation replay.

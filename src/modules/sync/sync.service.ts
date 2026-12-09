@@ -1,29 +1,22 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { compareDocuments, documentKey, type DocumentMeta } from '../../lib/documentSync.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { requireShopPermission } from '../identity/authorization.js';
 import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
-import { documentReadPermissions, readableDocumentKinds, syncVersionSchema, type ChangesRequest, type SyncMutation } from './contracts.js';
+import { documentReadPermissions, syncVersionSchema, type ChangesRequest, type DocumentKind, type ParsedSyncMutation, type SyncMutation } from './contracts.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
-import { AppError, forbidden, notFound } from '../../lib/errors.js';
+import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
 export type CommitEffect = (effect: () => Promise<void>) => void;
+type MutationOperation<T> = (tx: SyncTransaction, afterCommit: CommitEffect, version: number) => Promise<T>;
 @Injectable()
 export class SyncService {
   constructor(
     @Inject(SyncPersistence) private readonly persistence: SyncPersistence,
   ) {}
-  async check(actor: ActorContext, documents: DocumentMeta[]) {
-    const kinds = readableDocumentKinds(actor.role);
-    if (!kinds.length) throw forbidden();
-    const server = await this.persistence.documents(actor.shop.id, kinds);
-    const scopedKeys = new Set(server.map(documentKey));
-    return compareDocuments(documents.filter((document) => scopedKeys.has(documentKey(document))), server);
-  }
   changes(actor: ActorContext, request: ChangesRequest) {
     return this.persistence.changes(actor.shop.id, actor.user.id, request);
   }
-  async snapshot<T extends object>(actor: ActorContext, kind: DocumentMeta['kind'], id: string, read: () => Promise<T>) {
+  async snapshot<T extends object>(actor: ActorContext, kind: DocumentKind, id: string, read: () => Promise<T>) {
     requireShopPermission(actor, documentReadPermissions[kind]);
     for (let attempt = 0; attempt < 3; attempt++) {
       const before = await this.persistence.version(actor.shop.id, kind, id);
@@ -37,7 +30,7 @@ export class SyncService {
   async mutate<T>(
     actor: ActorContext,
     input: SyncMutation,
-    operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
+    operation: MutationOperation<T>,
   ): Promise<{ status: number; body: unknown }> {
     if (!input.action) throw forbidden();
     requireShopPermission(actor, input.action.permission);
@@ -58,13 +51,18 @@ export class SyncService {
   private async commitMutation<T>(
     actor: ActorContext,
     input: SyncMutation,
-    operation: (tx?: SyncTransaction, afterCommit?: CommitEffect) => Promise<T>,
+    operation: MutationOperation<T>,
   ): Promise<{ status: number; body: unknown }> {
-    if (input.mutationId === undefined)
-      return { status: input.status, body: await operation() };
-    const id = z.string().uuid().parse(input.mutationId),
-      parsedVersion = syncVersionSchema.parse(input.version);
-    const baseVersion = input.baseVersion === undefined ? undefined : syncVersionSchema.parse(input.baseVersion);
+    const { mutationId, version, baseVersion, documentId, ...request } = input;
+    if (documentId === null && baseVersion !== undefined) {
+      throw badRequest('A create mutation has no base version');
+    }
+    const id = z.string().uuid().parse(mutationId);
+    const parsedVersion = syncVersionSchema.parse(version);
+    const parsed: ParsedSyncMutation = {
+      ...request, id, parsedVersion,
+      ...(documentId === null ? { documentId } : { documentId, baseVersion: syncVersionSchema.parse(baseVersion) }),
+    };
     const effects: Array<() => Promise<void>> = [];
     let attempts = 0;
     const run = () => {
@@ -75,10 +73,8 @@ export class SyncService {
       }
       return this.persistence.mutate(
         { shopId: actor.shop.id, userId: actor.user.id },
-        { ...input, baseVersion, id, parsedVersion },
-        (tx) => operation(tx, (effect) => {
-          effects.push(effect);
-        }),
+        parsed,
+        (tx) => operation(tx, (effect) => { effects.push(effect); }, parsedVersion),
       );
     };
     const result = input.transactionIsolation === 'serializable' ? await retryTransaction(run) : await run();

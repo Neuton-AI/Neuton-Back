@@ -1,1 +1,0 @@
-ALTER TABLE "inventory_items" ADD COLUMN "raw_material_name" text NOT NULL;

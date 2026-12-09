@@ -7,7 +7,7 @@ import { FakeDb } from './support/fakeDb.js';
 const ID = '66666666-6666-4666-8666-666666666666';
 const KEY = '77777777-7777-4777-8777-777777777777';
 
-test('standalone stock writes are forbidden for every shop role before database work', async () => {
+test('standalone stock writes are unregistered for every shop role', async () => {
   for (const role of ['member', 'admin', 'owner']) {
     const h = await buildCatalogApp(role);
     const db = new FakeDb();
@@ -22,7 +22,7 @@ test('standalone stock writes are forbidden for every shop role before database 
         { method: 'DELETE', url: `/api/v1/inventory/${ID}` },
       ] as const) {
         const response = await h.app.inject(request);
-        assert.equal(response.statusCode, 403, `${role}: ${request.method} ${response.body}`);
+        assert.equal(response.statusCode, 404, `${role}: ${request.method} ${response.body}`);
       }
       assert.deepEqual(db.calls, []);
     } finally {

@@ -19,7 +19,6 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
   const userId = randomUUID();
   const orderId = randomUUID();
   const deliveredId = randomUUID();
-  const legacyId = randomUUID();
   const recipeId = randomUUID();
   const lineId = randomUUID();
   const shop = { ...TEST_SHOP, id: shopId, slug: shopId };
@@ -56,14 +55,10 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
         totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00', profitSnapshot: '110.00' },
       { id: deliveredId, shopId, orderNumber: 2, orderDate: date, status: 'delivered',
         totalAmount: '100.00', totalCost: '40.00', deliveryFee: '5.00', profitSnapshot: '55.00' },
-      { id: legacyId, shopId, orderNumber: 3, orderDate: date, status: 'cancelled', totalAmount: '999.00', profitSnapshot: '999.00' },
     ]);
     await database.insert(schema.orderItems).values({ id: lineId, orderId, shopId, recipeId,
       recipeName: 'Honey Cake', quantity: '10.000', unitPrice: '19.00', unitCost: '8.00', costComplete: true });
     await database.insert(schema.orderPayments).values({ orderId: deliveredId, kind: 'payment', amount: '100.00', occurredAt: date });
-    const legacy = await snapshot(legacyId);
-    assert.deepEqual(legacy.order.paymentHistory, []);
-    assert.equal(legacy.order.cancellationMadeItems, null);
 
     const start = await snapshot();
     const depositKey = randomUUID();
@@ -90,9 +85,6 @@ test('cancellation removes a sale once and recording the refund or undoing deliv
     assert.equal(beforeCancel.summary.netProfit, 165);
     assert.equal(beforeCancel.summary.orderCount, 2);
 
-    const olderClient = await admin.inject({ method: 'DELETE', url: path(orderId), headers });
-    assert.equal(olderClient.statusCode, 409);
-    assert.match(olderClient.body, /Reload the app/);
     const editedSnapshot = await snapshot(orderId, admin);
     assert.equal(editedSnapshot.syncVersion, edited.syncVersion);
     assert.deepEqual(editedSnapshot.order.paymentHistory, edited.order.paymentHistory);

@@ -13,14 +13,14 @@ test('only one create wins the final recipe slot and archiving frees it', {
     const { RecipePersistence } = await import('../src/modules/recipes/recipe.persistence.js');
     const { recipeSchema } = await import('../src/modules/recipes/contracts.js');
     const shopId = randomUUID();
-    await sql`insert into shops (id, name, slug) values (${shopId}, 'Recipe cap fixture', ${shopId})`;
+    await sql`insert into shops (country_code, id, name, slug) values ('ES', ${shopId}, 'Recipe cap fixture', ${shopId})`;
     await sql`insert into recipes (shop_id, name, status)
       select ${shopId}, 'Existing recipe ' || i, 'verified' from generate_series(1, 4) i`;
 
     const recipes = new RecipePersistence();
     const create = (name: string) => recipes.createRecipe(shopId, recipeSchema.parse({
       name,
-      ingredients: [{ rawName: 'Flour', quantity: 100, rawSrcUnit: 'g' }],
+      ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 100, rawSrcUnit: 'g' }],
     }));
     const results = await Promise.allSettled([create('First request'), create('Second request')]);
     const accepted = results.find((result) => result.status === 'fulfilled');
@@ -33,7 +33,7 @@ test('only one create wins the final recipe slot and archiving frees it', {
 
     const edited = await recipes.editRecipe(shopId, accepted.value.id, { name: 'Edited at capacity' });
     assert.equal(edited.name, 'Edited at capacity');
-    assert.equal(await recipes.archiveRecipe(shopId, accepted.value.id, false), true);
+    assert.equal(await recipes.archiveRecipe(shopId, accepted.value.id), true);
     const replacement = await create('Replacement');
     assert.equal(replacement.isActive, true);
     const [counts] = await sql`select count(*) filter (where is_active)::int as active, count(*)::int as stored

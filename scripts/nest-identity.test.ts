@@ -15,7 +15,7 @@ import { requireActorRole } from '../src/modules/identity/authorization.js';
 const shop: ShopContext = {
   id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Kitchen', slug: 'kitchen', currency: 'ILS', timezone: 'Asia/Jerusalem',
   countryCode: 'IL',
-  storeAddress: null, targetProfitMargin: '25', hourlyLaborCost: '0', deliveryBaseFee: '0', deliveryRatePerKm: '0',
+  storeAddress: null, targetProfitMargin: '25', hourlyLaborCost: '0', deliveryBaseFee: '0',
 };
 
 @Controller('/identity-probe')

@@ -22,6 +22,7 @@ const SHOP = '11111111-1111-1111-1111-111111111111';
 const UPLOAD = '22222222-2222-2222-2222-222222222222';
 const USER = '33333333-3333-3333-3333-333333333333';
 const LEASE = '55555555-5555-4555-8555-555555555555';
+const receiptJob = { uploadId: UPLOAD, quotaLeaseToken: LEASE, shopId: SHOP, uploadedBy: USER, kind: 'receipt' } satisfies MediaJobData;
 const sources = [0, 1, 2, 3].map((index) => ({
   sourceId: `${index + 4}4444444-4444-4444-4444-444444444444`,
   storagePath: `${SHOP}/receipts/${index}.jpg`, contentType: index === 2 ? 'application/pdf' : 'image/jpeg',
@@ -53,8 +54,8 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
   const otherShopId = randomUUID();
   const otherUploaderId = randomUUID();
   await db.insert(shops).values([
-    { id: SHOP_ID, name: 'Capture permissions', slug: SHOP_ID },
-    { id: otherShopId, name: 'Other capture shop', slug: otherShopId },
+    { countryCode: 'ES', id: SHOP_ID, name: 'Capture permissions', slug: SHOP_ID },
+    { countryCode: 'ES', id: otherShopId, name: 'Other capture shop', slug: otherShopId },
   ]);
   await db.insert(users).values([
     { id: USER_ID, email: `${USER_ID}@example.test` },
@@ -75,7 +76,9 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     await post(member, 'presign', { kind: 'invalid', sources: [source] }).expect(400);
     await post(member, 'presign', { kind: 'recipe', sources: [source] }).expect(403);
     assert.equal((await db.select().from(mediaUploads).where(eq(mediaUploads.shopId, SHOP_ID))).length, 0);
-    const receipt = (await post(member, 'presign', { kind: 'receipt', sources: [source] }).expect(201)).body;
+    const receipt = (await post(member, 'presign', {
+      kind: 'receipt', sources: [source, { ...source, originalFilename: 'second-page.jpg' }],
+    }).expect(201)).body;
     const recipe = (await post(admin, 'presign', { kind: 'recipe', sources: [source] }).expect(201)).body;
     await post(member, 'complete', { uploadId: recipe.uploadId }).expect(403);
     await post(member, 'complete', { uploadId: receipt.uploadId }).expect(202);
@@ -91,6 +94,10 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     await db.update(receipts).set({ uploadedBy: otherUploaderId }).where(eq(receipts.id, receipt.receiptId));
     for (const app of apps) {
       const api = request(app.app.getHttpServer());
+      await api.get('/api/v1/receipts?search=SECOND-PAGE').set(headers).expect(200).expect(({ body }) => {
+        assert.deepEqual(body.receipts.map((row: { id: string }) => row.id), [receipt.receiptId]);
+        assert.equal('storagePath' in body.receipts[0], false);
+      });
       await api.get(`/api/v1/receipts/${receipt.receiptId}`).set(headers).expect(200).expect(({ body }) => {
         assert.equal(body.receipt.uploadedBy, otherUploaderId);
         assert.equal(body.receipt.sources[0].storagePath, receipt.sources[0].storagePath);
@@ -102,7 +109,13 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
     assert.equal(recipeRow?.status, 'pending');
     const recipePath = `/api/v1/recipes/${recipe.recipeId}`;
     const adminCatalog = request(catalogApps[1]!.app.getHttpServer());
-    await adminCatalog.post(`${recipePath}/verify`).set(headers).send({}).expect(409);
+    const recipeMutationHeaders = async () => {
+      const snapshot = await adminCatalog.get(recipePath).set({ ...headers, 'x-sync-snapshot': 'true' }).expect(200);
+      const base = Number(snapshot.body.syncVersion);
+      return { ...headers, 'x-sync-id': randomUUID(), 'x-sync-version': String(base + 1), 'x-sync-base-version': String(base) };
+    };
+    const pendingHeaders = await recipeMutationHeaders();
+    await adminCatalog.post(`${recipePath}/verify`).set(pendingHeaders).send({}).expect(409);
     const worker: WorkerDeps = {
       db,
       getObjectBytes: async () => new Uint8Array(source.byteSize),
@@ -163,14 +176,16 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
         assert.equal(body.recipe.sources[0].storagePath, recipe.sources[0].storagePath);
       });
     }
-    await adminCatalog.patch(recipePath).set(headers).send({ name: 'Reviewed focaccia' }).expect(200);
-    await adminCatalog.post(`${recipePath}/verify`).set(headers).send({}).expect(200).expect(({ body }) => {
+    const editHeaders = await recipeMutationHeaders();
+    await adminCatalog.patch(recipePath).set(editHeaders).send({ name: 'Reviewed focaccia' }).expect(200);
+    const verifyHeaders = await recipeMutationHeaders();
+    await adminCatalog.post(`${recipePath}/verify`).set(verifyHeaders).send({}).expect(200).expect(({ body }) => {
       assert.equal(body.recipe.status, 'verified');
       assert.equal(body.recipe.name, 'Reviewed focaccia');
     });
 
     const [foreignReceipt] = await db.insert(receipts).values({
-      shopId: otherShopId, storagePath: `${otherShopId}/receipts/foreign.jpg`,
+      shopId: otherShopId,
     }).returning();
     const unboundPath = `${SHOP_ID}/receipts/unbound.jpg`;
     const [unbound] = await db.insert(mediaUploads).values({
@@ -219,7 +234,10 @@ test('completion verifies every source then enqueues one ordered document', asyn
   const result = await completeDocument(h.deps, { body: { uploadId: UPLOAD }, shopId: SHOP, role: 'owner' });
   assert.equal(result.receiptId, 'receipt-id');
   assert.equal(h.enqueued.length, 1);
-  assert.deepEqual(h.enqueued[0]?.sources, sources);
+  assert.deepEqual(h.enqueued[0], {
+    uploadId: UPLOAD, shopId: SHOP, kind: 'receipt', uploadedBy: USER,
+    quotaLeaseToken: LEASE, traceId: undefined,
+  });
   assert.equal(h.db.onlyCallTo('update', 'mediaUploads').inTransaction, true);
 });
 
@@ -318,7 +336,7 @@ test('multi-image/PDF input preserves source order and PDF bytes', async () => {
   const requested: string[] = [];
   const input = await loadDocumentInput({ getObjectBytes: async (path) => {
     requested.push(path); return new Uint8Array([sources.findIndex((source) => source.storagePath === path), 1]);
-  } } as WorkerDeps, { shopId: SHOP, sources } as MediaJobData);
+  } }, { shopId: SHOP, sources });
   assert.deepEqual(requested, sources.map((source) => source.storagePath));
   assert.deepEqual(input.sources?.map((source) => source.mimeType), sources.map((source) => source.contentType));
   const parts = documentParts(input);
@@ -331,45 +349,54 @@ test('a missing source stops the worker before any partial extraction', async ()
   await assert.rejects(loadDocumentInput({ getObjectBytes: async (path) => {
     if (path === sources[1]!.storagePath) throw new Error('Missing');
     return new Uint8Array([0, 1]);
-  } } as WorkerDeps, { shopId: SHOP, sources } as MediaJobData), /Missing/);
+  } }, { shopId: SHOP, sources }), /Missing/);
 });
 
 test('durably processed group skips all worker effects after queue redelivery', async () => {
   const h = harness(upload({ processedAt: new Date(), queuedAt: new Date() }));
-  const data = { uploadId: UPLOAD, shopId: SHOP, uploadedBy: USER, kind: 'receipt' } as MediaJobData;
-  await runJob(data, { id: 'duplicate' } as Job<MediaJobData>, { db: h.deps.db } as WorkerDeps);
+  await runJob(receiptJob, { id: 'duplicate' } as Job<MediaJobData>, { db: h.deps.db } as WorkerDeps);
   assert.deepEqual(h.db.callSequence(), ['select:mediaUploads']);
 });
 
-test('legacy single input retains the previous one-part vision contract', () => {
-  assert.deepEqual(documentParts({ mimeType: 'image/png', data: 'AA==' }), [{ inlineData: { mimeType: 'image/png', data: 'AA==' } }]);
+test('a one-source group sends one inline part to Gemini', async () => {
+  const source = sources[0]!;
+  const input = await loadDocumentInput({
+    getObjectBytes: async () => new Uint8Array([0, 1]),
+  }, { shopId: SHOP, sources: [source] });
+  assert.deepEqual(documentParts(input), [{ inlineData: { mimeType: source.contentType, data: 'AAE=' } }]);
 });
 
 test('a failed stable queue job is restarted rather than acknowledged without work', async () => {
   let retries = 0;
   let additions = 0;
   const result = await enqueueMediaJobOn({
-    getJob: async () => ({ id: `upload-${UPLOAD}`, getState: async () => 'failed', retry: async () => { retries++; } }),
+    getJob: async () => ({ id: mediaJobId(UPLOAD, LEASE), getState: async () => 'failed', retry: async () => { retries++; } }),
     add: async () => { additions++; throw new Error('Must reuse the existing job'); },
-  } as never, { uploadId: UPLOAD, kind: 'receipt' } as MediaJobData);
-  assert.equal(result.jobId, `upload-${UPLOAD}`);
+  } as never, receiptJob);
+  assert.equal(result.jobId, mediaJobId(UPLOAD, LEASE));
   assert.equal(retries, 1);
   assert.equal(additions, 0);
 });
 
 test('an active stable queue job is not duplicated or restarted', async () => {
   const result = await enqueueMediaJobOn({
-    getJob: async () => ({ id: `upload-${UPLOAD}`, getState: async () => 'active', retry: async () => { throw new Error('Already running'); } }),
+    getJob: async () => ({ id: mediaJobId(UPLOAD, LEASE), getState: async () => 'active', retry: async () => { throw new Error('Already running'); } }),
     add: async () => { throw new Error('Must reuse the existing job'); },
-  } as never, { uploadId: UPLOAD, kind: 'receipt' } as MediaJobData);
-  assert.equal(result.jobId, `upload-${UPLOAD}`);
+  } as never, receiptJob);
+  assert.equal(result.jobId, mediaJobId(UPLOAD, LEASE));
 });
 
-test('ungrouped jobs are rejected before queue, database, or extraction effects', async () => {
-  const data = { kind: 'receipt', shopId: SHOP } as MediaJobData;
+test('jobs missing a group ID or reservation are rejected before queue or database effects', async () => {
   const forbidden = async () => { throw new Error('Queue must not be touched'); };
-  await assert.rejects(enqueueMediaJobOn({ getJob: forbidden, add: forbidden } as never, data), /Grouped uploadId is required/);
   const db = new FakeDb();
-  await assert.rejects(runJob(data, { id: 'legacy' } as Job<MediaJobData>, { db } as unknown as WorkerDeps), /Legacy upload jobs are no longer supported/);
+  for (const data of [
+    { ...receiptJob, uploadId: undefined },
+    { ...receiptJob, quotaLeaseToken: undefined },
+  ]) {
+    await assert.rejects(enqueueMediaJobOn({ getJob: forbidden, add: forbidden } as never, data as unknown as MediaJobData),
+      /Media jobs require an upload ID and quota reservation/);
+    await assert.rejects(runJob(data, { id: 'malformed', updateProgress: async () => {} }, { db } as unknown as WorkerDeps),
+      { name: 'UnrecoverableError', message: /quota reservation/ });
+  }
   assert.equal(db.calls.length, 0);
 });

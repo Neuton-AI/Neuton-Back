@@ -23,25 +23,11 @@ The sandbox default payment link is still `https://localhost:4492/checkout`. Pad
 
 ## Staging rollback
 
-The checkout switch controls new purchases. Quota enforcement uses the shop's effective tier.
+Quota enforcement is active from the first request and uses the shop's effective tier. New shops start on Free. The checkout switch controls whether shops can start new purchases.
 
 1. Keep the webhook secrets and the environment API key in place so signed events and existing entitlements continue.
 2. Set `BILLING_CHECKOUT_ENABLED=false` and restart the API. Checkout and the plan list stop offering Solo and Team. Portal, upgrades for an existing subscription, and webhook intake stay available.
-3. Preserve `billing_rollout`, `shop_billing`, `document_usage`, and Paddle customer rows during rollback.
-
-Activation rehearsal on disposable PostgreSQL ran the cutoff twice, kept an over-limit shop's recipes, left an in-flight receipt unmetered, applied a missed Solo subscription while purchases were off, and turned the purchase switch back on only for that test process.
-
-The worker requires a reservation for recipe and receipt extraction. For an unfinished upload queued before quota enforcement, repeat completion to obtain a reservation under the shop's current plan and dispatch the job with that reservation.
-
-Record the cutoff in a staging database with:
-
-```powershell
-$env:BILLING_ACTIVATION_CONFIRM = '1'
-$env:BILLING_ACTIVATION_CUTOFF = '2026-12-01T00:00:00Z'
-npx tsx scripts/activate-billing.ts
-```
-
-The command refuses to run when `PADDLE_CHECKOUT_ENVIRONMENT=live`. A second run keeps the first cutoff.
+3. Preserve `shop_billing`, `document_usage`, and Paddle customer rows during rollback.
 
 ## First live purchase
 

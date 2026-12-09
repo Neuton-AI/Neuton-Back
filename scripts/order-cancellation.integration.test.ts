@@ -47,6 +47,7 @@ test('cancellation syncs both outcomes, rejects stale decisions, and replays a d
   try {
     await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
     await database.insert(schema.shops).values(shop);
+    await database.insert(schema.shopMembers).values({ shopId, userId, role: 'member' });
     await database.insert(schema.recipes).values({ id: recipe, shopId, name: 'Cake', isActive: false });
     await database.insert(schema.orders).values([deleted, retained, paid, edited, delivered, racing, racingDelivery].map((id, i) => ({
       id, shopId, orderNumber: i + 1, customerName: 'Saved customer', totalAmount: '200.00', profitSnapshot: '200.00',
@@ -81,12 +82,10 @@ test('cancellation syncs both outcomes, rejects stale decisions, and replays a d
     assert.equal(remote.json().syncVersion, retainedBase + 100);
     assert.equal(remote.json().order.items[0].name, 'Saved cake');
     assert.equal(remote.json().order.stockAdded[0].quantityAdded, 2);
-    const sync = await member.inject({ method: 'POST', url: '/api/v1/sync/check', headers, payload: { documents: [
-      { id: deleted, kind: 'order', updatedAt: deletedBase }, { id: retained, kind: 'order', updatedAt: retainedBase },
-    ] } });
+    const sync = await member.inject({ method: 'POST', url: '/api/v1/sync/changes', headers, payload: {} });
     assert.equal(sync.statusCode, 200);
-    assert.ok(sync.json().toPull.some((row: { id: string; deleted: boolean }) => row.id === deleted && row.deleted));
-    assert.ok(sync.json().toPull.some((row: { id: string; deleted: boolean }) => row.id === retained && !row.deleted));
+    assert.ok(sync.json().documents.some((row: { id: string; deleted: boolean }) => row.id === deleted && row.deleted));
+    assert.ok(sync.json().documents.some((row: { id: string; deleted: boolean }) => row.id === retained && !row.deleted));
 
     const paidBase = await version(paid);
     assert.equal((await mutate(paid, '/payments', paidBase, payment)).statusCode, 200);
@@ -101,7 +100,7 @@ test('cancellation syncs both outcomes, rejects stale decisions, and replays a d
     assert.equal((await mutate(delivered, '/verify', deliveredBase, {})).statusCode, 200);
     assert.equal((await mutate(delivered, '/cancel', deliveredBase, nothingMade)).statusCode, 409);
     assert.equal((await mutate(delivered, '/cancel', await version(delivered), nothingMade)).statusCode, 409);
-    assert.equal((await app.inject({ method: 'DELETE', url: url(delivered), headers })).statusCode, 409);
+    assert.equal((await app.inject({ method: 'DELETE', url: url(delivered), headers })).statusCode, 404);
     assert.equal((await snapshot(delivered)).json().order.status, 'delivered');
 
     const racingBase = await version(racing);

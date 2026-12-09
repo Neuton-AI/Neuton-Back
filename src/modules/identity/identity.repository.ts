@@ -23,7 +23,7 @@ export class DrizzleIdentityRepository extends IdentityRepository {
       id: shops.id, name: shops.name, slug: shops.slug, currency: shops.currency, timezone: shops.timezone,
       countryCode: shops.countryCode,
       storeAddress: shops.storeAddress, targetProfitMargin: shops.targetProfitMargin, hourlyLaborCost: shops.hourlyLaborCost,
-      deliveryBaseFee: shops.deliveryBaseFee, deliveryRatePerKm: shops.deliveryRatePerKm,
+      deliveryBaseFee: shops.deliveryBaseFee,
     }).from(shops).where(eq(shops.id, shopId)).limit(1);
     return shop ?? null;
   }

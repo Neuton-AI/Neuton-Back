@@ -38,7 +38,6 @@ export interface RecipeDto extends RecipeCostingInput {
   steps: { stepNumber: number; instruction: string }[];
   isActive: boolean;
   status: string;
-  storagePath: string | null;
   errorMessage: string | null;
   createdAt: string;
   updatedAt: string;
@@ -100,7 +99,7 @@ export const recipeIngredientSchema = z
     inventoryItemId: z.string().uuid().nullable().optional(),
     generalPriceId: z.string().uuid().nullable().optional(),
     rawName: htmlFree(z.string().trim().min(1).max(160)),
-    rawMaterialName: htmlFree(z.string().trim().min(1).max(160)).optional(),
+    rawMaterialName: htmlFree(z.string().trim().min(1).max(160)),
     quantity: z.coerce.number().positive(),
     rawSrcUnit: htmlFree(z.string().trim().min(1).max(24)),
     baseUnit: z.enum(['g', 'ml', 'each']).nullable().optional(),

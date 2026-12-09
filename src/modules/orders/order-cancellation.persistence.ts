@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { finishedStock, orderItems, orderPayments, orders, recipes } from '../../db/schema/index.js';
 import { recordAudit } from '../../lib/audit.js';
 import { badRequest, conflict, notFound } from '../../lib/errors.js';
@@ -11,7 +11,7 @@ export async function cancelProcessingOrder(
   decision: CancellationDecision,
 ): Promise<'cancelled' | 'deleted'> {
   const { shopId, orderId } = actor;
-  const orderScope = and(eq(orders.id, orderId), eq(orders.shopId, shopId), isNull(orders.deletedAt));
+  const orderScope = and(eq(orders.id, orderId), eq(orders.shopId, shopId));
   const [order] = await tx.select({ status: orders.status }).from(orders).where(orderScope).for('update');
   if (!order) throw notFound('Order not found');
   if (order.status !== 'processing') throw conflict('Only Processing orders can be canceled.');

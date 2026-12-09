@@ -9,6 +9,14 @@ const files = readdirSync(migrationsDir)
   .filter((file) => file.endsWith('.sql'))
   .sort();
 
+const journal: { entries: { tag: string }[] } = JSON.parse(
+  readFileSync(join(migrationsDir, 'meta', '_journal.json'), 'utf8'),
+);
+const journalFiles = journal.entries.map(({ tag }) => `${tag}.sql`);
+if (!files.length || journalFiles[0] !== files[0] || journalFiles.some((file) => !files.includes(file))) {
+  throw new Error('Drizzle journal must start with the SQL baseline and reference existing migrations');
+}
+
 let failures = 0;
 
 await loadModule();

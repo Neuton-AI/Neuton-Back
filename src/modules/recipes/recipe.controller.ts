@@ -1,4 +1,4 @@
-import { Req, Res, Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Req, Res, Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ShopGuard } from '../identity/shop.guard.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
@@ -18,7 +18,8 @@ export class RecipeController {
     @Inject(SyncService) private readonly sync: SyncService,
   ) {}
 
-  @Delete('recipes/:id')
+  @Post('recipes/:id/archive')
+  @HttpCode(200)
   async archiveRecipe(
     @CurrentActor() actor: ActorContext,
     @Param() params: unknown,
@@ -31,11 +32,7 @@ export class RecipeController {
       actor,
       { ...mutation, requireExistingDocument: true },
       async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.recipeService.inTransaction(tx, afterCommit)
-            : this.recipeService;
-        return service.archiveRecipe(actor, id, mutation.mutationId !== undefined);
+        return this.recipeService.inTransaction(tx, afterCommit).archiveRecipe(actor, id);
       },
     );
     return sendMutation(response, result);
@@ -92,15 +89,12 @@ export class RecipeController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const id = recipeIdSchema.parse(params).id;
+    const input = recipePatchSchema.parse(body);
     const result = await this.sync.mutate(
       actor,
       syncMutation(request, 'recipe', id, 'recipes.edit'),
       async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.recipeService.inTransaction(tx, afterCommit)
-            : this.recipeService;
-        return service.editRecipe(actor, id, recipePatchSchema.parse(body));
+        return this.recipeService.inTransaction(tx, afterCommit).editRecipe(actor, id, input);
       },
     );
     return sendMutation(response, result);
@@ -122,11 +116,7 @@ export class RecipeController {
       actor,
       syncMutation(request, 'recipe', id, 'recipes.verify'),
       async (tx, afterCommit) => {
-        const service =
-          tx && afterCommit
-            ? this.recipeService.inTransaction(tx, afterCommit)
-            : this.recipeService;
-        return service.verifyRecipe(actor, id, input);
+        return this.recipeService.inTransaction(tx, afterCommit).verifyRecipe(actor, id, input);
       },
     );
     return sendMutation(response, result);

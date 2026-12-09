@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Job, Worker, UnrecoverableError } from 'bullmq';
+import { z } from 'zod';
 import { db, sql as sqlClient } from './db/client.js';
 import {
   createRedisConnection,
@@ -17,6 +18,7 @@ import {
   CircuitOpenError,
 } from './lib/circuitBreaker.js';
 import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
+import { AppError } from './lib/errors.js';
 import { reportBillingSignals } from './modules/billing/billingSignals.js';
 import { deferQueuedUploadExpiry, findExpiredQueuedUploads, releaseAbandonedUploads } from './modules/billing/quota.persistence.js';
 import { configuredPaddleReaders } from './modules/billing/paddleReader.js';
@@ -50,8 +52,15 @@ function jobLogContext(data: ReceivedMediaJob, job: ProcessingJob) {
   };
 }
 
-function hasCurrentKind(data: ReceivedMediaJob): data is MediaJobData {
+const groupId = z.string().uuid();
+
+function hasCurrentKind(data: ReceivedMediaJob): data is ReceivedMediaJob & Pick<MediaJobData, 'kind'> {
   return MEDIA_KINDS.some((kind) => kind === data.kind);
+}
+
+function hasJobIdentity(data: ReceivedMediaJob): data is ReceivedMediaJob & Pick<MediaJobData, 'uploadId' | 'quotaLeaseToken'> {
+  return groupId.safeParse(data.uploadId).success && groupId.safeParse(data.shopId).success &&
+    groupId.safeParse(data.quotaLeaseToken).success;
 }
 
 /**
@@ -68,10 +77,11 @@ export async function runJob(
     throw new UnrecoverableError('Order document processing has been retired');
   }
   const jobLogger = workerLogger.child(jobLogContext(data, job));
-  if (!data.uploadId)
-    throw new UnrecoverableError('Legacy upload jobs are no longer supported');
   if (!hasCurrentKind(data)) {
     throw new UnrecoverableError(`Unsupported job kind: ${String(data.kind)}`);
+  }
+  if (!hasJobIdentity(data)) {
+    throw new UnrecoverableError('Media jobs require a valid upload ID, shop ID, and quota reservation');
   }
   jobLogger.info('job started');
 
@@ -102,13 +112,14 @@ export async function runJob(
     geminiCircuitBreaker.recordSuccess();
   } catch (error) {
     // Record failure for circuit breaker (but not for permanent errors or circuit open)
-    if (!(error instanceof CircuitOpenError) && !isPermanentError(error)) {
+    const permanent = isPermanentError(error) || (error instanceof AppError && error.statusCode < 500);
+    if (!(error instanceof CircuitOpenError) && !permanent) {
       geminiCircuitBreaker.recordFailure();
     }
 
     // Billing/auth/malformed-payload errors will not resolve on retry, so
     // drop them straight to failed instead of spending the backoff schedule.
-    if (isPermanentError(error)) {
+    if (permanent) {
       await recordTerminalFailure(deps, data, error);
       throw new UnrecoverableError(publicFailureMessage(error));
     }
@@ -125,9 +136,10 @@ export async function runJob(
 }
 
 export async function recordFinalJobFailure(deps: WorkerDeps, job: Pick<Job<ReceivedMediaJob>, 'data' | 'getState'>, error: Error) {
-  if (!hasCurrentKind(job.data)) return;
+  const data = job.data;
+  if (!hasCurrentKind(data) || !hasJobIdentity(data)) return;
   // BullMQ emits failed during retries too. Only a job in the failed set is terminal.
-  if (job.data.uploadId && await job.getState() === 'failed') await recordTerminalFailure(deps, job.data, error);
+  if (await job.getState() === 'failed') await recordTerminalFailure(deps, data, error);
 }
 
 export async function recoverExpiredQueuedUploads(

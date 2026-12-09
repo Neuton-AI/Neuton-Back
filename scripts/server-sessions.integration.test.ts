@@ -188,7 +188,7 @@ test('version changes serialize issuance and renewal and roll back with password
     let overlapping: Promise<PromiseSettledResult<unknown>[]> | undefined;
     await sessions.transaction(async (tx) => {
       const { now } = await sessions.lockCurrent(tx, session);
-      overlapping = Promise.allSettled([competing.issue(account, now, 'stale-rehash'), competing.renew(session)]);
+      overlapping = Promise.allSettled([competing.issue(account, now), competing.renew(session)]);
       await sessions.advanceVersion(tx, session, now, 'password_change', 'new-password-hash');
     });
     const [login, renewal] = (await overlapping)!;

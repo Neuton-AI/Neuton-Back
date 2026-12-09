@@ -32,7 +32,6 @@ export function mapShop(row: Shop): ShopDto {
     targetProfitMargin: row.targetProfitMargin,
     hourlyLaborCost: row.hourlyLaborCost,
     deliveryBaseFee: row.deliveryBaseFee,
-    deliveryRatePerKm: row.deliveryRatePerKm,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

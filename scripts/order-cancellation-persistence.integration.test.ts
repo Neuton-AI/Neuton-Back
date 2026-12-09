@@ -22,7 +22,7 @@ test('cancellation keeps paid or produced orders and does not schedule object de
   const cancel = (orderId: string, madeItems: boolean, stockItems: { orderItemId: string; quantity: number }[] = []) =>
     database.transaction(tx => cancelProcessingOrder(tx, { shopId, userId, orderId }, { madeItems, stockItems }));
   try {
-    await connection`INSERT INTO shops (id, name, slug, last_order_number) VALUES (${shopId}, 'Cancellation', ${shopId}, 4)`;
+    await connection`INSERT INTO shops (country_code, id, name, slug, last_order_number) VALUES ('ES', ${shopId}, 'Cancellation', ${shopId}, 4)`;
     await connection`INSERT INTO users (id, email) VALUES (${userId}, ${`${userId}@example.test`})`;
     await database.insert(schema.orders).values(orderIds.map((id, index) => ({
       id, shopId, orderNumber: index + 1, totalAmount: '200.00', profitSnapshot: '200.00',
@@ -39,7 +39,7 @@ test('cancellation keeps paid or produced orders and does not schedule object de
     await assert.rejects(database.transaction(async tx => {
       // Force the real stock insert to fail after the cancellation update.
       await tx.insert(schema.finishedStock).values({ shopId, recipeId: recipe, sourceOrderItemId: line,
-        quantityAdded: 1, quantityRemaining: 1, unitCost: '12.34' });
+        quantityAdded: 1, quantityRemaining: 1, unitCost: '12.34', costComplete: false });
       return cancelProcessingOrder(tx, { shopId, userId, orderId: made }, {
         madeItems: true, stockItems: [{ orderItemId: line, quantity: 3 }],
       });

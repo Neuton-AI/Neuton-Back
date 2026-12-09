@@ -16,18 +16,29 @@ function database(rows = [recipe], margin = '30') {
     'select:recipes': [rows], 'select:recipeIngredients': [[{ recipeId, quantity: '1', averageUnitCost: '2' }]],
     'update:shops': [[{ lastOrderNumber: 1 }]], 'insert:orders': [[orderRow()]], 'insert:orderItems': [[]] });
 }
-test('reviewed create rejects a missing delivery date before writing the order', async () => {
-  const db = database();
-  const h = await buildNestOrdersApp('owner', db as never);
-  try {
-    const result = await request(h.app.getHttpServer()).post('/api/v1/orders').set(headers)
-      .send({ ...input, deliveryDate: undefined });
-    assert.equal(result.status, 400, result.text);
-    assert.match(result.text, /deliveryDate/);
-    assert.equal(db.calls.filter(call => call.op !== 'select').length, 0);
-    assert.equal(h.audits.length, 0);
-  } finally { await h.close(); }
-});
+for (const [field, payload] of [
+  ['deliveryDate', { ...input, deliveryDate: undefined }],
+  ['deliveryFee', { ...input, deliveryFee: undefined }],
+  ['expectedUnitPrice', { ...input, items: [{ recipeId, quantity: 1 }] }],
+  ['unitPrice', { ...input, items: [{ ...input.items[0], unitPrice: null }] }],
+  ['deliveryDistanceKm', { ...input, deliveryDistanceKm: 1 }],
+  ['status', { ...input, status: 'delivered' }],
+] as const) {
+  test(`reviewed create rejects invalid ${field} before writing the order`, async () => {
+    const db = database();
+    const h = await buildNestOrdersApp('owner', db as never);
+    try {
+      const result = await request(h.app.getHttpServer()).post('/api/v1/orders').set(headers)
+        .send(payload);
+      assert.equal(result.status, 400, result.text);
+      assert.ok(result.text.includes(field), result.text);
+      assert.equal(db.calls.filter(call => call.op !== 'select').length, 0);
+      assert.equal(h.audits.length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+}
 test('ordinary create owns source reads and writes in one transaction and reloads shop prices', async () => {
   const db = database([recipe], '50');
   const h = await buildNestOrdersApp('owner', db as never);

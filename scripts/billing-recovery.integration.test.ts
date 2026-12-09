@@ -78,7 +78,7 @@ test('verified renewal failure keeps paid access for seven days and completed re
   const testLock = await sql.reserve();
   try {
     await testLock`select pg_advisory_lock(hashtext('test:paddle-event-inbox'))`;
-    await db.insert(shops).values({ id: shopId, name: 'Renewal recovery', slug: shopId });
+    await db.insert(shops).values({ countryCode: 'ES', id: shopId, name: 'Renewal recovery', slug: shopId });
     await db.insert(shopBilling).values({
       shopId, environment: 'sandbox', customerId, subscriptionId, providerStatus: 'active', plan: 'solo',
       paymentId: firstPaymentId, paidPlan: 'solo', paidFrom: new Date(originalPeriod.starts_at),

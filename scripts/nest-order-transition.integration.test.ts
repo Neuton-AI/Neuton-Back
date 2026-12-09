@@ -30,10 +30,10 @@ test('Member can create and edit an order while fulfillment requires a separate 
   try {
     await database.insert(users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
     await database.insert(shops).values(shop);
-    await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Bread', status: 'verified' });
+    await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Bread', status: 'verified', prepTimeMinutes: 48 });
     const created = await member.inject({ method: 'POST', url: '/api/v1/orders', headers, payload: {
-      customerName: 'Dana', destinationAddress: 'Market Street', status: 'delivered', refundDue: '80.00',
-      deliveryFee: '0.00', items: [{ recipeId, quantity: 1, unitPrice: 20 }],
+      customerName: 'Dana', destinationAddress: 'Market Street', orderDate: '2026-11-20T12:00:00Z',
+      deliveryDate: '2026-11-20', deliveryFee: '0.00', items: [{ recipeId, quantity: 1, expectedUnitPrice: '20.00' }],
     } });
     assert.equal(created.statusCode, 201, created.body);
     assert.equal(created.json().order.status, 'processing');
@@ -65,7 +65,6 @@ test('Member can create and edit an order while fulfillment requires a separate 
     assert.equal((await command(member, '/verify', base)).statusCode, 403);
     assert.equal((await command(member, '/undo-delivery', base, undo)).statusCode, 403);
     assert.equal((await command(member, '/cancel', base, cancel)).statusCode, 403);
-    assert.equal((await member.inject({ method: 'DELETE', url, headers })).statusCode, 403);
     assert.deepEqual(await snapshot(), beforeDenials);
     assert.deepEqual(await database.select().from(schema.finishedStock).where(eq(schema.finishedStock.shopId, shopId)), []);
     const receipts = await database.select().from(schema.documentMutations).where(eq(schema.documentMutations.shopId, shopId));
@@ -81,8 +80,7 @@ test('Member can create and edit an order while fulfillment requires a separate 
     assert.equal((await command(member, '', base + 100, edit)).statusCode, 409);
     const reopened = await command(admin, '/undo-delivery', base + 100, undo);
     assert.equal(reopened.statusCode, 200, reopened.body);
-    assert.equal((await member.inject({ method: 'DELETE', url, headers })).statusCode, 403);
-    assert.equal((await admin.inject({ method: 'DELETE', url, headers })).statusCode, 409);
+    assert.equal((await admin.inject({ method: 'DELETE', url, headers })).statusCode, 404);
     const canceled = await command(admin, '/cancel', reopened.json().syncVersion, cancel);
     assert.equal(canceled.statusCode, 200, canceled.body);
     assert.equal(canceled.json().order.status, 'cancelled');
@@ -111,8 +109,8 @@ test('undo delivery is scoped, versioned, audited, and replayable', {
   const member = await buildSyncApplication(database, shop, userId, 'member');
   try {
     await database.insert(users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'unused-fixture-hash' });
-    await database.insert(shops).values({ id: shopId, name: shop.name, slug: shopId });
-    await database.insert(shops).values({ id: otherShopId, name: 'Other shop', slug: otherShopId });
+    await database.insert(shops).values({ countryCode: 'ES', id: shopId, name: shop.name, slug: shopId });
+    await database.insert(shops).values({ countryCode: 'ES', id: otherShopId, name: 'Other shop', slug: otherShopId });
     await database.insert(orders).values({ id: otherOrderId, shopId: otherShopId, orderNumber: 1, status: 'delivered', profitSnapshot: '0.00' });
     const [before] = await database.insert(orders).values({
       id: orderId, shopId, orderNumber: 1, status: 'delivered',
@@ -199,6 +197,8 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
   try {
     // These temporary tables are connection-local and never touch real tables.
     await connection`CREATE TEMP TABLE orders (LIKE public.orders INCLUDING DEFAULTS)`;
+    const service = app.app.get(OrdersService);
+    const actor = actorFor();
     for (const competitor of ['cancelled', 'delivered', 'deleted'] as const) {
       await connection`DELETE FROM orders`;
       await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
@@ -208,33 +208,30 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
           select: (...args: Parameters<typeof database.select>) => pauseAfterSelect(database.select(...args), selected, resume),
           update: database.update.bind(database),
         } as unknown as Database });
-      const verifying = request(app.app.getHttpServer()).post(`/api/v1/orders/${ORDER_ID}/verify`).set({ cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID });
-      // Supertest starts the request when its promise is consumed.
-      const result = Promise.resolve(verifying);
-      await selected.promise;
+      const result = service.verify(actor, ORDER_ID);
+      await Promise.race([
+        selected.promise,
+        result.then(() => { throw new Error('Verification ended before its read barrier'); }),
+      ]);
       if (competitor === 'cancelled') {
-        await connection`UPDATE orders SET status = 'cancelled' WHERE id = ${ORDER_ID}`;
+        await connection`UPDATE orders SET status = 'cancelled', cancellation_made_items = false, cancelled_at = now() WHERE id = ${ORDER_ID}`;
       } else if (competitor === 'delivered') {
         await connection`UPDATE orders SET status = 'delivered' WHERE id = ${ORDER_ID}`;
       } else {
-        await connection`UPDATE orders SET deleted_at = now() WHERE id = ${ORDER_ID}`;
+        await connection`DELETE FROM orders WHERE id = ${ORDER_ID}`;
       }
       resume.resolve();
-      const response = await result;
-      assert.equal(response.status, 409, `${competitor} must win over the stale verification`);
-      assert.equal(response.body.error.code, 'CONFLICT');
+      await assert.rejects(result, { statusCode: 409, code: 'CONFLICT' },
+        `${competitor} must win over the stale verification`);
       const [stored] = await database.select().from(orders);
-      assert.equal(stored?.status, competitor === 'deleted' ? 'processing' : competitor);
-      assert.equal(stored?.deletedAt !== null, competitor === 'deleted');
+      assert.equal(stored?.status, competitor === 'deleted' ? undefined : competitor);
     }
 
     // Transaction-bound services queue audit/log effects for the owner of the outer commit.
     await connection`DELETE FROM orders`;
     await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
-    const service = app.app.get(OrdersService);
     const effects: (() => Promise<void>)[] = [];
     const auditCount = app.audits.length;
-    const actor = actorFor();
     const successLogs: unknown[] = [];
     actor.log = { ...actor.log, info: (...args: unknown[]) => { successLogs.push(args); } };
     await assert.rejects(database.transaction(async (tx) => {

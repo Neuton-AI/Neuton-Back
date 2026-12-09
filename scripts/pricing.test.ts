@@ -183,8 +183,8 @@ test('stock check: in stock, short, and batch ceiling', () => {
 test('order totals: profit is billed minus delivery minus production cost', () => {
   const totals = calculateOrderTotals({
     items: [
-      { quantity: 10, unitCost: 2, unitPrice: 5 },
-      { quantity: 5, unitCost: 4, unitPrice: 9 },
+      { quantity: 10, unitCost: 2, unitPrice: 5, costComplete: true },
+      { quantity: 5, unitCost: 4, unitPrice: 9, costComplete: true },
     ],
     deliveryFee: 7.5,
   });

@@ -1,10 +1,10 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
+import { foreignKey, check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 import { users } from './identity.js';
 
 export const userSessions = pgTable('user_sessions', {
   id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull(),
   secretDigest: varchar('secret_digest', { length: 64 }).notNull(),
   securityVersion: integer('security_version').notNull(),
   signInMethod: text('sign_in_method', { enum: ['password', 'google'] }).notNull().default('password'),
@@ -16,6 +16,9 @@ export const userSessions = pgTable('user_sessions', {
   revocationReason: varchar('revocation_reason', { length: 40 }),
   deviceLabel: varchar('device_label', { length: 120 }),
 }, (t) => ({
+  userForeignKey: foreignKey({
+    name: 'user_sessions_user_id_fkey', columns: [t.userId], foreignColumns: [users.id],
+  }).onDelete('cascade'),
   digestUnique: uniqueIndex('user_sessions_secret_digest_unique').on(t.secretDigest),
   ownerIdx: index('user_sessions_user_id_idx').on(t.userId),
   signInMethodCheck: check('user_sessions_sign_in_method_check', sql`${t.signInMethod} IN ('password', 'google')`),

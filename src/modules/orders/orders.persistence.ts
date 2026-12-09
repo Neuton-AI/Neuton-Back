@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
-import { orders, orderItems, orderItemRecipeName, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
+import { orders, orderItems, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
 import type { Order } from '../../db/schema/orders.js';
+import { priceAvailableToShop } from '../../lib/catalogLinks.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
-import { orderProfitCorrection } from '../../lib/orderProfit.js';
 import { money, quantity as qty } from '../../lib/money.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import { conflict, notFound } from '../../lib/errors.js';
@@ -21,14 +21,12 @@ export function mapOrder(order: Order): OrderDto {
     orderDate: order.orderDate.toISOString(),
     deliveryDate: order.deliveryDate ?? null,
     destinationAddress: order.destinationAddress,
-    deliveryDistanceKm: order.deliveryDistanceKm,
     deliveryFee: order.deliveryFee,
     appliedProfitMargin: order.appliedProfitMargin,
     totalCost: order.totalCost,
     totalAmount: order.totalAmount,
     status: order.status,
     createdAt: order.createdAt.toISOString(),
-    deletedAt: order.deletedAt?.toISOString() ?? null,
   };
 }
 @Injectable()
@@ -59,13 +57,14 @@ export class OrdersPersistence {
         averageUnitCost: recipeIngredientUnitCost,
       })
       .from(recipeIngredients)
+      .innerJoin(shops, eq(shops.id, recipeIngredients.shopId))
       .leftJoin(inventoryItems, and(eq(inventoryItems.id, recipeIngredients.inventoryItemId), eq(inventoryItems.shopId, shopId)))
-      .leftJoin(generalPrices, eq(generalPrices.id, recipeIngredients.generalPriceId))
+      .leftJoin(generalPrices, and(eq(generalPrices.id, recipeIngredients.generalPriceId), priceAvailableToShop()))
       .where(and(eq(recipeIngredients.shopId, shopId), inArray(recipeIngredients.recipeId, recipeIds)));
     return { recipeRows, ingredientRows };
   }
   async list(shopId: string, query: ListOrdersInput) {
-    const conditions = [eq(orders.shopId, shopId), isNull(orders.deletedAt)];
+    const conditions = [eq(orders.shopId, shopId)];
     if (query.from)
       conditions.push(sql`${orders.orderDate} >= ${query.from}`);
     if (query.to)
@@ -76,7 +75,7 @@ export class OrdersPersistence {
     if (query.status)
       conditions.push(eq(orders.status, query.status));
     const rows = await this.database
-      .select({ ...getTableColumns(orders), profitCorrection: orderProfitCorrection })
+      .select()
       .from(orders)
       .where(and(...conditions))
       // Secondary key is the invoice number (N-105): it is issued in creation
@@ -92,8 +91,8 @@ export class OrdersPersistence {
     return { rows, total: totalRows[0]?.count ?? 0 };
   }
   async find(shopId: string, id: string) {
-    const [order] = await this.database.select({ ...getTableColumns(orders), profitCorrection: orderProfitCorrection }).from(orders)
-      .where(and(eq(orders.id, id), eq(orders.shopId, shopId), isNull(orders.deletedAt))).limit(1);
+    const [order] = await this.database.select().from(orders)
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId))).limit(1);
     if (!order)
       throw notFound('Order not found');
     return order;
@@ -101,7 +100,7 @@ export class OrdersPersistence {
   async paymentHistory(shopId: string, ids: string[]) {
     if (!ids.length) return new Map<string, (typeof orderPayments.$inferSelect)[]>();
     const rows = await this.database.select(getTableColumns(orderPayments)).from(orderPayments)
-      .innerJoin(orders, and(eq(orders.id, orderPayments.orderId), eq(orders.shopId, shopId), isNull(orders.deletedAt)))
+      .innerJoin(orders, and(eq(orders.id, orderPayments.orderId), eq(orders.shopId, shopId)))
       .where(inArray(orderPayments.orderId, ids))
       .orderBy(asc(orderPayments.occurredAt), asc(orderPayments.recordedAt), asc(orderPayments.id));
     const history = new Map<string, typeof rows>();
@@ -117,17 +116,13 @@ export class OrdersPersistence {
       .select({
         id: orderItems.id,
         recipeId: orderItems.recipeId,
-        // Snapshot first: renaming a recipe must not rewrite orders that
-        // already went out, and a recipe with no row left must not take its
-        // lines down with it.
-        name: orderItemRecipeName,
+        name: orderItems.recipeName,
         quantity: orderItems.quantity,
         costComplete: orderItems.costComplete,
         unitCost: orderItems.unitCost,
         unitPrice: orderItems.unitPrice,
       })
       .from(orderItems)
-      .leftJoin(recipes, and(eq(recipes.id, orderItems.recipeId), eq(recipes.shopId, shopId)))
       .where(and(eq(orderItems.orderId, id), eq(orderItems.shopId, shopId)))
       .orderBy(asc(orderItems.id));
   }
@@ -157,11 +152,10 @@ export class OrdersPersistence {
           orderNumber: counter.lastOrderNumber,
           shopId: shopId,
           userId: userId,
-          customerName: body.customerName ?? null,
+          customerName: body.customerName,
           orderDate: body.orderDate,
-          deliveryDate: body.deliveryDate ?? null,
-          destinationAddress: body.destinationAddress ?? null,
-          deliveryDistanceKm: '0.00',
+          deliveryDate: body.deliveryDate,
+          destinationAddress: body.destinationAddress,
           deliveryFee: money(totals.deliveryFee),
           appliedProfitMargin: priced[0]?.appliedProfitMargin !== undefined
             ? priced[0].appliedProfitMargin.toFixed(2)
@@ -212,7 +206,7 @@ export class OrdersPersistence {
       totalCost: money(totals.totalCost),
       profitSnapshot,
     }).where(and(eq(orders.id, order.id), eq(orders.shopId, order.shopId),
-      eq(orders.status, 'processing'), isNull(orders.deletedAt))).returning({ id: orders.id });
+      eq(orders.status, 'processing'))).returning({ id: orders.id });
     if (!changed.length) throw conflict('Only processing orders can be edited.');
 
     const lineScope = and(eq(orderItems.orderId, order.id), eq(orderItems.shopId, order.shopId));
@@ -243,7 +237,6 @@ export class OrdersPersistence {
         eq(orders.id, id),
         eq(orders.shopId, shopId),
         eq(orders.status, 'processing'),
-        isNull(orders.deletedAt),
       ))
       .returning();
     return updated;
@@ -251,7 +244,7 @@ export class OrdersPersistence {
   async undoDelivery(shopId: string, id: string) {
     const [updated] = await this.database.update(orders)
       .set({ status: 'processing' })
-      .where(and(eq(orders.id, id), eq(orders.shopId, shopId), eq(orders.status, 'delivered'), isNull(orders.deletedAt)))
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId), eq(orders.status, 'delivered')))
       .returning({ id: orders.id });
     if (!updated) throw conflict('Only a Delivered order can have its delivery undone.');
   }

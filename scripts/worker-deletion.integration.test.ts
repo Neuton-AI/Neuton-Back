@@ -92,7 +92,7 @@ test(
       create table ${namespace}.shops(id uuid primary key);
       alter table ${namespace}.receipts add foreign key(shop_id) references ${namespace}.shops(id) on delete cascade;`);
       await connection`insert into shops(id) values(${shopId})`;
-      await connection`insert into receipts(id,shop_id,storage_path,status) values(${receiptId},${shopId},${storagePath},'pending')`;
+      await connection`insert into receipts(id,shop_id,status) values(${receiptId},${shopId},'pending')`;
       const sources = [
         {
           sourceId: randomUUID(),
@@ -119,12 +119,10 @@ test(
       });
       const data: MediaJobData = {
         uploadId,
+        quotaLeaseToken: randomUUID(),
         shopId,
         uploadedBy: null,
         kind: 'receipt',
-        storagePath,
-        contentType: 'image/jpeg',
-        originalFilename: 'page.jpg',
       };
       let extracted = 0;
       const working = runJob(

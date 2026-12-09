@@ -8,7 +8,7 @@ import * as schema from '../src/db/schema/index.js';
 import { TEST_SHOP } from './support/nestOrdersApp.js';
 import { buildSyncApplication } from './support/syncApp.js';
 
-test('order list, detail, and sync snapshots agree on payment state and preserve legacy history', {
+test('order list, detail, and sync snapshots agree on payment state and handle an empty ledger', {
   skip: skipWithoutDisposableDatabase,
   timeout: 20000,
 }, async () => {
@@ -22,16 +22,16 @@ test('order list, detail, and sync snapshots agree on payment state and preserve
   const owner = await buildSyncApplication(database, shop, randomUUID(), 'owner');
   const paid = randomUUID();
   const cancelled = randomUUID();
-  const legacy = randomUUID();
+  const noPayments = randomUUID();
   const zero = randomUUID();
   const foreign = randomUUID();
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   try {
-    await connection`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Payment reads', ${shopId}), (${otherShopId}, 'Other shop', ${otherShopId})`;
-    await connection`INSERT INTO orders (id, shop_id, order_number, total_amount, status, profit_snapshot) VALUES
-      (${paid}, ${shopId}, 1, 200, 'processing', 110), (${cancelled}, ${shopId}, 2, 200, 'cancelled', 200),
-      (${legacy}, ${shopId}, 3, 21.15, 'delivered', 21.15), (${zero}, ${shopId}, 4, 0, 'processing', 0),
-      (${foreign}, ${otherShopId}, 1, 90, 'delivered', 90)`;
+    await connection`INSERT INTO shops (country_code, id, name, slug) VALUES ('ES', ${shopId}, 'Payment reads', ${shopId}), ('ES', ${otherShopId}, 'Other shop', ${otherShopId})`;
+    await connection`INSERT INTO orders (id, shop_id, order_number, total_amount, status, profit_snapshot, cancellation_made_items, cancelled_at) VALUES
+      (${paid}, ${shopId}, 1, 200, 'processing', 110, NULL, NULL), (${cancelled}, ${shopId}, 2, 200, 'cancelled', 200, false, now()),
+      (${noPayments}, ${shopId}, 3, 21.15, 'delivered', 21.15, NULL, NULL), (${zero}, ${shopId}, 4, 0, 'processing', 0, NULL, NULL),
+      (${foreign}, ${otherShopId}, 1, 90, 'delivered', 90, NULL, NULL)`;
     await connection`INSERT INTO order_payments (order_id, kind, amount, occurred_at) VALUES
       (${paid}, 'payment', 150, '2026-11-22T12:00:00Z'), (${paid}, 'deposit', 50, '2026-11-21T12:00:00Z'),
       (${cancelled}, 'deposit', 10.01, '2026-11-21T12:00:00Z'), (${foreign}, 'payment', 90, '2026-11-22T12:00:00Z')`;
@@ -72,7 +72,7 @@ test('order list, detail, and sync snapshots agree on payment state and preserve
     const list = await app.inject({ method: 'GET', url: '/api/v1/orders', headers });
     assert.equal(list.statusCode, 200);
     assert.equal(list.json().total, 4);
-    const expected = [[paid, 'paid'], [cancelled, 'pending_refund'], [legacy, 'unpaid'], [zero, 'paid']];
+    const expected = [[paid, 'paid'], [cancelled, 'pending_refund'], [noPayments, 'unpaid'], [zero, 'paid']];
     for (const [id, status] of expected) {
       const url = `/api/v1/orders/${id}`;
       const summaryFromList = list.json().orders.find((order: { id: string }) => order.id === id);
@@ -86,7 +86,7 @@ test('order list, detail, and sync snapshots agree on payment state and preserve
       assert.equal(snapshot.statusCode, 200);
       assert.ok(snapshot.json().syncVersion > 0);
       assert.deepEqual(snapshot.json().order, order);
-      if (id === legacy) assert.deepEqual(order.paymentHistory, []);
+      if (id === noPayments) assert.deepEqual(order.paymentHistory, []);
       if (id === paid) assert.deepEqual(order.paymentHistory.map((row: { kind: string }) => row.kind), ['deposit', 'payment']);
       if (id === cancelled) assert.equal(order.paymentSummary.refundDue, '10.01');
     }

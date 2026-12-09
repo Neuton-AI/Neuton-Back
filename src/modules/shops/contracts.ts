@@ -57,15 +57,13 @@ export interface ShopDto {
   slug: string;
   lastOrderNumber: number;
   currency: string;
-  countryCode: string | null;
+  countryCode: string;
   timezone: string;
   storeAddress: string | null;
   targetProfitMargin: string;
   hourlyLaborCost: string;
   /** Store default delivery fee; existing stored values are preserved. */
   deliveryBaseFee: string;
-  /** @deprecated Historical compatibility value, not a shop preview multiplier. */
-  deliveryRatePerKm: string;
   createdAt: string;
   updatedAt: string;
 }

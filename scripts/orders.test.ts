@@ -3,10 +3,9 @@
  * for N-107, and the sequential invoice numbers / void-instead-of-delete
  * contract for N-105.
  *
- * These drive the real `orderRoutes` over a Fastify instance whose three auth
- * guards are stubbed (`scripts/support/ordersApp.ts`). The route bodies are the
- * production ones; only the collaborators are replaced — `request.ordersDeps`
- * swaps in a `FakeDb`, so no query or network call is live.
+ * These drive the NestJS orders controller through the shared domain harness
+ * (`scripts/support/ordersApp.ts`), substituting session/shop resolution and a
+ * `FakeDb` so no database query or network call is live.
  *
  * The statements a test pins are the statements the route actually sends, so a
  * contract that lives in SQL (the counter increment, the listing's sort keys)
@@ -19,7 +18,8 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { FakeDb } from './support/fakeDb.js';
 import { buildOrdersApp, SHOP_ID, TEST_SHOP } from './support/ordersApp.js';
-import { orderItemRecipeName } from '../src/db/schema/index.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
+import { orderItems } from '../src/db/schema/index.js';
 
 const RECIPE_ID = '11111111-1111-1111-1111-111111111111';
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
@@ -33,7 +33,6 @@ const orderRow = {
   customerName: null,
   orderDate: new Date('2026-01-01T00:00:00.000Z'),
   destinationAddress: null,
-  deliveryDistanceKm: '0.00',
   deliveryFee: '0.00',
   appliedProfitMargin: null,
   totalCost: '4.00',
@@ -41,7 +40,6 @@ const orderRow = {
   profitSnapshot: '6.00',
   status: 'processing',
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
-  deletedAt: null,
 };
 
 const recipeRow = {
@@ -52,6 +50,10 @@ const recipeRow = {
   prepTimeMinutes: 30,
   yieldQuantity: '4',
   targetMarginPct: null,
+};
+const reviewedInput = {
+  orderDate: '2026-11-20T12:00:00Z', deliveryDate: '2026-11-20', deliveryFee: 0,
+  items: [{ recipeId: RECIPE_ID, quantity: 2, expectedUnitPrice: '4.71' }],
 };
 
 function recipeResponses() {
@@ -72,6 +74,10 @@ async function harness(role = 'owner', responses: Record<string, unknown[]> = {}
       const response = await testApp.app.inject({ method: 'POST', url, payload: { customerName: 'Dana', destinationAddress: 'Market Street', ...body } });
       return { status: response.statusCode, body: response.json() as any };
     },
+    async verify(headers: Record<string, string>) {
+      const response = await testApp.app.inject({ method: 'POST', url: `/api/v1/orders/${ORDER_ID}/verify`, headers });
+      return { status: response.statusCode, body: response.json() as any };
+    },
     async get(url: string) {
       const response = await testApp.app.inject({ method: 'GET', url });
       return { status: response.statusCode, body: response.json() as any };
@@ -88,7 +94,7 @@ async function harness(role = 'owner', responses: Record<string, unknown[]> = {}
   };
 }
 
-test('POST /orders always creates processing orders, even when the client sends a status', async () => {
+test('POST /orders always creates processing orders', async () => {
   const h = await harness('owner', {
     ...recipeResponses(),
     'update:shops': [[{ lastOrderNumber: 1 }]],
@@ -96,13 +102,7 @@ test('POST /orders always creates processing orders, even when the client sends 
     'insert:orderItems': [[]],
   });
   try {
-    const { status, body } = await h.post('/api/v1/orders', {
-      customerName: 'Dana',
-
-      // A stray / forged field must never promote the order to delivered.
-      status: 'delivered',
-      items: [{ recipeId: RECIPE_ID, quantity: 2 }],
-    });
+    const { status, body } = await h.post('/api/v1/orders', reviewedInput);
     assert.equal(status, 201);
     assert.equal(body.order.status, 'processing');
 
@@ -145,14 +145,15 @@ test('GET /orders rejects an unknown status with 400', async () => {
 test('POST /orders/:id/verify moves processing -> delivered for Owner and Admin', async () => {
   for (const role of ['owner', 'admin']) {
     const h = await harness(role, {
-      'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing', deletedAt: null }]],
+      'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing' }]],
       'update:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered' }]],
     });
     try {
-      const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+      const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
       assert.equal(status, 200, `role=${role} should be allowed`);
       assert.equal(body.order.status, 'delivered');
       const update = h.db.onlyCallTo('update', 'orders');
+      assert.equal(update.inTransaction, true);
       assert.deepEqual(update.set, { status: 'delivered' });
     } finally {
       await h.close();
@@ -162,10 +163,10 @@ test('POST /orders/:id/verify moves processing -> delivered for Owner and Admin'
 
 test('POST /orders/:id/verify rejects an already-delivered order with 400', async () => {
   const h = await harness('admin', {
-    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered', deletedAt: null }]],
+    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered' }]],
   });
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
     assert.equal(status, 400);
     assert.match(body.error.message, /already delivered/);
     assert.deepEqual(
@@ -180,12 +181,12 @@ test('POST /orders/:id/verify rejects an already-delivered order with 400', asyn
 
 test('POST /orders/:id/verify reports a concurrent transition as 409', async () => {
   const h = await harness('admin', {
-    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing', deletedAt: null }]],
+    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'processing' }]],
     // Cancellation or another verification wins after the initial read.
     'update:orders': [[]],
   });
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
     assert.equal(status, 409);
     assert.equal(body.error.code, 'CONFLICT');
   } finally {
@@ -205,11 +206,13 @@ test('the old order status endpoint is no longer registered', async () => {
 });
 
 test('POST /orders/:id/verify reads cross-shop access as 404', async () => {
-  const h = await harness('owner', { 'select:orders': [[]] });
+  const h = await harness('owner');
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(versionedMutationHeaders());
     assert.equal(status, 404);
     assert.equal(body.error.code, 'NOT_FOUND');
+    assert.deepEqual(h.db.callsTo('select', 'orders'), []);
+    assert.deepEqual(h.db.callsTo('update', 'orders'), []);
   } finally {
     await h.close();
   }
@@ -253,11 +256,7 @@ test('POST /orders freezes the recipe name onto every line as it is created', as
     'insert:orderItems': [[]],
   });
   try {
-    const { status } = await h.post('/api/v1/orders', {
-      customerName: 'Dana',
-
-      items: [{ recipeId: RECIPE_ID, quantity: 2 }],
-    });
+    const { status } = await h.post('/api/v1/orders', reviewedInput);
     assert.equal(status, 201);
 
     const lines = h.db.onlyCallTo('insert', 'orderItems').values as Array<Record<string, unknown>>;
@@ -272,13 +271,13 @@ test('POST /orders freezes the recipe name onto every line as it is created', as
   }
 });
 
-test('GET /orders/:id labels lines from the snapshot first, recipes only as a fallback', async () => {
+test('GET /orders/:id labels lines directly from saved names', async () => {
   const h = await harness('owner', {
     'select:orders': [
       [{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'delivered', totalAmount: '10.00', deliveryFee: '0', totalCost: '4.00' }],
     ],
     'select:orderItems': [
-      [{ id: '77777777-7777-7777-7777-777777777777', recipeId: RECIPE_ID, name: 'Focaccia', quantity: '2.000', unitCost: '6.00', unitPrice: '9.00' }],
+      [{ id: '77777777-7777-7777-7777-777777777777', recipeId: RECIPE_ID, name: 'Focaccia', quantity: '2.000', costComplete: false, unitCost: '6.00', unitPrice: '9.00' }],
     ],
   });
   try {
@@ -286,21 +285,9 @@ test('GET /orders/:id labels lines from the snapshot first, recipes only as a fa
     assert.equal(status, 200);
     assert.equal(body.order.items[0].name, 'Focaccia');
 
-    // Both halves of the snapshot contract are in the statement the route
-    // actually sends: a label that reads `recipe_name` before the live name is
-    // what keeps a renamed recipe's old orders labelled, and what keeps the
-    // lines visible once their recipe has been deleted.
     const read = h.db.onlyCallTo('select', 'orderItems');
-    assert.deepEqual(
-      read.joins,
-      ['leftJoin'],
-      'a recipe row may be missing; the line must survive it',
-    );
-    const projectedName = new PgDialect().sqlToQuery((read.fields as { name: SQL }).name).sql;
-    assert.match(
-      projectedName,
-      /coalesce\("order_items"\."recipe_name",\s*"recipes"\."name"\)/,
-    );
+    assert.deepEqual(read.joins, []);
+    assert.equal((read.fields as { name: unknown }).name, orderItems.recipeName);
   } finally {
     await h.close();
   }
@@ -316,11 +303,7 @@ test('POST /orders claims the next per-shop number inside the creation transacti
     'insert:orderItems': [[]],
   });
   try {
-    const { status, body } = await h.post('/api/v1/orders', {
-      customerName: 'Dana',
-
-      items: [{ recipeId: RECIPE_ID, quantity: 2 }],
-    });
+    const { status, body } = await h.post('/api/v1/orders', reviewedInput);
     assert.equal(status, 201);
     assert.equal(
       body.order.orderNumber,
@@ -399,13 +382,12 @@ test('GET /orders accepts ?status=cancelled so a void stays findable', async () 
   }
 });
 
-test('DELETE /orders/:id directs old clients to the new flow without touching the order', async () => {
+test('DELETE /orders/:id is unregistered and cannot change the order', async () => {
   const h = await harness();
   try {
     const { status, body } = await h.del(`/api/v1/orders/${ORDER_ID}`);
-    assert.equal(status, 409);
-    assert.equal(body.error.code, 'CONFLICT');
-    assert.match(body.error.message, /Reload the app/);
+    assert.equal(status, 404);
+    assert.equal(body.error.code, 'NOT_FOUND');
     assert.deepEqual(h.db.callsTo('select', 'orders'), []);
     assert.deepEqual(h.db.callsTo('update', 'orders'), []);
     assert.deepEqual(h.db.callsTo('delete', 'orders'), []);
@@ -416,10 +398,10 @@ test('DELETE /orders/:id directs old clients to the new flow without touching th
 
 test('POST /orders/:id/verify cannot revive a cancelled order', async () => {
   const h = await harness('admin', {
-    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'cancelled', deletedAt: null }]],
+    'select:orders': [[{ ...orderRow, id: ORDER_ID, shopId: SHOP_ID, status: 'cancelled' }]],
   });
   try {
-    const { status, body } = await h.post(`/api/v1/orders/${ORDER_ID}/verify`);
+    const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
     assert.equal(status, 400);
     assert.match(body.error.message, /already cancelled/);
     assert.deepEqual(h.db.callsTo('update', 'orders'), []);
@@ -435,8 +417,8 @@ test('POST /orders rejects fractional, zero and negative quantities before check
   try {
     for (const quantity of [1.5, 2.7, 0, -5]) {
       const { status, body } = await h.post('/api/v1/orders', {
-        customerName: 'Dana', destinationAddress: 'Market Street',
-        items: [{ recipeId: RECIPE_ID, quantity }],
+        ...reviewedInput,
+        items: [{ ...reviewedInput.items[0], quantity }],
       });
       assert.equal(status, 400, `quantity=${quantity} must be rejected`);
       assert.equal(body.error.code, 'VALIDATION_ERROR');
@@ -449,16 +431,17 @@ test('POST /orders rejects fractional, zero and negative quantities before check
   }
 });
 
-test('POST /orders rejects competing reviewed and override prices before pricing', async () => {
+test('POST /orders rejects a price override before pricing', async () => {
   const h = await harness('owner');
   try {
     const result = await h.post('/api/v1/orders', {
-      customerName: 'Dana', destinationAddress: 'Market Street', deliveryDate: '2026-11-20',
-      items: [{ recipeId: RECIPE_ID, quantity: 1, unitPrice: 20, expectedUnitPrice: '3.13' }],
+      ...reviewedInput,
+      items: [{ ...reviewedInput.items[0], unitPrice: 20 }],
     });
     assert.equal(result.status, 400);
     assert.equal(result.body.error.code, 'VALIDATION_ERROR');
-    assert.deepEqual(result.body.error.details[0].path, ['items', 0, 'unitPrice']);
+    assert.deepEqual(result.body.error.details[0].path, ['items', 0]);
+    assert.match(result.body.error.details[0].message, /unitPrice/);
     assert.deepEqual(h.db.calls, []);
   } finally {
     await h.close();

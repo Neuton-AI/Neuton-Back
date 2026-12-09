@@ -8,7 +8,7 @@ export function recipeRow(overrides: Partial<Recipe> = {}): Recipe {
     categoryId: null, name: 'Recipe', description: null, imageUrl: null,
     prepTimeMinutes: 0, yieldQuantity: '1.000', yieldUnit: 'portion', targetMarginPct: null,
     allergens: [], steps: [], isActive: true, status: 'unverified',
-    storagePath: null, errorMessage: null,
+    errorMessage: null,
     createdAt: new Date('2026-01-01T00:00:00Z'), updatedAt: new Date('2026-01-01T00:00:00Z'),
     ...overrides,
   };

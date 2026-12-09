@@ -5,10 +5,11 @@ import test from 'node:test';
 import { FakeDb } from './support/fakeDb.js';
 import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
 import { buildReceiptsApp } from './support/receiptsApp.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
 
 const ID = '66666666-6666-6666-6666-666666666666';
 const LINE_ID = '77777777-7777-7777-7777-777777777777';
-const INGREDIENT = { rawName: 'Flour', quantity: 2, rawSrcUnit: 'kg' };
+const INGREDIENT = { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSrcUnit: 'kg' };
 
 async function catalog(responses: Record<string, unknown[]> = {}, role = 'owner') {
   const h = await buildCatalogApp(role);
@@ -24,7 +25,9 @@ test('recipe verification saves corrections and verifies in one transaction', as
   });
   try {
     const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/recipes/${ID}/verify`,
+      method: 'POST',
+      url: `/api/v1/recipes/${ID}/verify`,
+      headers: queueVersionedMutation(h.db, ID),
       payload: { ingredients: [INGREDIENT] },
     });
     assert.equal(response.statusCode, 200);
@@ -48,7 +51,10 @@ test('recipe verification without corrections preserves ingredients', async () =
   });
   try {
     const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/recipes/${ID}/verify`, payload: {},
+      method: 'POST',
+      url: `/api/v1/recipes/${ID}/verify`,
+      headers: queueVersionedMutation(h.db, ID),
+      payload: {},
     });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(h.db.callsTo('delete', 'recipeIngredients'), []);
@@ -60,8 +66,12 @@ test('recipe verification preserves missing and already-verified errors without 
   for (const [rows, expected] of [[[], 404], [[{ id: ID, status: 'verified' }], 409]] as const) {
     const h = await catalog({ 'select:recipes': [rows] });
     try {
+      const headers = rows.length > 0 ? queueVersionedMutation(h.db, ID) : versionedMutationHeaders();
       const response = await h.app.inject({
-        method: 'POST', url: `/api/v1/recipes/${ID}/verify`, payload: {},
+        method: 'POST',
+        url: `/api/v1/recipes/${ID}/verify`,
+        headers,
+        payload: {},
       });
       assert.equal(response.statusCode, expected);
       assert.deepEqual(h.db.callsTo('update', 'recipes'), []);
@@ -78,7 +88,10 @@ test('recipe verification rejects invalid IDs and invalid corrections before dat
       [ID, { ingredients: [{ ...INGREDIENT, rawName: '<script>bad</script>' }] }],
     ] as const) {
       const response = await h.app.inject({
-        method: 'POST', url: `/api/v1/recipes/${id}/verify`, payload,
+        method: 'POST',
+        url: `/api/v1/recipes/${id}/verify`,
+        headers: versionedMutationHeaders(),
+        payload,
       });
       assert.equal(response.statusCode, 400);
     }
@@ -90,7 +103,10 @@ test('recipe verification still requires an owner or admin', async () => {
   const h = await catalog({}, 'member');
   try {
     const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/recipes/${ID}/verify`, payload: {},
+      method: 'POST',
+      url: `/api/v1/recipes/${ID}/verify`,
+      headers: versionedMutationHeaders(),
+      payload: {},
     });
     assert.equal(response.statusCode, 403);
     assert.deepEqual(h.db.calls, []);
@@ -121,7 +137,9 @@ test('receipt verification uses its own route and preserves corrected source uni
   h.use({ db: db as never, deleteObject: async () => {} });
   try {
     const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/receipts/${ID}/verify`,
+      method: 'POST',
+      url: `/api/v1/receipts/${ID}/verify`,
+      headers: queueVersionedMutation(db, ID),
       payload: { items: [{ id: LINE_ID, accepted: false, srcUnit: 'kg' }] },
     });
     assert.equal(response.statusCode, 200);
@@ -141,7 +159,9 @@ test('recipe verification retains normalized supermarket ingredient corrections'
   });
   try {
     const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/recipes/${ID}/verify`,
+      method: 'POST',
+      url: `/api/v1/recipes/${ID}/verify`,
+      headers: queueVersionedMutation(h.db, ID),
       payload: { ingredients: [{ ...INGREDIENT, generalPriceId: LINE_ID, rawMaterialName: 'flour', baseUnit: 'g', baseUnitAmount: 2000 }] },
     });
     assert.equal(response.statusCode, 200);

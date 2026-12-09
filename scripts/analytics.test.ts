@@ -2,10 +2,9 @@ import {orderRow} from './support/orderFixture.js';
 /**
  * Analytics aggregation tests for N-21a.
  *
- * These drive the real `analyticsRoutes` over a Fastify instance whose two auth
- * guards are stubbed (`scripts/support/testApp.ts`). The route bodies are the
- * production ones; only the collaborators are replaced — `request.analyticsDeps`
- * swaps in a `FakeDb` and a pinned clock, so no query, clock read, or network
+ * These drive the NestJS analytics controller through the shared domain harness
+ * (`scripts/support/testApp.ts`), substituting session/shop resolution, a
+ * `FakeDb`, and a pinned clock so no database query, clock read, or network
  * call is live.
  *
  * The database answers from a per-table FIFO of scripted rows. A dashboard read
@@ -29,7 +28,6 @@ import {
   countedAsSale,
   countedAsSpend,
   expenseTotalsFields,
-  netProfitOf,
   periodStart,
   previousPeriodStart,
   receiptSpendDay,
@@ -83,14 +81,6 @@ test('trendPercent reports direction and never divides by zero', () => {
   assert.equal(trendPercent(50, -100), 150, 'a negative baseline uses its magnitude');
 });
 
-test('netProfitOf deducts delivery, production cost and recorded expenses', () => {
-  assert.equal(netProfitOf(300, 20, 120, 45), 115);
-  assert.equal(netProfitOf(100, 0, 0, 0), 100);
-  assert.equal(netProfitOf(0, 5, 10, 1), -16, 'a loss stays negative');
-  assert.equal(netProfitOf(0.3, 0.1, 0.2, 0), 0, 'currency arithmetic must not turn a zero snapshot into residual profit');
-  assert.equal(netProfitOf(300, 20, 120, 45, 25), 90, 'partial-profit correction leaves expenses and delivery deductions intact');
-});
-
 /* ------------------------------------------------- undated receipts (N-7) */
 
 test('spentSince books undated spend instead of filtering it out', () => {
@@ -133,7 +123,7 @@ test('a cancelled order never counts as a sale', () => {
   // orders the shop voided — so pin the predicate itself, like `countedAsSpend`.
   const dialect = new PgDialect();
   const query = dialect.sqlToQuery(countedAsSale);
-  assert.match(query.sql, /"orders"\."deleted_at" is null and "orders"\."status" <> \$\d/);
+  assert.match(query.sql, /"orders"\."status" <> \$\d/);
   assert.deepEqual(query.params, ['cancelled']);
 });
 
@@ -158,10 +148,10 @@ test('dashboard: undated spend still reduces profit and is counted', async () =>
   const h = await harness({
     'select:orders': [
       // current window totals, comparison window totals, per-order profit sample, graph series
-      [{ revenue: '500.00', cost: '200.00', delivery: '20.00', count: 1 }],
-      [{ revenue: '0', cost: '0', delivery: '0' }],
+      [{ revenue: '500.00', cost: '200.00', delivery: '20.00', count: 1, orderProfit: '280.00' }],
+      [{ revenue: '0', orderProfit: '0.00' }],
       [{ netProfit: '280.00' }],
-      [{ day: '2026-06-10', revenue: '500.00', delivery: '20.00', cost: '200.00' }],
+      [{ day: '2026-06-10', revenue: '500.00', orderProfit: '280.00' }],
     ],
     // 100 dated + 250 undated, all verified, all inside the window.
     'select:receipts': [
@@ -219,14 +209,14 @@ test('dashboard: only days with money in them become graph points', async () => 
   const h = await harness({
     'select:orders': [
       // current window totals, comparison window totals, per-order profit sample
-      [{ revenue: '150.00', cost: '50.00', delivery: '0', count: 2 }],
-      [{ revenue: '0', cost: '0', delivery: '0' }],
+      [{ revenue: '150.00', cost: '50.00', delivery: '0', count: 2, orderProfit: '100.00' }],
+      [{ revenue: '0', orderProfit: '0.00' }],
       [{ netProfit: '100.00' }, { netProfit: '0.00' }],
       // graph series: a green day, a break-even day, a red day
       [
-        { day: '2026-06-10', revenue: '100.00', delivery: '0', cost: '0' },
-        { day: '2026-06-13', revenue: '50.00', delivery: '0', cost: '50.00' },
-        { day: '2026-06-14', revenue: '0', delivery: '0', cost: '30.00' },
+        { day: '2026-06-10', revenue: '100.00', orderProfit: '100.00' },
+        { day: '2026-06-13', revenue: '50.00', orderProfit: '0.00' },
+        { day: '2026-06-14', revenue: '0', orderProfit: '-30.00' },
       ],
     ],
     'select:receipts': [
@@ -273,15 +263,15 @@ test('dashboard: totals, trends, graph, top item, order stats and low stock', as
   const h = await harness({
     'select:orders': [
       // current window
-      [{ revenue: '300.00', cost: '120.00', delivery: '20.00', count: 3 }],
+      [{ revenue: '300.00', cost: '120.00', delivery: '20.00', count: 3, orderProfit: '160.00' }],
       // comparison window
-      [{ revenue: '200.00', delivery: '10.00', cost: '90.00' }],
+      [{ revenue: '200.00', orderProfit: '100.00' }],
       // per-order profit sample
       [{ netProfit: '40.00' }, { netProfit: '60.00' }, { netProfit: '50.00' }],
       // daily graph series
       [
-        { day: '2026-06-10', revenue: '150.00', delivery: '10.00', cost: '60.00' },
-        { day: '2026-06-14', revenue: '150.00', delivery: '10.00', cost: '60.00' },
+        { day: '2026-06-10', revenue: '150.00', orderProfit: '80.00' },
+        { day: '2026-06-14', revenue: '150.00', orderProfit: '80.00' },
       ],
     ],
     'select:receipts': [
@@ -297,7 +287,7 @@ test('dashboard: totals, trends, graph, top item, order stats and low stock', as
           imageUrl: null,
           unitsSold: '6.000',
           revenue: '144.00',
-          cost: '72.00',
+          profit: '72.00',
         },
       ],
     ],
@@ -394,9 +384,7 @@ test('dashboard: the top item is read through the order line, not gated on the r
       (call) => call.op === 'select' && call.table === 'orderItems',
     );
     assert.ok(topItemRead, 'the dashboard asks for a top item');
-    // `recipes` is joined as a fallback for the same reason as in GET
-    // /orders/:id: the label comes from the order line's snapshot, so a recipe
-    // that no longer exists neither drops its sales nor renames them (N-107).
+    // The optional recipe join supplies the image.
     assert.deepEqual(topItemRead.joins, ['leftJoin', 'innerJoin']);
   } finally {
     await h.close();
@@ -405,7 +393,7 @@ test('dashboard: the top item is read through the order line, not gated on the r
 
 test('dashboard: a loss reports a negative margin instead of clamping at zero', async () => {
   const h = await harness({
-    'select:orders': [[{ revenue: '100.00', cost: '200.00', delivery: '10.00', count: 2 }]],
+    'select:orders': [[{ revenue: '100.00', cost: '200.00', delivery: '10.00', count: 2, orderProfit: '-110.00' }]],
     'select:receipts': [[{ expenses: '15.00' }]],
   });
 
@@ -422,15 +410,15 @@ test('dashboard: a loss reports a negative margin instead of clamping at zero', 
 test('dashboard: order stats summarise an even and an odd sample', async () => {
   const even = await harness({
     'select:orders': [
-      [{ revenue: '0', cost: '0', delivery: '0', count: 2 }],
-      [{ revenue: '0', delivery: '0', cost: '0' }],
+      [{ revenue: '0', cost: '0', delivery: '0', count: 2, orderProfit: '0.00' }],
+      [{ revenue: '0', orderProfit: '0.00' }],
       [{ netProfit: '10.00' }, { netProfit: '31.00' }],
     ],
   });
   const odd = await harness({
     'select:orders': [
-      [{ revenue: '0', cost: '0', delivery: '0', count: 3 }],
-      [{ revenue: '0', delivery: '0', cost: '0' }],
+      [{ revenue: '0', cost: '0', delivery: '0', count: 3, orderProfit: '0.00' }],
+      [{ revenue: '0', orderProfit: '0.00' }],
       [{ netProfit: '10.00' }, { netProfit: '20.00' }, { netProfit: '30.00' }],
     ],
   });
@@ -616,7 +604,7 @@ test('only Owner receives financial dashboard data while staff can read low stoc
     client.inject({ method: 'GET', url: `/api/v1/analytics/${resource}`, headers });
   try {
     await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
-    await database.insert(schema.shops).values([shop, { id: foreignShopId, name: 'Foreign shop', slug: foreignShopId }]);
+    await database.insert(schema.shops).values([shop, { countryCode: 'ES', id: foreignShopId, name: 'Foreign shop', slug: foreignShopId }]);
     const order = { status: 'processing' as const, orderNumber: 1, orderDate: new Date(),
       totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00', appliedProfitMargin: '35.00', profitSnapshot: '110.00' };
     await database.insert(schema.orders).values([

@@ -5,64 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1791978430626,
-      "tag": "0000_schema_baseline",
-      "breakpoints": true
-    },
-    {
-      "idx": 20,
-      "version": "7",
-      "when": 1792012844820,
-      "tag": "0020_align_local_schema",
-      "breakpoints": true
-    },
-    {
-      "idx": 21,
-      "version": "7",
-      "when": 1792100706397,
-      "tag": "0021_inventory_base_units",
-      "breakpoints": true
-    },
-    {
-      "idx": 22,
-      "version": "7",
-      "when": 1792135353942,
-      "tag": "0022_inventory_raw_material_name",
-      "breakpoints": true
-    },
-    {
-      "idx": 23,
-      "version": "7",
-      "when": 1792137994458,
-      "tag": "0023_receipt_item_raw_material_name",
-      "breakpoints": true
-    },
-    {
-      "idx": 24,
-      "version": "7",
-      "when": 1792162156910,
-      "tag": "0024_receipt_inventory_totals_and_cost_sma",
-      "breakpoints": true
-    },
-    {
-      "idx": 25,
-      "version": "7",
-      "when": 1792267448124,
-      "tag": "0025_recipe_field_contract",
-      "breakpoints": true
-    },
-    {
-      "idx": 26,
-      "version": "7",
-      "when": 1792320629398,
-      "tag": "0026_recipe_repeated_lines",
-      "breakpoints": true
-    },
-    {
-      "idx": 27,
-      "version": "7",
-      "when": 1792496237093,
-      "tag": "0027_media_uploads",
+      "when": 1796834153118,
+      "tag": "0000_baseline",
       "breakpoints": true
     }
   ]

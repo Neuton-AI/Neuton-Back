@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeDb } from './support/fakeDb.js';
 import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
+import { queueVersionedMutation, versionedMutationHeaders } from './support/versionedMutation.js';
 import { priceResult } from './support/priceResult.js';
 import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
 import type { ProductSearch } from '../src/lib/supermarket/scrapy-api.js';
@@ -61,7 +62,7 @@ test('GTIN fallback rejects substring matches and different digits without strip
   }
 });
 
-async function harness(responses: Record<string, unknown[]> = {}, search: ProductSearch | null = async () => [product], role = 'owner', countryCode: string | null = 'ES') {
+async function harness(responses: Record<string, unknown[]> = {}, search: ProductSearch | null = async () => [product], role = 'owner', countryCode = 'ES') {
   const app = await buildCatalogApp(role, search ? () => search : searchProductForCountry, countryCode);
   const db = new FakeDb(responses);
   app.use({ db: db as never, deleteObject: async () => {} });
@@ -201,13 +202,15 @@ test('recipe edits atomically persist metadata and original ingredient fields wi
   });
   try {
     const response = await h.app.inject({
-      method: 'PATCH', url: `/api/v1/recipes/${ID}`,
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
       payload: { name: 'Edited recipe', ingredients: [{
         ...ingredient, generalPriceId: PRICE_ID, baseUnit: 'g', baseUnitAmount: 999,
       }] },
     });
     assert.equal(response.statusCode, 200, response.body);
-    assert.equal(h.db.transactionCount, 1);
+    assert.equal(h.db.transactionCount, 2);
     assert.equal(h.db.onlyCallTo('update', 'recipes').inTransaction, true);
     assert.equal(h.db.onlyCallTo('delete', 'recipeIngredients').inTransaction, true);
     const insert = h.db.onlyCallTo('insert', 'recipeIngredients');
@@ -219,17 +222,23 @@ test('recipe edits atomically persist metadata and original ingredient fields wi
   } finally { await h.close(); }
 });
 
-test('barcode pricing requires a shop country before contacting Scrapy', async () => {
-  const h = await harness({ 'select:recipes': [[{ id: ID }]] }, async () => {
-    assert.fail('A shop with no country should never search');
-  }, 'owner', null);
+test('recipe edits require a canonical material name before writing', async () => {
+  const h = await buildCatalogApp();
+  const db = new FakeDb();
+  h.use({ db: db as never, deleteObject: async () => {} });
   try {
-    const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
-      payload: { barcode: BARCODE, ...ingredient },
-    });
-    assert.equal(response.statusCode, 400, response.body);
-    assert.equal(h.db.callsTo('insert', 'generalPrices').length, 0);
+    const { rawMaterialName: _name, ...missingName } = ingredient;
+    for (const line of [missingName, { ...ingredient, rawMaterialName: '  ' }]) {
+      const response = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/recipes/${ID}`,
+        headers: versionedMutationHeaders(),
+        payload: { ingredients: [line] },
+      });
+      assert.equal(response.statusCode, 400, response.body);
+    }
+    assert.equal(db.callsTo('update', 'recipes').length, 0);
+    assert.equal(db.callsTo('insert', 'recipeIngredients').length, 0);
   } finally { await h.close(); }
 });
 
@@ -237,7 +246,9 @@ test('recipe edits retain unresolved units rather than trusting stale base value
   const h = await harness({ 'select:recipes': [[{ id: ID }]], 'update:recipes': [[recipeRow({ id: ID })]] });
   try {
     const response = await h.app.inject({
-      method: 'PATCH', url: `/api/v1/recipes/${ID}`,
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
       payload: { ingredients: [{ ...ingredient, rawSrcUnit: 'pack', baseUnit: 'ml', baseUnitAmount: 1000 }] },
     });
     assert.equal(response.statusCode, 200, response.body);
@@ -252,7 +263,9 @@ test('recipe edits reject another shop inventory before changing metadata or ing
   const h = await harness({ 'select:recipes': [[{ id: ID }]], 'select:inventoryItems': [[]] });
   try {
     const response = await h.app.inject({
-      method: 'PATCH', url: `/api/v1/recipes/${ID}`,
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
       payload: { name: 'Must not save', ingredients: [{ ...ingredient, inventoryItemId: INVENTORY_ID }] },
     });
     assert.equal(response.statusCode, 403);
@@ -265,7 +278,10 @@ test('metadata-only recipe edits preserve saved ingredients', async () => {
   const h = await harness({ 'select:recipes': [[{ id: ID }]], 'update:recipes': [[recipeRow({ id: ID })]] });
   try {
     const response = await h.app.inject({
-      method: 'PATCH', url: `/api/v1/recipes/${ID}`, payload: { prepTimeMinutes: 30 },
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
+      payload: { prepTimeMinutes: 30 },
     });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(h.db.onlyCallTo('update', 'recipes').set?.prepTimeMinutes, 30);
@@ -279,11 +295,13 @@ test('recipe ingredient save failure stays inside the metadata transaction', asy
   h.db.failOn('insert', 'recipeIngredients', new Error('Ingredient write failed'));
   try {
     const response = await h.app.inject({
-      method: 'PATCH', url: `/api/v1/recipes/${ID}`,
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
       payload: { name: 'Edited recipe', ingredients: [ingredient] },
     });
     assert.equal(response.statusCode, 500);
-    assert.equal(h.db.transactionCount, 1);
+    assert.equal(h.db.transactionCount, 2);
     assert.ok(h.db.calls.every((call) => call.inTransaction));
   } finally { await h.close(); }
 });
@@ -303,7 +321,9 @@ test('scanned package pricing costs only the recipe amount and feeds recipe tota
     assert.equal(scan.statusCode, 200, scan.body);
     const price = scan.json().price;
     const save = await h.app.inject({
-      method: 'PATCH', url: `/api/v1/recipes/${ID}`,
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
       payload: { ingredients: [{ ...source, rawName: price.rawName, rawMaterialName: price.rawMaterialName, generalPriceId: price.id }] },
     });
     assert.equal(save.statusCode, 200, save.body);

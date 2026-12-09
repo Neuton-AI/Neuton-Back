@@ -13,13 +13,12 @@ export interface ShopContext {
   name: string;
   slug: string;
   currency: string;
-  countryCode: string | null;
+  countryCode: string;
   timezone: string;
   storeAddress: string | null;
   targetProfitMargin: string;
   hourlyLaborCost: string;
   deliveryBaseFee: string;
-  deliveryRatePerKm: string;
 }
 
 /** Verified identity and explicit tenant scope passed into application services. */

@@ -6,13 +6,13 @@ import postgres from 'postgres';
 import type { Job } from 'bullmq';
 import type { MediaJobData } from '../src/lib/queue.js';
 
-test('a redelivered receipt settles once across a month boundary and downgrade', {
+test('grouped receipt and recipe jobs settle once across redelivery and downgrade', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const sql = postgres(testDatabaseUrl!, { max: 1 });
   const { db, sql: appSql } = await import('../src/db/client.js');
   try {
-    const { runJob, processRecipe, defaultWorkerDeps } = await import('../src/worker.js');
+    const { runJob, defaultWorkerDeps } = await import('../src/worker.js');
     const { readShopUsage, receiptPeriod } = await import('../src/modules/billing/usage.persistence.js');
     const { completeDocument, presignDocument, mediaUploadServices } = await import('../src/lib/mediaUploads.js');
     const { mediaJobId } = await import('../src/lib/queue.js');
@@ -21,16 +21,15 @@ test('a redelivered receipt settles once across a month boundary and downgrade',
     const userId = randomUUID();
     const uploadId = randomUUID();
     const quotaLeaseToken = randomUUID();
-    const storagePath = `${shopId}/receipts/front.jpg`;
     const sources = ['front', 'back'].map((page) => ({
       sourceId: randomUUID(), storagePath: `${shopId}/receipts/${page}.jpg`,
       contentType: 'image/jpeg', byteSize: 2, originalFilename: `${page}.jpg`,
     }));
-    await sql`insert into shops (id, name, slug, timezone) values (${shopId}, 'Settlement', ${shopId}, 'UTC')`;
+    await sql`insert into shops (country_code, id, name, slug, timezone) values ('ES', ${shopId}, 'Settlement', ${shopId}, 'UTC')`;
     await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
     await sql`insert into shop_billing (shop_id, plan, access_until)
       values (${shopId}, 'solo', now() + interval '1 day')`;
-    await sql`insert into receipts (id, shop_id, storage_path) values (${uploadId}, ${shopId}, ${storagePath})`;
+    await sql`insert into receipts (id, shop_id) values (${uploadId}, ${shopId})`;
     await sql`insert into media_uploads (id, shop_id, kind, receipt_id, sources, queued_at)
       values (${uploadId}, ${shopId}, 'receipt', ${uploadId}, ${sql.json(sources)}, now())`;
     await sql`insert into receipt_usage_periods (shop_id, starts_at, ends_at, timezone)
@@ -38,8 +37,7 @@ test('a redelivered receipt settles once across a month boundary and downgrade',
     await sql`insert into document_usage (shop_id, kind, document_id, period_start, lease_until, lease_token)
       values (${shopId}, 'receipt', ${uploadId}, '2020-01-01', now() + interval '1 hour', ${quotaLeaseToken})`;
     const data: MediaJobData = {
-      uploadId, quotaLeaseToken, shopId, storagePath, kind: 'receipt', uploadedBy: null,
-      contentType: 'image/jpeg', originalFilename: 'front.jpg',
+      uploadId, quotaLeaseToken, shopId, kind: 'receipt', uploadedBy: null,
     };
     let extractions = 0;
     const deps = {
@@ -69,6 +67,10 @@ test('a redelivered receipt settles once across a month boundary and downgrade',
       from receipts r join media_uploads u on u.receipt_id = r.id
       join document_usage d on d.document_id = u.id and d.shop_id = u.shop_id
       where r.id = ${uploadId}`)[0];
+
+    await runJob({ ...data, shopId: randomUUID() }, { updateProgress: async () => {} }, deps);
+    assert.equal(extractions, 0);
+    assert.deepEqual({ ...await readState() }, { status: 'pending', processed: false, committed: false, held: true });
 
     await assert.rejects(run(true), /Simulated worker interruption/);
     assert.deepEqual({ ...await readState() }, { status: 'pending', processed: false, committed: false, held: true });
@@ -103,32 +105,49 @@ test('a redelivered receipt settles once across a month boundary and downgrade',
 
     await sql`insert into recipes (shop_id, name, status)
       select ${shopId}, 'Existing recipe ' || i, 'verified' from generate_series(1, 4) i`;
+    let recipeExtractions = 0;
     const recipeDeps = {
       ...deps,
       searchProductForCountry: () => async () => [],
-      extractRecipe: async () => ({
-        name: 'Extracted recipe', description: null, prepTimeMinutes: null, yieldQuantity: 1,
-        yieldUnit: 'portion', allergens: [], steps: [],
-        ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g', baseUnit: 'g', baseUnitAmount: 1 }],
-      }),
+      extractRecipe: async () => {
+        recipeExtractions++;
+        return {
+          name: 'Extracted recipe', description: null, prepTimeMinutes: null, yieldQuantity: 1,
+          yieldUnit: 'portion', allergens: [], steps: [],
+          ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g', baseUnit: 'g', baseUnitAmount: 1 }],
+        };
+      },
     };
-    const legacyData: MediaJobData = { ...data, kind: 'recipe', uploadId: undefined };
-    const recipeJob = { id: 'legacy-recipe' } as Job<MediaJobData>;
-    await processRecipe(recipeDeps, { ...legacyData, storagePath: `${shopId}/recipes/legacy.jpg` }, recipeJob);
-    await assert.rejects(processRecipe(recipeDeps, { ...legacyData, storagePath: `${shopId}/recipes/extra.jpg` }, recipeJob), {
-      code: 'QUOTA_EXCEEDED',
+    let recipeData: MediaJobData | undefined;
+    const uploads = {
+      ...mediaUploadServices, db,
+      createPresignedUploadUrl: async (path: string) => path,
+      getObjectMetadata: async () => ({ contentType: 'image/jpeg', byteSize: 2 }),
+      enqueueMediaJob: async (jobData: MediaJobData) => {
+        recipeData = jobData;
+        return { queued: true, jobId: mediaJobId(jobData.uploadId, jobData.quotaLeaseToken) };
+      },
+    };
+    const actor = { shopId, userId, currency: 'USD', role: 'owner' as const };
+    const presign = () => presignDocument(uploads, {
+      ...actor, body: { kind: 'recipe', sources: [{ contentType: 'image/jpeg', byteSize: 2 }] },
     });
+    const recipeUpload = await presign();
+    assert.deepEqual((await readShopUsage(db, shopId, new Date())).recipes, { used: 4, reserved: 1, limit: 5 });
+    await assert.rejects(presign(), { code: 'QUOTA_EXCEEDED' });
+    await completeDocument(uploads, { ...actor, body: { uploadId: recipeUpload.uploadId } });
+    assert.ok(recipeData);
+    const recipeJob = { id: 'recipe', updateProgress: async () => {} };
+    await runJob(recipeData, recipeJob, recipeDeps);
+    await runJob(recipeData, recipeJob, recipeDeps);
+    assert.equal(recipeExtractions, 1);
     assert.deepEqual((await readShopUsage(db, shopId, new Date())).recipes, { used: 5, reserved: 0, limit: 5 });
-
-    await sql`update recipes set is_active = false where shop_id = ${shopId} and name = 'Existing recipe 1'`;
-    const recipeUpload = await presignDocument({ ...mediaUploadServices, db, createPresignedUploadUrl: async (path) => path }, {
-      body: { kind: 'recipe', sources: [{ contentType: 'image/jpeg', byteSize: 2 }] },
-      shopId, userId, currency: 'USD', role: 'owner',
-    });
-    await sql`update media_uploads set queued_at = now() where id = ${recipeUpload.uploadId}`;
-    const [recipeHold] = await sql`select lease_token from document_usage where document_id = ${recipeUpload.uploadId}`;
-    await runJob({ ...data, uploadId: recipeUpload.uploadId, quotaLeaseToken: recipeHold!.lease_token, kind: 'recipe' }, recipeJob, recipeDeps);
-    assert.deepEqual((await readShopUsage(db, shopId, new Date())).recipes, { used: 5, reserved: 0, limit: 5 });
+    const [recipeState] = await sql`select r.status, u.processed_at is not null as processed,
+      d.committed_at is not null as committed, d.lease_until is not null as held
+      from recipes r join media_uploads u on u.recipe_id = r.id
+      join document_usage d on d.document_id = u.id and d.shop_id = u.shop_id
+      where r.id = ${recipeUpload.uploadId}`;
+    assert.deepEqual({ ...recipeState }, { status: 'unverified', processed: true, committed: true, held: false });
   } finally {
     await Promise.all([sql.end(), appSql.end()]);
   }

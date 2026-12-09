@@ -1,12 +1,12 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { db } from '../../db/client.js';
 import type { TransactionalDatabase, ReadDatabase } from '../../db/types.js';
-import { recipes, mediaUploads, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
+import { recipes, mediaUploads, recipeIngredients, inventoryItems, generalPrices, shops } from '../../db/schema/index.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import type { Recipe } from '../../db/schema/catalog.js';
 import { notFound, conflict } from '../../lib/errors.js';
-import { assertCatalogLinks } from '../../lib/catalogLinks.js';
+import { assertCatalogLinks, priceAvailableToShop } from '../../lib/catalogLinks.js';
 import { quantity } from '../../lib/money.js';
 import type { CreateRecipeInput, RecipeDto, RecipeQuery, RecipeSourceDto, RecipePatchInput, PreparedRecipeIngredient, VerifyRecipeInput } from './contracts.js';
 import type { prepareManualProduct } from '../../lib/manualProduct.js';
@@ -19,7 +19,7 @@ function ingredientValues(shopId: string, recipeId: string, ingredients: readonl
   return ingredients.map(ingredient => ({
     shopId, recipeId, inventoryItemId: ingredient.inventoryItemId ?? null,
     generalPriceId: ingredient.generalPriceId ?? null, rawName: ingredient.rawName,
-    rawMaterialName: ingredient.rawMaterialName?.trim() || ingredient.rawName,
+    rawMaterialName: ingredient.rawMaterialName,
     quantity: quantity(ingredient.quantity), rawSrcUnit: ingredient.rawSrcUnit,
     baseUnit: ingredient.baseUnit ?? null, baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
   }));
@@ -33,7 +33,7 @@ function mapRecipe(recipe: Recipe): RecipeDto {
     yieldUnit: recipe.yieldUnit, targetMarginPct: recipe.targetMarginPct,
     allergens: recipe.allergens?.slice() ?? null,
     steps: recipe.steps.map(step => ({ stepNumber: step.stepNumber, instruction: step.instruction })),
-    isActive: recipe.isActive, status: recipe.status, storagePath: recipe.storagePath,
+    isActive: recipe.isActive, status: recipe.status,
     errorMessage: recipe.errorMessage,
     createdAt: recipe.createdAt.toISOString(), updatedAt: recipe.updatedAt.toISOString(),
   };
@@ -107,7 +107,15 @@ export class RecipePersistence {
   async verifyRecipe(shopId: string, id: string, input: VerifyRecipeInput): Promise<RecipeDto> {
     const recipe = await this.database.transaction(async (tx) => {
       const rows = await tx
-        .select({ id: recipes.id, status: recipes.status, storagePath: recipes.storagePath })
+        .select({
+          status: recipes.status,
+          hasUpload: sql<boolean>`EXISTS (
+            SELECT 1 FROM ${mediaUploads}
+            WHERE ${mediaUploads.recipeId} = ${recipes.id}
+              AND ${mediaUploads.shopId} = ${recipes.shopId}
+              AND ${mediaUploads.kind} = 'recipe'
+          )`,
+        })
         .from(recipes)
         .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId)))
         .for('update')
@@ -115,7 +123,7 @@ export class RecipePersistence {
       const existing = rows[0];
       if (!existing) throw notFound('Recipe not found');
       if (existing.status === 'verified') throw conflict('Recipe is already verified');
-      if (existing.storagePath && existing.status !== 'unverified') {
+      if (existing.hasUpload && existing.status !== 'unverified') {
         throw conflict('Recipe must finish extraction before verification');
       }
       await assertCatalogLinks(tx, shopId, input);
@@ -156,7 +164,7 @@ export class RecipePersistence {
     return rows.map(mapRecipe);
   }
 
-  async archiveRecipe(shopId: string, id: string, versioned: boolean): Promise<boolean> {
+  async archiveRecipe(shopId: string, id: string): Promise<boolean> {
     const scope = and(eq(recipes.id, id), eq(recipes.shopId, shopId));
     const [updated] = await this.database.update(recipes)
       .set({ isActive: false, updatedAt: new Date() })
@@ -164,18 +172,12 @@ export class RecipePersistence {
       .returning({ id: recipes.id });
     if (updated) return true;
 
-    if (versioned) {
-      // A distinct sync mutation must advance the document version even when
-      // the recipe was already archived, so clients can acknowledge its revision.
-      const [archived] = await this.database.update(recipes)
-        .set({ updatedAt: new Date() })
-        .where(and(scope, eq(recipes.isActive, false)))
-        .returning({ id: recipes.id });
-      if (!archived) throw notFound('Recipe not found');
-      return false;
-    }
-    const [existing] = await this.database.select({ id: recipes.id }).from(recipes).where(scope).limit(1);
-    if (!existing) throw notFound('Recipe not found');
+    // A new mutation on an archived recipe advances the revision for sync acknowledgement.
+    const [archived] = await this.database.update(recipes)
+      .set({ updatedAt: new Date() })
+      .where(and(scope, eq(recipes.isActive, false)))
+      .returning({ id: recipes.id });
+    if (!archived) throw notFound('Recipe not found');
     return false;
   }
 
@@ -191,7 +193,7 @@ export class RecipePersistence {
       .where(and(
         eq(mediaUploads.recipeId, id),
         eq(mediaUploads.shopId, shopId),
-        inArray(mediaUploads.kind, ['recipe', 'product']),
+        eq(mediaUploads.kind, 'recipe'),
       )).limit(1);
     return (upload?.sources ?? []).map(source => ({
       sourceId: source.sourceId, storagePath: source.storagePath, contentType: source.contentType,
@@ -209,11 +211,12 @@ export class RecipePersistence {
     if (!recipe) throw notFound('Recipe not found');
   }
   async manualProduct(
+    shopId: string,
     product: ReturnType<typeof prepareManualProduct>,
   ) {
     const [saved] = await this.database
       .insert(generalPrices)
-      .values(product)
+      .values({ ...product, manualShopId: shopId })
       .returning({ id: generalPrices.id });
     if (!saved) throw new Error('Manual general price insert returned no row');
     return { ...product, id: saved.id, name: product.rawName };
@@ -247,11 +250,12 @@ export async function readRecipeCostIngredients(
       averageUnitCost: recipeIngredientUnitCost,
     })
     .from(recipeIngredients)
+    .innerJoin(shops, eq(shops.id, recipeIngredients.shopId))
     .leftJoin(
       inventoryItems,
       and(eq(inventoryItems.id, recipeIngredients.inventoryItemId), eq(inventoryItems.shopId, shopId)),
     )
-    .leftJoin(generalPrices, eq(generalPrices.id, recipeIngredients.generalPriceId))
+    .leftJoin(generalPrices, and(eq(generalPrices.id, recipeIngredients.generalPriceId), priceAvailableToShop()))
     .where(
       and(
         eq(recipeIngredients.shopId, shopId),

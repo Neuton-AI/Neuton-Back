@@ -1,27 +1,55 @@
-import { skipWithoutDisposableDatabase } from './support/testEnv.js';
+import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import postgres from 'postgres';
 
-test('pricing rollout invalidates initialized recipe revisions without changing tombstones or other kinds', {
+test('changing a linked price advances the recipe revision and leaves unrelated documents unchanged', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
-  const { db, sql: connection } = await import('../src/db/client.js');
+  const connection = postgres(testDatabaseUrl!, { max: 1 });
+  const shopId = randomUUID();
+  const recipeId = randomUUID();
+  const deletedRecipeId = randomUUID();
+  const orderId = randomUUID();
   try {
-    await db.transaction(async (tx) => {
-      const { sql } = await import('drizzle-orm');
-      await tx.execute(sql.raw(`CREATE TEMP TABLE document_versions (
-        kind text, updated_at bigint, deleted boolean
-      ) ON COMMIT DROP;
-      INSERT INTO document_versions VALUES
-        ('recipe', 9999999999999, false), ('recipe', 100, true), ('order', 100, false);`));
-      const migration = readFileSync(new URL('../drizzle/0039_recipe_order_pricing_sync.sql', import.meta.url), 'utf8');
-      await tx.execute(sql.raw(migration));
-      const rows = await tx.execute(sql`SELECT kind,updated_at::text,deleted FROM document_versions ORDER BY updated_at DESC`);
-      assert.equal(rows[0]?.updated_at, '10000000000000', 'future revisions remain monotonic');
-      assert.equal(rows[1]?.updated_at, '100');
-      assert.equal(rows[2]?.updated_at, '100');
+    await connection.begin(async (tx) => {
+      await tx`INSERT INTO shops (id, name, slug, country_code) VALUES (${shopId}, 'Recipe pricing', ${shopId}, 'ES')`;
+      await tx`SELECT set_config('neuton.sync_version', '9999999999999', true)`;
+      await tx`INSERT INTO recipes (id, shop_id, name)
+        VALUES (${recipeId}, ${shopId}, 'Bread'), (${deletedRecipeId}, ${shopId}, 'Cake')`;
+      await tx`SELECT set_config('neuton.sync_version', '', true)`;
+      await tx`DELETE FROM recipes WHERE id = ${deletedRecipeId}`;
+      await tx`INSERT INTO orders (id, shop_id, order_number, profit_snapshot)
+        VALUES (${orderId}, ${shopId}, 1, 0)`;
+
+      const [price] = await tx<{ id: string }[]>`INSERT INTO general_prices (
+        manual_shop_id, raw_name, raw_material_name, base_unit, base_unit_amount, base_unit_cost
+      ) VALUES (${shopId}, 'Flour', 'flour', 'g', 500, 0.01) RETURNING id`;
+      assert.ok(price);
+      await tx`INSERT INTO recipe_ingredients (
+        shop_id, recipe_id, raw_name, raw_material_name, quantity, raw_src_unit, general_price_id
+      ) VALUES (${shopId}, ${recipeId}, 'Flour', 'flour', 100, 'g', ${price.id})`;
+
+      const versions = async () => new Map((await tx<{
+        id: string; updated_at: string; change_revision: string; deleted: boolean;
+      }[]>`SELECT id, updated_at::text, change_revision::text, deleted FROM document_versions WHERE shop_id = ${shopId}`)
+        .map((version) => [version.id, version]));
+      const before = await versions();
+      assert.equal(before.size, 3);
+      assert.equal(before.get(deletedRecipeId)?.deleted, true);
+      await tx`UPDATE general_prices SET base_unit_cost = 0.02 WHERE id = ${price.id}`;
+      const after = await versions();
+      const previous = before.get(recipeId);
+      const current = after.get(recipeId);
+      assert.ok(previous && current);
+      assert.equal(BigInt(current.updated_at), BigInt(previous.updated_at) + 1n);
+      assert.ok(BigInt(current.change_revision) > BigInt(previous.change_revision));
+      assert.equal(current.deleted, false);
+      assert.deepEqual(after.get(orderId), before.get(orderId));
+      assert.deepEqual(after.get(deletedRecipeId), before.get(deletedRecipeId));
+
+      await tx`DELETE FROM shops WHERE id = ${shopId}`;
     });
   } finally {
     await connection.end({ timeout: 5 });

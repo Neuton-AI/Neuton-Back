@@ -10,7 +10,6 @@ import { costRecipe } from './recipe.costing.js';
 import { prepareManualProduct, type manualProductSchema } from '../../lib/manualProduct.js';
 import { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
 import { searchProductForCountry } from '../../lib/supermarket/product-search.js';
-import { badRequest } from '../../lib/errors.js';
 import type { z } from 'zod';
 import type { BarcodePriceInput, BarcodePriceDto, CreateRecipeInput, RecipePatchInput, VerifyRecipeInput,
   RecipeQuery, CostedRecipeDto, RecipeDetailDto, RecipeDto } from './contracts.js';
@@ -52,11 +51,10 @@ export class RecipeService {
   async archiveRecipe(
     actor: ActorContext,
     id: string,
-    versioned: boolean,
-  ): Promise<{ ok: true; mode: 'soft' }> {
+  ): Promise<{ ok: true }> {
     requireShopPermission(actor, 'recipes.archive');
-    const archived = await this.persistence.archiveRecipe(actor.shop.id, id, versioned);
-    if (!archived) return { ok: true, mode: 'soft' };
+    const archived = await this.persistence.archiveRecipe(actor.shop.id, id);
+    if (!archived) return { ok: true };
 
     await this.committed(async () => {
       await this.audit.record(actor, {
@@ -71,7 +69,7 @@ export class RecipeService {
         'recipe archived',
       );
     });
-    return { ok: true, mode: 'soft' };
+    return { ok: true };
   }
   async manualProduct(
     actor: ActorContext,
@@ -82,10 +80,11 @@ export class RecipeService {
     await this.persistence.assertRecipe(actor.shop.id, id);
     return {
       product: await this.persistence.manualProduct(
+        actor.shop.id,
         prepareManualProduct(input),
       ),
       usage: convertEditedIngredients([
-        { rawName: input.name, quantity: input.quantity, rawSrcUnit: input.rawSrcUnit },
+        { rawName: input.name, rawMaterialName: input.rawMaterialName, quantity: input.quantity, rawSrcUnit: input.rawSrcUnit },
       ])[0]!,
     };
   }
@@ -97,7 +96,6 @@ export class RecipeService {
     requireShopPermission(actor, 'recipes.edit');
     await this.persistence.assertRecipe(actor.shop.id, id);
     const countryCode = actor.shop.countryCode;
-    if (!countryCode) throw badRequest('Set a country for this shop to look up barcode prices');
     const { price, quantity } = await prepareBarcodePrice(input, this.searchForCountry(countryCode));
     const priceId = await this.persistence.barcodePrice(countryCode, price);
     return {

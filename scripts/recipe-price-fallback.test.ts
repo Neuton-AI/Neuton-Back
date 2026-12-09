@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { prepareRecipeFallbackPrices, persistRecipeFallbackPrices, selectFallbackProduct, normalizePriceName } from '../src/lib/recipePriceFallback.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
+import { eq } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { recipeIngredientUnitCost } from '../src/lib/recipeCostQuery.js';
 import type { Database } from '../src/db/client.js';
@@ -15,13 +16,15 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from '../src/db/schema/index.js';
 import { saveScrapyPrice } from '../src/lib/recipePriceFallback.js';
+import { RecipePersistence } from '../src/modules/recipes/recipe.persistence.js';
+import { prepareManualProduct } from '../src/lib/manualProduct.js';
 import { assertCatalogLinks } from '../src/lib/catalogLinks.js';
 
 const product = priceResult({ unitQty: 'l', quantity: '1', bIsWeighted: '0' });
 const line = { id: 'line-1', rawName: ' Milk ', rawMaterialName: ' Milk ', inventoryItemId: null, generalPriceId: null };
 const asDatabase = (db: FakeDb) => db as unknown as Database;
 
-test('the same material and SKU keep separate prices by country and preserve the legacy row', {
+test('manual prices belong to their shop and the same SKU retains separate prices by country', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
   const connection = postgres(testDatabaseUrl!);
@@ -33,24 +36,53 @@ test('the same material and SKU keep separate prices by country and preserve the
     baseUnitCost: '0.010000',
   };
   try {
+    await assert.rejects(
+      connection`INSERT INTO general_prices(raw_name, raw_material_name, sku)
+        VALUES ('Unscoped milk', 'Milk', '01234')`,
+      { code: '23514' },
+    );
     await assert.rejects(database.transaction(async tx => {
-      const [legacy] = await tx.insert(schema.generalPrices).values(price).returning();
-      const [shop] = await tx.insert(schema.shops)
-        .values({ name: 'Country test', slug: 'country-price-test', countryCode: 'IL' }).returning();
-      assert.ok(legacy && shop);
+      const [shop, otherShop] = await tx.insert(schema.shops).values([
+        { name: 'Country test', slug: 'country-price-test', countryCode: 'IL' },
+        { name: 'Other shop', slug: 'other-price-test', countryCode: 'IL' },
+      ]).returning();
+      assert.ok(shop && otherShop);
+      const persistence = new RecipePersistence(tx);
+      const manual = await persistence.manualProduct(shop.id, prepareManualProduct({
+        name: 'Manual milk', rawMaterialName: 'Milk', price: 9, packageSize: 1,
+        packageUnit: 'l', quantity: 0.5, rawSrcUnit: 'l',
+      }));
       const israel = await saveScrapyPrice(tx, 'IL', price);
       const spain = await saveScrapyPrice(tx, 'ES', { ...price, baseUnitCost: '0.020000' });
       const updatedSpain = await saveScrapyPrice(tx, 'ES', { ...price, baseUnitCost: '0.030000' });
       assert.equal(updatedSpain, spain);
-      assert.equal(new Set([legacy.id, israel, spain]).size, 3);
+      assert.notEqual(israel, spain);
 
-      const rows = await tx.select().from(schema.generalPrices);
-      const costs = Object.fromEntries(rows.filter(row => row.rawMaterialName === material)
-        .map(row => [row.countryCode ?? 'legacy', row.baseUnitCost]));
-      assert.deepEqual(costs, { legacy: '0.010000', IL: '0.010000', ES: '0.030000' });
-      await assertCatalogLinks(tx, shop.id, { ingredients: [{ generalPriceId: israel }, { generalPriceId: legacy.id }] });
+      const offers = (await tx.select().from(schema.generalPrices)).filter(row => row.rawMaterialName === material);
+      assert.deepEqual(Object.fromEntries(offers.map(row => [row.countryCode, row.baseUnitCost])),
+        { IL: '0.010000', ES: '0.030000' });
+      await assertCatalogLinks(tx, shop.id, { ingredients: [{ generalPriceId: israel }, { generalPriceId: manual.id }] });
+      await assertCatalogLinks(tx, otherShop.id, { ingredients: [{ generalPriceId: israel }] });
       await assert.rejects(assertCatalogLinks(tx, shop.id, { ingredients: [{ generalPriceId: spain }] }),
         { statusCode: 403 });
+      await assert.rejects(assertCatalogLinks(tx, otherShop.id, { ingredients: [{ generalPriceId: manual.id }] }),
+        { statusCode: 403 });
+
+      const [recipe] = await tx.insert(schema.recipes).values({ shopId: shop.id, name: 'Milk recipe' }).returning();
+      assert.ok(recipe);
+      await persistence.editRecipe(shop.id, recipe.id, {}, [{
+        rawName: 'Manual milk', rawMaterialName: 'Milk', quantity: 0.5, rawSrcUnit: 'l',
+        generalPriceId: manual.id, baseUnit: 'ml', baseUnitAmount: 500,
+      }]);
+      const costing = await costRecipe(shop.id, recipe, '0', '0', tx);
+      assert.equal(costing.ingredientsCost, 4.5);
+      assert.equal(costing.costComplete, true);
+
+      await tx.update(schema.recipeIngredients).set({ generalPriceId: spain })
+        .where(eq(schema.recipeIngredients.recipeId, recipe.id));
+      const scopedCosting = await costRecipe(shop.id, recipe, '0', '0', tx);
+      assert.equal(scopedCosting.ingredientsCost, 0);
+      assert.equal(scopedCosting.costComplete, false);
       tx.rollback();
     }), /Rollback/);
   } finally {
@@ -134,18 +166,18 @@ test('mixed inventory and fallback prices count as fully costed without claiming
   assert.equal(costing.ingredients[1]?.lineCost, 18);
   assert.equal(costing.inStock, false);
   assert.notEqual(costing.retailPrice, '0.0000');
-  assert.deepEqual(db.onlyCallTo('select', 'recipeIngredients').joins, ['leftJoin', 'leftJoin']);
+  assert.deepEqual(db.onlyCallTo('select', 'recipeIngredients').joins, ['innerJoin', 'leftJoin', 'leftJoin']);
 });
 
 test('preserved links with unresolved base conversion cannot count as valid zero-cost matches', async () => {
   const db = new FakeDb({ 'select:recipeIngredients': [[
-    { inventoryItemId: null, generalPriceId: 'price-legacy', rawName: 'Milk', quantity: '1', rawSrcUnit: 'cup', baseUnitAmount: null, averageUnitCost: null, currentQuantity: null },
+    { inventoryItemId: null, generalPriceId: 'price-unresolved', rawName: 'Milk', quantity: '1', rawSrcUnit: 'cup', baseUnitAmount: null, averageUnitCost: null, currentQuantity: null },
   ]] });
   const recipe = { id: 'recipe-1', prepTimeMinutes: 0, yieldQuantity: '1', targetMarginPct: '30' } as typeof recipes.$inferSelect;
   const costing = await costRecipe('shop-1', recipe, '30', '0', asDatabase(db));
   assert.equal(costing.linkedCount, 0);
   assert.equal(costing.ingredients[0]?.linked, false);
-  assert.equal(costing.ingredients[0]?.generalPriceId, 'price-legacy');
+  assert.equal(costing.ingredients[0]?.generalPriceId, 'price-unresolved');
   assert.equal(costing.retailPrice, null);
   assert.equal(costing.unitCost, null);
   assert.equal(costing.ingredients[0]?.lineCost, null);

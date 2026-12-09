@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeDb } from './support/fakeDb.js';
 import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
+import { queueVersionedMutation } from './support/versionedMutation.js';
 import { manualProductSchema, prepareManualProduct } from '../src/lib/manualProduct.js';
 import { ingredientLineCost } from '../src/lib/pricing.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
@@ -49,7 +50,7 @@ test('manual product endpoint saves normalized package pricing to general prices
     assert.equal(saved.baseUnit, 'g');
     assert.equal(saved.baseUnitAmount, '250.000');
     assert.equal(saved.baseUnitCost, '0.018000');
-    assert.equal(saved.shopId, undefined);
+    assert.equal(saved.manualShopId, SHOP_ID);
     assert.deepEqual(db.callSequence(), ['select:recipes', 'insert:generalPrices']);
   } finally { await h.close(); }
 });
@@ -123,11 +124,16 @@ test('manual replacement saves selected recipe usage and general-price link with
   try {
     const create = await h.app.inject({ method: 'POST', url: `/api/v1/recipes/${ID}/manual-product`, payload: selected });
     assert.equal(create.statusCode, 201, create.body);
-    const save = await h.app.inject({ method: 'PATCH', url: `/api/v1/recipes/${ID}`, payload: {
-      ingredients: [{ rawName: selected.name, rawMaterialName: selected.rawMaterialName,
-        quantity: selected.quantity, rawSrcUnit: selected.rawSrcUnit,
-        generalPriceId: create.json().product.id, inventoryItemId: null }],
-    } });
+    const save = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(db, ID),
+      payload: {
+        ingredients: [{ rawName: selected.name, rawMaterialName: selected.rawMaterialName,
+          quantity: selected.quantity, rawSrcUnit: selected.rawSrcUnit,
+          generalPriceId: create.json().product.id, inventoryItemId: null }],
+      },
+    });
     assert.equal(save.statusCode, 200, save.body);
     const [saved] = db.onlyCallTo('insert', 'recipeIngredients').values as Record<string, unknown>[];
     assert.equal(saved?.inventoryItemId, null);

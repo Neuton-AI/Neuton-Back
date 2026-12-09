@@ -20,7 +20,7 @@ import { SyncEventsController } from './sync-events.controller.js';
       provide: SyncEventSource,
       inject: [SyncEvents],
       useFactory: (events: SyncEvents) => new PostgresSyncEvents(
-        resolveDirectDatabaseUrl(env.DATABASE_URL, env.DIRECT_DATABASE_URL), events,
+        resolveDirectDatabaseUrl(env.DIRECT_DATABASE_URL), events,
       ),
     },
     { provide: SYNC_DATABASE, useValue: db },

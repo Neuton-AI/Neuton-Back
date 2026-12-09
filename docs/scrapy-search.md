@@ -8,19 +8,11 @@ Set the following in the API and processing worker environments.
 | `SCRAPY_API_KEY` | Secret reference containing the full Scrapy developer key. |
 | `SCRAPY_API_TIMEOUT_MS` | Optional request timeout in milliseconds. Defaults to 5000. |
 
-Users enter a two-letter country code when creating a shop. Receipt enrichment, recipe ingredient pricing, and barcode lookup use the saved shop country. New Scrapy recipe prices are keyed by country, material name, and SKU. Historical and manually entered prices keep their original IDs.
+Every shop requires a two-letter uppercase `countryCode` (`shops.country_code NOT NULL`), collected during shop creation. Receipt enrichment, recipe ingredient fallback pricing, and recipe-editor barcode lookup send authenticated requests scoped to the active shop's saved country.
 
-## Cutover
+Supermarket catalog prices in `general_prices` are keyed by `(country_code, raw_material_name, sku)` with `shop_id IS NULL`. Manual product prices created from the recipe editor are scoped to `shop_id` with `country_code IS NULL` so manual entries link within their owning shop and catalog offers never cross countries.
 
-1. Confirm Scrapy has enabled the intended countries. Use the deployed secret reference to verify a name search with `alternativeQuery` and an exact SKU search. Check that the returned rows match the requested country.
-2. Verify and populate the country for existing shops that need Scrapy. Shops with a blank country can still review receipts and recipes, but Scrapy enrichment and barcode pricing need a saved country.
-3. Coordinate migrations `0057` and `0058` with the Neuton API, worker, and shop creation form. Migration `0058` replaces the original price uniqueness index, which the old worker and barcode API used as their upsert target.
-4. Verify receipt extraction, recipe ingredient pricing, and editor barcode lookup. Check `supermarket_search_failed` events for upstream status, code, request ID and retry timing.
+## Verification
 
-
-## Migration history
-
-The order migrations previously published as `0057_retire_order_upload_storage.sql` and
-`0058_require_order_financial_snapshots.sql` retain their SQL and are now numbered `0059`
-and `0060`. The migration runner matches their original ledger names and verifies the same
-checksum, so existing databases skip them and fresh databases run them under the new names.
+1. Confirm Scrapy has enabled the intended countries. Use the deployed secret reference to verify a name search with `alternativeQuery` and an exact SKU search, and check that returned rows match the requested `countryCode`.
+2. Verify receipt extraction, recipe ingredient fallback pricing, manual product creation, and editor barcode lookup. Check `supermarket_search_failed` events for upstream status, code, request ID, and retry timing.

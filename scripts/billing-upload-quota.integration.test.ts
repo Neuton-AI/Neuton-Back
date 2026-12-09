@@ -26,8 +26,8 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     const userId = randomUUID();
     const otherUserId = randomUUID();
     const orderId = randomUUID();
-    await sql`insert into shops (id, name, slug, timezone) values
-      (${shopId}, 'Upload quota', ${shopId}, 'UTC'), (${otherShopId}, 'Other shop', ${otherShopId}, 'UTC')`;
+    await sql`insert into shops (country_code, id, name, slug, timezone) values
+      ('ES', ${shopId}, 'Upload quota', ${shopId}, 'UTC'), ('ES', ${otherShopId}, 'Other shop', ${otherShopId}, 'UTC')`;
     await sql`insert into users (id, email) values
       (${userId}, ${`${userId}@example.test`}), (${otherUserId}, ${`${otherUserId}@example.test`})`;
     await sql`insert into recipes (shop_id, name, status)
@@ -60,10 +60,10 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     assert.deepEqual(await presign(receipt), first);
 
     const recipes = new RecipePersistence();
-    const imported = { clientRequestId: randomUUID(), kind: 'product', sources };
+    const imported = { clientRequestId: randomUUID(), kind: 'recipe', sources };
     const results = await Promise.allSettled([
       recipes.createRecipe(shopId, recipeSchema.parse({
-        name: 'Manual', ingredients: [{ rawName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
+        name: 'Manual', ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
       })),
       presign(imported),
     ]);
@@ -72,12 +72,12 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     assert.equal(rejected?.reason.code, 'QUOTA_EXCEEDED');
     const current = await readShopUsage(db, shopId, new Date());
     assert.equal(current.recipes.used + current.recipes.reserved, 5);
-    const [manual, product] = results;
+    const [manual, scanned] = results;
     if (manual?.status === 'fulfilled') {
-      await recipes.archiveRecipe(shopId, manual.value.id, false);
+      await recipes.archiveRecipe(shopId, manual.value.id);
       await presign(imported);
     } else {
-      assert.equal(product?.status, 'fulfilled');
+      assert.equal(scanned?.status, 'fulfilled');
     }
     assert.equal((await presign(imported, shopId, otherUserId)).uploadId, imported.clientRequestId);
     const final = await readShopUsage(db, shopId, new Date());
@@ -85,10 +85,21 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     await assert.rejects(presign({ kind: 'recipe', sources }), { code: 'QUOTA_EXCEEDED' });
     const clientRequestId = randomUUID();
     await assert.rejects(presign({ clientRequestId, kind: 'order', orderId, sources }), { name: 'ZodError' });
+    await assert.rejects(presign({ clientRequestId, kind: 'product', sources }), { name: 'ZodError' });
     await assert.rejects(presign({ clientRequestId, kind: 'receipt', orderId, sources }), { name: 'ZodError' });
     const retiredUploads = await sql`select id from media_uploads where id = ${clientRequestId}`;
     assert.deepEqual([...retiredUploads], []);
     assert.deepEqual(await readShopUsage(db, shopId, new Date()), final);
+
+    const insertKind = (kind: string) => sql`insert into media_uploads (shop_id, kind, sources)
+      values (${shopId}, ${kind}, ${sql.json([{ storagePath: `${shopId}/test.jpg` }])}) returning kind`;
+    for (const kind of ['product', 'order']) {
+      await assert.rejects(insertKind(kind), { code: '23514', constraint_name: 'media_uploads_kind_check' });
+    }
+    for (const kind of ['receipt', 'recipe']) {
+      const [saved] = await insertKind(kind);
+      assert.equal(saved?.kind, kind);
+    }
   } finally {
     await sql.end();
   }
@@ -109,7 +120,7 @@ for (const [plan, recipeLimit, receiptLimit] of [
     const shopId = randomUUID();
     const userId = randomUUID();
     try {
-      await sql`insert into shops (id, name, slug, timezone) values (${shopId}, ${plan}, ${shopId}, 'UTC')`;
+      await sql`insert into shops (country_code, id, name, slug, timezone) values ('ES', ${shopId}, ${plan}, ${shopId}, 'UTC')`;
       await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
       if (plan !== 'free') {
         await sql`insert into shop_billing (shop_id, plan, access_until)
@@ -137,7 +148,7 @@ for (const [plan, recipeLimit, receiptLimit] of [
       });
       const recipeResults = await Promise.allSettled([
         new RecipePersistence().createRecipe(shopId, recipeSchema.parse({
-          name: 'Manual', ingredients: [{ rawName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
+          name: 'Manual', ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
         })),
         presign('recipe'),
       ]);

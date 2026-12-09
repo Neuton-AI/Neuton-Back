@@ -1,7 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { ActorContext } from '../identity/contracts.js';
 import { requireShopPermission } from '../identity/authorization.js';
-import { forbidden } from '../../lib/errors.js';
 import { recordAudit, type AuditInput } from '../../lib/audit.js';
 import {
   ReceiptsPersistence,
@@ -93,8 +92,5 @@ export class ReceiptsService {
       metadata: { accepted: outcome.accepted, rejected: outcome.rejected },
     });
     return outcome;
-  }
-  delete(): never {
-    throw forbidden('Receipt deletion is unavailable');
   }
 }

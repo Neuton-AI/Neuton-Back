@@ -24,9 +24,6 @@ export function mapReceipt(row: Receipt): ReceiptDto {
     id: row.id,
     shopId: row.shopId,
     uploadedBy: row.uploadedBy,
-    storagePath: row.storagePath,
-    contentType: row.contentType,
-    originalFilename: row.originalFilename,
     merchantName: row.merchantName,
     merchantAddress: row.merchantAddress,
     receiptDate: row.receiptDate,
@@ -79,13 +76,22 @@ export class ReceiptsPersistence {
   async list(shopId: string, query: ReceiptQuery): Promise<ReceiptDto[]> {
     const conditions = [eq(receipts.shopId, shopId)];
     if (query.status) conditions.push(eq(receipts.status, query.status));
-    if (query.search)
+    if (query.search) {
+      const pattern = `%${query.search}%`;
       conditions.push(
         or(
-          ilike(receipts.merchantName, '%' + query.search + '%'),
-          ilike(receipts.originalFilename, '%' + query.search + '%'),
+          ilike(receipts.merchantName, pattern),
+          sql`EXISTS (
+            SELECT 1 FROM ${mediaUploads}
+            CROSS JOIN LATERAL jsonb_array_elements(${mediaUploads.sources}) AS source
+            WHERE ${mediaUploads.receiptId} = ${receipts.id}
+              AND ${mediaUploads.shopId} = ${receipts.shopId}
+              AND ${mediaUploads.kind} = 'receipt'
+              AND source->>'originalFilename' ILIKE ${pattern}
+          )`,
         )!,
       );
+    }
     const rows = await this.database
       .select()
       .from(receipts)

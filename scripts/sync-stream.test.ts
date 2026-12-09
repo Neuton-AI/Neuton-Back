@@ -128,7 +128,7 @@ test('the PostgreSQL stream stops after a shop membership is removed', {
   const abort = new AbortController();
   try {
     await db.execute(sql`insert into users(id,email,password_hash) values (${userId}::uuid,${email},'unused-fixture-hash')`);
-    await db.execute(sql`insert into shops(id,name,slug) values (${shopId}::uuid,'Stream fixture',${shopId})`);
+    await db.execute(sql`insert into shops(country_code, id,name,slug) values ('ES', ${shopId}::uuid,'Stream fixture',${shopId})`);
     await db.execute(sql`insert into shop_members(shop_id,user_id,role) values (${shopId}::uuid,${userId}::uuid,'member')`);
     await app.listen(0, '127.0.0.1');
     const { port } = app.getHttpServer().address() as { port: number };

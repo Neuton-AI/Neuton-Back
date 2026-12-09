@@ -16,8 +16,8 @@ test('billing usage stays shop-scoped across a timezone change and month rollove
     const { readShopUsage } = await import('../src/modules/billing/usage.persistence.js');
     const shopId = randomUUID();
     const otherId = randomUUID();
-    await sql`insert into shops (id, name, slug, timezone) values
-      (${shopId}, 'Usage fixture', ${shopId}, 'America/New_York'), (${otherId}, 'Other', ${otherId}, 'UTC')`;
+    await sql`insert into shops (country_code, id, name, slug, timezone) values
+      ('ES', ${shopId}, 'Usage fixture', ${shopId}, 'America/New_York'), ('ES', ${otherId}, 'Other', ${otherId}, 'UTC')`;
     await sql`insert into shop_billing (shop_id, plan) values (${shopId}, 'solo')`;
     await sql`insert into recipes (shop_id, name, status, is_active) values
       (${shopId}, 'Saved', 'verified', true), (${shopId}, 'Archived', 'verified', false),

@@ -8,4 +8,8 @@ The database updates `shops.sync_revision` and stamps `document_versions.change_
 
 The access key is derived from the current membership and permission grants. A mismatched key or a cursor ahead of the shop yields `reset`. Refresh the session, clear cached data outside the new access scope, and request a fresh snapshot. Complete loss of shop access returns `403` and causes the client to remove the local shop partition after session refresh.
 
-The existing shop SSE stream sends reconcile hints on reconnect and after committed document changes. A committed role change signals the affected member's open streams without waiting for a document edit. Apply migration `0056_incremental_shop_sync.sql` and deploy the backend before deploying the frontend that uses `/sync/changes`. A frontend rollback can still use `/sync/check` while the additive migration remains in place.
+The shop SSE stream sends reconcile hints on reconnect and after committed document changes. A committed role change signals the affected member's open streams without waiting for a document edit.
+
+Set `DATABASE_URL` for API and worker queries and set `DIRECT_DATABASE_URL` to a direct connection to the same database for migrations, Drizzle, and PostgreSQL `LISTEN`. For Neon, turn connection pooling off when copying the direct URL. Run `npm run db:migrate` from the backend directory to initialize an empty database. The runner skips an applied baseline with the same checksum and fails on a mismatch. [Example database settings](../.env.database.example)
+
+Versioned mutations to existing documents require `X-Sync-Id`, `X-Sync-Version`, and `X-Sync-Base-Version` headers; versioned creation omits `X-Sync-Base-Version`, and reviewed `POST /api/v1/orders` executes directly.

@@ -22,7 +22,7 @@ test('payment totals stay exact and the earliest deposit date is preserved when 
   assert.equal(lowered.totalReceived, '200.00');
 });
 
-test('legacy orders have no inferred deposits and active zero totals are paid', () => {
+test('an empty ledger has no deposit and an active zero total is paid', () => {
   assert.deepEqual(summarizeOrderPayments('delivered', '25.60', []), {
     status: 'unpaid', totalReceived: '0.00', balanceDue: '25.60', refundDue: '0.00',
     depositAmount: '0.00', depositDate: null,

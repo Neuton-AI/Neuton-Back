@@ -45,8 +45,8 @@ test('one session keeps shop roles separate and observes a committed downgrade o
   try {
     await database.insert(schema.users).values(accounts);
     await database.insert(schema.shops).values([
-      { id: shopId, slug: shopId, name: 'Permission shop' },
-      { id: otherShopId, slug: otherShopId, name: 'Other shop' },
+      { countryCode: 'ES', id: shopId, slug: shopId, name: 'Permission shop', deliveryBaseFee: '5.75' },
+      { countryCode: 'ES', id: otherShopId, slug: otherShopId, name: 'Other shop' },
     ]);
     await database.insert(schema.shopMembers).values([
       { shopId, userId: owner.id, role: 'owner' },
@@ -85,9 +85,16 @@ test('one session keeps shop roles separate and observes a committed downgrade o
       assert.equal(response.statusCode, 200, response.body);
       assert.equal(response.json().orders.find((row: { id: string }) => row.id === orderId)?.netProfit, profit);
     }
+    const settings = await app.inject({ method: 'PATCH', url: '/api/v1/shop',
+      headers: headers(owner), payload: { deliveryBaseFee: 0 } });
+    assert.equal(settings.statusCode, 200, settings.body);
+    assert.equal(settings.json().shop.deliveryBaseFee, '0.00');
+    assert.equal((await get('shop', owner)).json().shop.deliveryBaseFee, '0.00');
+
     const ownerDetail = await get(`orders/${orderId}`, owner);
     assert.equal(ownerDetail.statusCode, 200, ownerDetail.body);
     assert.equal(ownerDetail.json().order.netProfit, profit);
+    assert.equal(ownerDetail.json().order.deliveryFee, '4.00');
 
     const checkStaff = async (role: 'admin' | 'member', balance: string) => {
       const memberships = await session();

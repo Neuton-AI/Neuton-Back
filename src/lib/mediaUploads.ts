@@ -18,7 +18,7 @@ export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
 const kinds = z.enum(MEDIA_KINDS);
 const uploadPermissions = {
-  receipt: 'receipts.upload', recipe: 'recipes.create', product: 'recipes.create',
+  receipt: 'receipts.upload', recipe: 'recipes.create',
 } as const satisfies Record<z.infer<typeof kinds>, ShopPermission>;
 export const sourceSchema = z.object({
   originalFilename: htmlFree(z.string().trim().max(255)).nullable().optional(),
@@ -47,9 +47,14 @@ export interface MediaUploadDeps {
 export const mediaUploadServices = { createPresignedUploadUrl, getObjectMetadata, enqueueMediaJob };
 
 export function validateSourceLimits(sources: z.infer<typeof sourceSchema>[]) {
-  if (!sources.length || sources.length > MAX_DOCUMENT_SOURCES) throw badRequest('Select between 1 and 4 files');
+  if (!Array.isArray(sources) || !sources.length || sources.length > MAX_DOCUMENT_SOURCES) {
+    throw badRequest('Select between 1 and 4 files');
+  }
   let total = 0;
   for (const source of sources) {
+    if (!source || !Number.isInteger(source.byteSize) || source.byteSize <= 0) {
+      throw badRequest('Invalid document source size');
+    }
     assertContentType(source.contentType);
     if (source.byteSize > Math.min(MAX_SOURCE_BYTES, env.MAX_UPLOAD_BYTES)) throw tooLarge('Each file must be 10 MB or smaller');
     total += source.byteSize;
@@ -62,7 +67,7 @@ export const uploadDocumentBinding = {
   receipt: sql`${mediaUploads.kind} = 'receipt' AND ${mediaUploads.recipeId} IS NULL
     AND EXISTS (SELECT 1 FROM ${receipts} WHERE ${receipts.id} = ${mediaUploads.receiptId}
       AND ${receipts.shopId} = ${mediaUploads.shopId})`,
-  recipe: sql`${mediaUploads.kind} IN ('recipe', 'product') AND ${mediaUploads.receiptId} IS NULL
+  recipe: sql`${mediaUploads.kind} = 'recipe' AND ${mediaUploads.receiptId} IS NULL
     AND EXISTS (SELECT 1 FROM ${recipes} WHERE ${recipes.id} = ${mediaUploads.recipeId}
       AND ${recipes.shopId} = ${mediaUploads.shopId})`,
 };
@@ -125,7 +130,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
   authorizeUpload(input.role, body.kind);
   validateSourceLimits(body.sources);
   const id = body.clientRequestId ?? randomUUID();
-  const storageKinds = { receipt: 'receipts', recipe: 'recipes', product: 'products' } as const;
+  const storageKinds = { receipt: 'receipts', recipe: 'recipes' } as const;
   const sources: UploadSource[] = body.sources.map((source) => ({
     sourceId: randomUUID(), originalFilename: source.originalFilename ?? null,
     contentType: assertContentType(source.contentType), byteSize: source.byteSize,
@@ -151,15 +156,14 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       await refreshUploadHold(tx, existing);
       return existing;
     }
-    await reserveUploadCapacity(tx, input.shopId, body.kind === 'receipt' ? 'receipt' : 'recipe', id);
+    await reserveUploadCapacity(tx, input.shopId, body.kind, id);
     let receiptId: string | null = null;
     let recipeId: string | null = null;
     if (body.kind === 'receipt') {
       const [receipt] = await tx.insert(receipts).values({
         // The offline placeholder and the server row share one stable identity.
         id,
-        shopId: input.shopId, uploadedBy: input.userId, storagePath: first.storagePath,
-        contentType: first.contentType, originalFilename: first.originalFilename,
+        shopId: input.shopId, uploadedBy: input.userId,
         currency: input.currency, status: 'pending', progressMessage: 'Uploading document',
       }).returning({ id: receipts.id });
       if (!receipt) throw new Error('Receipt insert returned no row');
@@ -168,7 +172,7 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
       const [recipe] = await tx.insert(recipes).values({
         id,
         shopId: input.shopId, name: `${(first.originalFilename ?? 'Document').slice(0, 160)} (${id})`,
-        storagePath: first.storagePath, status: 'pending', yieldQuantity: '1', yieldUnit: 'portion', allergens: [],
+        status: 'pending', yieldQuantity: '1', yieldUnit: 'portion', allergens: [],
       }).returning({ id: recipes.id });
       if (!recipe) throw new Error('Recipe insert returned no row');
       recipeId = recipe.id;
@@ -207,12 +211,9 @@ export async function completeDocument(deps: MediaUploadDeps, input: {
   });
   const identity = { uploadId: upload.id, receiptId: upload.receiptId, recipeId: upload.recipeId };
   if (upload.processedAt) return { ...identity, queued: true, jobId: mediaJobId(upload.id, quotaLeaseToken) };
-  const first = upload.sources[0]!;
   const enqueued = await deps.enqueueMediaJob({
     uploadId: upload.id, shopId: upload.shopId, uploadedBy: upload.uploadedBy,
-    kind, sources: upload.sources, storagePath: first.storagePath,
-    contentType: first.contentType, originalFilename: first.originalFilename,
-    ...(quotaLeaseToken ? { quotaLeaseToken } : {}), traceId: input.traceId,
+    kind, quotaLeaseToken, traceId: input.traceId,
   });
   return { ...identity, ...enqueued };
 }

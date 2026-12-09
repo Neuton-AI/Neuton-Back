@@ -92,7 +92,7 @@ test('approved full refunds end the current entitlement and retry cancellation',
   const testLock = await sql.reserve();
   try {
     await testLock`select pg_advisory_lock(hashtext('test:paddle-event-inbox'))`;
-    await db.insert(shops).values({ id: shopId, name: 'Refunded shop', slug: shopId });
+    await db.insert(shops).values({ countryCode: 'ES', id: shopId, name: 'Refunded shop', slug: shopId });
     await db.insert(recipes).values({ shopId, name: 'Kept recipe' });
     await db.insert(shopBilling).values({
       shopId, environment: 'sandbox', customerId, subscriptionId, providerStatus: 'active', plan: 'solo',
