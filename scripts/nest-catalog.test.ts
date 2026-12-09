@@ -6,7 +6,6 @@ import type { Database } from '../src/db/client.js';
 import type { Category, InventoryItem, Recipe } from '../src/db/schema/catalog.js';
 import { availableRecipeQuota, FakeDb } from './support/fakeDb.js';
 import { buildNestCatalogApp, SHOP_ID } from './support/nestCatalogApp.js';
-import { buildCatalogApp } from './support/catalogApp.js';
 
 const createdAt = new Date('2026-01-01T00:00:00Z');
 const category = {
@@ -38,40 +37,24 @@ const ingredient = {
   name: 'Flour', currentQuantity: '0.000', averageUnitCost: '0.002000',
 };
 
-test('Nest catalog reads map explicit fields and preserve legacy decimal/date envelopes', async () => {
+test('catalog reads expose explicit fields and preserve decimal and date precision', async () => {
   const database = new FakeDb({
-    'select:categories': [[{ ...category, privateColumn: 'do not expose' }], [category]],
-    'select:inventoryItems': [
-      [{ ...inventory, privateColumn: 'do not expose' }, { ...inventory, reorderLevel: null }],
-      [inventory, { ...inventory, reorderLevel: null }],
-    ],
+    'select:categories': [[{ ...category, privateColumn: 'do not expose' }]],
+    'select:inventoryItems': [[{ ...inventory, privateColumn: 'do not expose' }, { ...inventory, reorderLevel: null }]],
   });
-  const db = database as unknown as Database;
-  const nest = await buildNestCatalogApp(db, 'member');
-  const legacy = await buildCatalogApp('member');
-  legacy.use({ db, deleteObject: async () => {} });
+  const nest = await buildNestCatalogApp(database as unknown as Database, 'member');
   try {
-    for (const path of ['/categories', '/inventory']) {
-      const next = await request(nest.app.getHttpServer()).get(`/api/v1${path}`).set(headers);
-      const previous = await legacy.app.inject({ method: 'GET', url: `/api/v1${path}` });
-      assert.equal(next.status, 200);
-      assert.equal(previous.statusCode, 200);
-      assert.deepEqual(next.body, previous.json());
-      assert.equal(JSON.stringify(next.body).includes('privateColumn'), false);
-      if (path === '/categories') {
-        assert.deepEqual(next.body.categories, [JSON.parse(JSON.stringify(category))]);
-      }
-      if (path === '/inventory') {
-        assert.deepEqual(next.body.items[0], { ...JSON.parse(JSON.stringify(inventory)), isLowStock: true });
-        assert.equal(next.body.items[0].baseUnitCost, '0.002000');
-        assert.equal(next.body.items[0].createdAt, createdAt.toISOString());
-        assert.equal(next.body.items[0].isLowStock, true, 'threshold equality counts as low');
-        assert.equal(next.body.items[1].isLowStock, false, 'no threshold is not low stock');
-      }
-    }
+    const api = request(nest.app.getHttpServer());
+    const categories = await api.get('/api/v1/categories').set(headers).expect(200);
+    assert.deepEqual(categories.body, { categories: [JSON.parse(JSON.stringify(category))] });
+    const stocked = await api.get('/api/v1/inventory').set(headers).expect(200);
+    const saved = JSON.parse(JSON.stringify(inventory));
+    assert.deepEqual(stocked.body, { items: [
+      { ...saved, isLowStock: true },
+      { ...saved, reorderLevel: null, isLowStock: false },
+    ] });
   } finally {
     await nest.close();
-    await legacy.close();
   }
 });
 
@@ -92,34 +75,35 @@ test('Nest catalog rejects unauthenticated, foreign-shop and invalid queries bef
   }
 });
 
-test('Nest recipe list/detail preserve reviewed values with explicit nested DTOs and legacy parity', async () => {
+test('recipe list and detail expose reviewed values and include sources only in detail', async () => {
   const row = { ...recipe, privateColumn: 'hidden', steps: [{ ...recipe.steps[0]!, privateNote: 'hidden' }] };
   const source = {
     sourceId: 'page', storagePath: `${SHOP_ID}/page.jpg`, contentType: 'image/jpeg',
     originalFilename: 'bread.jpg', byteSize: 50, privateNote: 'hidden',
   };
   const database = new FakeDb({
-    'select:recipes': [[row], [row], [row], [row]],
-    'select:recipeIngredients': [[ingredient], [ingredient], [ingredient], [ingredient]],
-    'select:mediaUploads': [[{ sources: [source] }], [{ sources: [source] }]],
+    'select:recipes': [[row], [row]],
+    'select:recipeIngredients': [[ingredient], [ingredient]],
+    'select:mediaUploads': [[{ sources: [source] }]],
   });
-  const db = database as unknown as Database;
-  const nest = await buildNestCatalogApp(db, 'member');
-  const legacy = await buildCatalogApp('member');
-  legacy.use({ db, deleteObject: async () => {} });
+  const nest = await buildNestCatalogApp(database as unknown as Database, 'member');
   try {
-    for (const path of ['/recipes?includeUnverified=true', `/recipes/${recipe.id}`]) {
-      const next = await request(nest.app.getHttpServer()).get(`/api/v1${path}`).set(headers);
-      const previous = await legacy.app.inject({ method: 'GET', url: `/api/v1${path}` });
-      assert.equal(next.status, 200);
-      assert.deepEqual(next.body, previous.json());
-      const value = next.body.recipe ?? next.body.recipes[0];
+    const api = request(nest.app.getHttpServer());
+    const list = await api.get('/api/v1/recipes?includeUnverified=true').set(headers).expect(200);
+    const detail = await api.get(`/api/v1/recipes/${recipe.id}`).set(headers).expect(200);
+    assert.equal(list.body.recipes.length, 1);
+    assert.equal(list.body.recipes[0].sources, undefined);
+    assert.deepEqual(detail.body.recipe.sources, [{
+      sourceId: source.sourceId, storagePath: source.storagePath, contentType: source.contentType,
+      originalFilename: source.originalFilename, byteSize: source.byteSize,
+    }]);
+    for (const value of [list.body.recipes[0], detail.body.recipe]) {
       const { costing, sources, ...publicRecipe } = value;
       assert.deepEqual(publicRecipe, {
         ...JSON.parse(JSON.stringify(recipe)),
         orderPricing: { unitPrice: '0.13', unitCost: '0.1000', costComplete: true },
         orderPricingError: null,
-      }, 'retain every existing public recipe field and add the pricing projection');
+      });
       assert.deepEqual(value.steps, recipe.steps);
       assert.equal(value.yieldQuantity, '2.000');
       assert.equal(value.createdAt, createdAt.toISOString());
@@ -127,15 +111,10 @@ test('Nest recipe list/detail preserve reviewed values with explicit nested DTOs
       assert.equal(costing.ingredients[0].baseUnitAmount, '100.000');
       assert.equal(costing.inStock, false);
       assert.equal(costing.unitCost, 0.1);
-      assert.equal(JSON.stringify(next.body).includes('hidden'), false);
-      if (sources) assert.deepEqual(sources, [{
-        sourceId: source.sourceId, storagePath: source.storagePath, contentType: source.contentType,
-        originalFilename: source.originalFilename, byteSize: source.byteSize,
-      }]);
+      assert.equal(JSON.stringify({ costing, sources }).includes('hidden'), false);
     }
   } finally {
     await nest.close();
-    await legacy.close();
   }
 });
 
