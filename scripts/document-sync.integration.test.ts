@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { ActorContext } from '../src/modules/identity/contracts.js';
-import type { SyncMutation } from '../src/modules/sync/contracts.js';
+import type { ChangesRequest, DocumentKind, SyncMutation } from '../src/modules/sync/contracts.js';
 import { AppError } from '../src/lib/errors.js';
 import { apiLogger } from '../src/lib/logger/index.js';
 import { projectOrderResponse } from '../src/modules/orders/order-response.js';
@@ -36,6 +36,7 @@ test(
       await db.execute(
         sql`insert into shops(country_code, id,name,slug) values ('ES', ${shopId}::uuid,'Sync fixture',${shopId})`,
       );
+      await db.execute(sql`insert into shop_members(shop_id,user_id,role) values (${shopId},${userId},'owner')`);
       await db.execute(
         sql`insert into recipes(id,shop_id,name,status) values (${recipeId}::uuid,${shopId}::uuid,'Original','unverified')`,
       );
@@ -43,31 +44,44 @@ test(
         cookie: '__Host-neuton-session=test-session',
         'x-shop-id': shopId,
       };
-      const check = () =>
-        app.inject({
+      const changes = async (payload: ChangesRequest = {}) => {
+        const response = await app.inject({
           method: 'POST',
-          url: '/api/v1/sync/check',
+          url: '/api/v1/sync/changes',
           headers,
-          payload: { documents: [] },
+          payload,
         });
+        assert.equal(response.statusCode, 200, response.body);
+        const page = response.json() as {
+          status: string;
+          kinds: DocumentKind[];
+          cursor: string;
+          accessKey: string;
+          documents: { kind: DocumentKind; id: string; updatedAt: number; deleted: boolean }[];
+        };
+        assert.equal(page.status, 'changes');
+        return page;
+      };
+      const document = async (id: string) => {
+        const result = (await changes()).documents.find((entry) => entry.id === id);
+        assert.ok(result, `Expected sync metadata for ${id}`);
+        return result;
+      };
       await db.execute(sql`insert into shops(country_code, id,name,slug) values ('ES', ${foreignShopId}::uuid,'Foreign shop',${foreignShopId})`);
       await db.execute(sql`insert into orders(id,shop_id,order_number,profit_snapshot)
         values (${foreignDocuments[0].id}::uuid,${foreignShopId}::uuid,1,0)`);
       await db.execute(sql`insert into receipts(id,shop_id) values (${foreignDocuments[1].id}::uuid,${foreignShopId}::uuid)`);
       await db.execute(sql`insert into recipes(id,shop_id,name) values (${foreignDocuments[2].id}::uuid,${foreignShopId}::uuid,'Foreign recipe')`);
-      const compared = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
-        payload: { documents: foreignDocuments.map(({ kind, id }) => ({ kind, id, updatedAt: 1 })) } });
-      assert.equal(compared.statusCode, 200, compared.body);
-      assert.deepEqual(compared.json().toPush, []);
-      assert.deepEqual(compared.json().toPull.map(({ id }: { id: string }) => id), [recipeId]);
+      const initial = await changes();
+      assert.deepEqual(initial.kinds, ['receipt', 'recipe', 'order']);
+      assert.deepEqual(initial.documents.map(({ id }) => id), [recipeId]);
       for (const { endpoint, id } of foreignDocuments) {
         const snapshot = await app.inject({ method: 'GET', url: `/api/v1/${endpoint}/${id}`,
           headers: { ...headers, 'x-sync-snapshot': 'true' } });
         assert.equal(snapshot.statusCode, 404, snapshot.body);
         assert.equal(snapshot.json().error.message, 'Document not found');
       }
-      const first = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId);
-      assert.equal(first.id, recipeId);
+      const first = initial.documents[0]!;
       const version = first.updatedAt + 100;
       const sync = new SyncService(new SyncPersistence(db));
       const actor: ActorContext = {
@@ -135,7 +149,7 @@ test(
       const pushed = await patch('First edit', version, mutationId);
       assert.equal(pushed.statusCode, 200, pushed.body);
       assert.equal(pushed.json().recipe.name, 'First edit');
-      assert.equal((await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt, version);
+      assert.equal((await document(recipeId)).updatedAt, version);
       assert.deepEqual(
         (await patch('First edit', version, mutationId)).json(),
         pushed.json(),
@@ -153,26 +167,18 @@ test(
         sql`select name from recipes where id=${recipeId}::uuid`,
       );
       assert.equal(row[0]?.name, 'Newer edit');
-      const equal = await app.inject({
-        method: 'POST',
-        url: '/api/v1/sync/check',
-        headers,
-        payload: {
-          documents: [
-            { kind: 'recipe', id: recipeId, updatedAt: version + 100 },
-          ],
-        },
-      });
-      assert.deepEqual(equal.json(), { toPush: [], toPull: [] });
+      const current = await changes();
+      const { cursor, accessKey } = current;
+      assert.deepEqual((await changes({ cursor, accessKey })).documents, []);
       const invalid = await patch('', version + 200);
       assert.equal(invalid.statusCode, 400);
-      assert.equal((await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt, version + 100);
+      assert.equal((await document(recipeId)).updatedAt, version + 100);
       assert.equal(
         (
           await app.inject({
             method: 'POST',
-            url: '/api/v1/sync/check',
-            payload: { documents: [] },
+            url: '/api/v1/sync/changes',
+            payload: {},
           })
         ).statusCode,
         401,
@@ -181,9 +187,9 @@ test(
         (
           await app.inject({
             method: 'POST',
-            url: '/api/v1/sync/check',
+            url: '/api/v1/sync/changes',
             headers: { ...headers, 'x-shop-id': randomUUID() },
-            payload: { documents: [] },
+            payload: {},
           })
         ).statusCode,
         403,
@@ -194,12 +200,12 @@ test(
       await db.execute(
         sql`update recipe_ingredients set inventory_item_id=${inventoryId}::uuid where recipe_id=${recipeId}::uuid`,
       );
-      const beforeCostChange = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
+      const beforeCostChange = (await document(recipeId)).updatedAt;
       await db.execute(
         sql`update inventory_items set base_unit_cost=0.003, base_unit_average_cost=0.003 where id=${inventoryId}::uuid`,
       );
-      assert.ok((await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt > beforeCostChange);
-      const beforeShopChange = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
+      const beforeShopChange = (await document(recipeId)).updatedAt;
+      assert.ok(beforeShopChange > beforeCostChange);
       await db.execute(
         sql`update shops set target_profit_margin=35 where id=${shopId}::uuid`,
       );
@@ -232,7 +238,7 @@ test(
           await db.execute(sql`alter table document_mutations drop constraint ${sql.identifier(constraintName)}`);
         }
       };
-      const beforeRecipeRollback = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId);
+      const beforeRecipeRollback = await document(recipeId);
       const recipeAudits = () => db.execute(sql`select count(*)::int as count from audit_logs
         where shop_id=${shopId}::uuid and resource_id=${recipeId}::uuid and event_type='RECIPE_UPDATED'`);
       const auditCountBefore = (await recipeAudits())[0]?.count;
@@ -327,7 +333,7 @@ test(
           'x-sync-base-version': String(base),
         },
       });
-      const referencedVersion = (await check()).json().toPull.find((document: { id: string }) => document.id === orderRecipeId).updatedAt;
+      const referencedVersion = (await document(orderRecipeId)).updatedAt;
       const archiveReferenced = await archiveRecipe(orderRecipeId, randomUUID(), referencedVersion, referencedVersion + 1);
       assert.equal(archiveReferenced.statusCode, 200, archiveReferenced.body);
       const retainedOrder = await app.inject({ method: 'GET', url: `/api/v1/orders/${createdOrderId}`, headers });
@@ -375,10 +381,10 @@ test(
       assert.equal(cancelled.statusCode, 200, cancelled.body);
       assert.deepEqual(cancelled.json(), { outcome: 'deleted', orderId: createdOrderId });
       assert.deepEqual((await cancel(cancelMutation)).json(), cancelled.json());
-      assert.equal((await check()).json().toPull.find((document: { id: string }) => document.id === createdOrderId).deleted, true);
+      assert.equal((await document(createdOrderId)).deleted, true);
       assert.deepEqual((await audits()).map(row => row.event_type), [...beforeCancelAudits, 'ORDER_CANCELLED']);
 
-      const beforeArchive = (await check()).json().toPull.find((document: { id: string }) => document.id === recipeId).updatedAt;
+      const beforeArchive = (await document(recipeId)).updatedAt;
       assert.ok(beforeArchive > beforeShopChange);
       const archiveId = randomUUID();
       const archivedVersion = beforeArchive + 100;
@@ -386,10 +392,7 @@ test(
       assert.equal(archived.statusCode, 200, archived.body);
       assert.deepEqual(archived.json(), { ok: true });
       assert.deepEqual((await archiveRecipe(recipeId, archiveId, beforeArchive, archivedVersion)).json(), archived.json());
-      const legacyCache = await app.inject({ method: 'POST', url: '/api/v1/sync/check', headers,
-        payload: { documents: [{ kind: 'recipe', id: recipeId, updatedAt: archivedVersion, deleted: true }] } });
-      assert.deepEqual(legacyCache.json().toPull.find((document: { id: string }) => document.id === recipeId),
-        { kind: 'recipe', id: recipeId, updatedAt: archivedVersion, deleted: false });
+      assert.deepEqual(await document(recipeId), { kind: 'recipe', id: recipeId, updatedAt: archivedVersion, deleted: false });
       assert.deepEqual((await archiveRecipe(recipeId, randomUUID(), archivedVersion, archivedVersion + 100)).json(), archived.json());
       const snapshot = await app.inject({ method: 'GET', url: `/api/v1/recipes/${recipeId}`,
         headers: { ...headers, 'x-sync-snapshot': 'true' } });
@@ -446,7 +449,7 @@ test(
         sql`select count(*)::int as count from receipts where id=${uploadId}::uuid`,
       );
       assert.equal(count[0]?.count, 1);
-      const receiptVersion = (await check()).json().toPull.find((document: {id:string}) => document.id === uploadId).updatedAt;
+      const receiptVersion = (await document(uploadId)).updatedAt;
       const cleanupCount = () => db.execute(sql`select count(*)::int as count from storage_object_deletions where shop_id=${shopId}::uuid`);
       const beforeCleanup = (await cleanupCount())[0]?.count;
       const deleteId=randomUUID();

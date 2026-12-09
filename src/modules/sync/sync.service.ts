@@ -1,10 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import { compareDocuments, documentKey, type DocumentMeta } from '../../lib/documentSync.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { requireShopPermission } from '../identity/authorization.js';
 import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
-import { documentReadPermissions, readableDocumentKinds, syncVersionSchema, type ChangesRequest, type SyncMutation } from './contracts.js';
+import { documentReadPermissions, syncVersionSchema, type ChangesRequest, type DocumentKind, type SyncMutation } from './contracts.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
 export type CommitEffect = (effect: () => Promise<void>) => void;
@@ -13,17 +12,10 @@ export class SyncService {
   constructor(
     @Inject(SyncPersistence) private readonly persistence: SyncPersistence,
   ) {}
-  async check(actor: ActorContext, documents: DocumentMeta[]) {
-    const kinds = readableDocumentKinds(actor.role);
-    if (!kinds.length) throw forbidden();
-    const server = await this.persistence.documents(actor.shop.id, kinds);
-    const scopedKeys = new Set(server.map(documentKey));
-    return compareDocuments(documents.filter((document) => scopedKeys.has(documentKey(document))), server);
-  }
   changes(actor: ActorContext, request: ChangesRequest) {
     return this.persistence.changes(actor.shop.id, actor.user.id, request);
   }
-  async snapshot<T extends object>(actor: ActorContext, kind: DocumentMeta['kind'], id: string, read: () => Promise<T>) {
+  async snapshot<T extends object>(actor: ActorContext, kind: DocumentKind, id: string, read: () => Promise<T>) {
     requireShopPermission(actor, documentReadPermissions[kind]);
     for (let attempt = 0; attempt < 3; attempt++) {
       const before = await this.persistence.version(actor.shop.id, kind, id);

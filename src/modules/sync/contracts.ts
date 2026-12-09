@@ -1,23 +1,14 @@
 import { z } from 'zod';
-import type { DocumentMeta } from '../../lib/documentSync.js';
 import { hasShopPermission, type ShopPermission } from '../identity/authorization.js';
 import type { ActorContext, ShopRole } from '../identity/contracts.js';
-export const metaSchema = z.object({
-  kind: z.enum(['receipt', 'recipe', 'order']),
-  id: z.string().uuid(),
-  updatedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  deleted: z.boolean().optional(),
-  baseUpdatedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
-});
-export const checkSchema = z.object({
-  documents: z.array(metaSchema).max(20000),
-});
+const documentKind = z.enum(['receipt', 'recipe', 'order']);
+export type DocumentKind = z.infer<typeof documentKind>;
 const revision = z.string().regex(/^(0|[1-9][0-9]{0,18})$/)
   .refine((value) => value.length < 19 || value <= '9223372036854775807');
 const changePosition = z.object({
   revision,
-  kind: metaSchema.shape.kind,
-  id: metaSchema.shape.id,
+  kind: documentKind,
+  id: z.string().uuid(),
 });
 export const changesSchema = z.object({
   cursor: revision.optional(),
@@ -29,10 +20,10 @@ export const documentReadPermissions = {
   receipt: 'receipts.view',
   recipe: 'recipes.view',
   order: 'orders.view',
-} as const satisfies Record<DocumentMeta['kind'], ShopPermission>;
+} as const satisfies Record<DocumentKind, ShopPermission>;
 
-export function readableDocumentKinds(role: ShopRole): DocumentMeta['kind'][] {
-  return metaSchema.shape.kind.options.filter((kind) =>
+export function readableDocumentKinds(role: ShopRole): DocumentKind[] {
+  return documentKind.options.filter((kind) =>
     hasShopPermission(role, documentReadPermissions[kind]),
   );
 }
@@ -49,7 +40,7 @@ export interface SyncMutation {
   mutationId: unknown;
   version: unknown;
   baseVersion?: unknown;
-  kind: 'receipt' | 'recipe' | 'order';
+  kind: DocumentKind;
   documentId: string | null;
   method: string;
   path: string;

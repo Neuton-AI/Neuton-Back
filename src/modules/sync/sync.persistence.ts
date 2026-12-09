@@ -2,8 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
-import type { DocumentMeta } from '../../lib/documentSync.js';
-import { readableDocumentKinds, type ChangesRequest, type SyncMutation } from './contracts.js';
+import { readableDocumentKinds, type ChangesRequest, type DocumentKind, type SyncMutation } from './contracts.js';
 import { getShopPermissions } from '../identity/authorization.js';
 import type { ShopRole } from '../identity/contracts.js';
 import { conflict, forbidden, notFound } from '../../lib/errors.js';
@@ -15,24 +14,10 @@ export type SyncTransaction = Parameters<
 @Injectable()
 export class SyncPersistence {
   constructor(@Inject(SYNC_DATABASE) readonly database: Database = db) {}
-  async version(shopId: string, kind: DocumentMeta['kind'], id: string): Promise<number | undefined> {
+  async version(shopId: string, kind: DocumentKind, id: string): Promise<number | undefined> {
     const rows = await this.database.execute(sql`select updated_at from document_versions where shop_id=${shopId}::uuid and kind=${kind} and id=${id}::uuid`);
     return rows[0] ? Number(rows[0].updated_at) : undefined;
   }
-  async documents(shopId: string, kinds: readonly DocumentMeta['kind'][]): Promise<DocumentMeta[]> {
-    if (!kinds.length) return [];
-    const rows = await this.database.execute(
-      sql`select kind,id,updated_at,deleted from document_versions
-        where shop_id=${shopId}::uuid and kind in (${sql.join(kinds.map((kind) => sql`${kind}`), sql`, `)})`,
-    );
-    return rows.map((row) => ({
-      kind: row.kind as DocumentMeta['kind'],
-      id: String(row.id),
-      updatedAt: Number(row.updated_at),
-      deleted: Boolean(row.deleted),
-    }));
-  }
-
   async changes(shopId: string, userId: string, { cursor, accessKey, page }: ChangesRequest) {
     return this.database.transaction(async (tx) => {
       const [scope] = await tx.execute<{ revision: string; membership: string; role: ShopRole }>(sql`
@@ -59,7 +44,7 @@ export class SyncPersistence {
       const position = after ? sql`and (change_revision, kind, id) >
         (${after.revision}::bigint, ${after.kind}, ${after.id}::uuid)` : sql``;
       const rows = await tx.execute<{
-        kind: DocumentMeta['kind']; id: string; updated_at: string; deleted: boolean; revision: string;
+        kind: DocumentKind; id: string; updated_at: string; deleted: boolean; revision: string;
       }>(sql`
         select kind, id, updated_at, deleted, change_revision::text as revision
         from document_versions
