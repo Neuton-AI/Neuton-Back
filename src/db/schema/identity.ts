@@ -58,7 +58,7 @@ export const shops = pgTable('shops', {
   currency: char('currency', { length: 3 }).notNull().default('USD'),
   timezone: text('timezone').notNull().default('UTC'),
   storeAddress: text('store_address'),
-  countryCode: varchar('country_code', { length: 2 }),
+  countryCode: varchar('country_code', { length: 2 }).notNull(),
   targetProfitMargin: numeric('target_profit_margin', { precision: 5, scale: 2 })
     .notNull()
     .default('0.00'),

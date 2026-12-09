@@ -45,8 +45,8 @@ test('one session keeps shop roles separate and observes a committed downgrade o
   try {
     await database.insert(schema.users).values(accounts);
     await database.insert(schema.shops).values([
-      { id: shopId, slug: shopId, name: 'Permission shop', deliveryBaseFee: '5.75' },
-      { id: otherShopId, slug: otherShopId, name: 'Other shop' },
+      { countryCode: 'ES', id: shopId, slug: shopId, name: 'Permission shop', deliveryBaseFee: '5.75' },
+      { countryCode: 'ES', id: otherShopId, slug: otherShopId, name: 'Other shop' },
     ]);
     await database.insert(schema.shopMembers).values([
       { shopId, userId: owner.id, role: 'owner' },

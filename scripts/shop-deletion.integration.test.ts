@@ -122,7 +122,7 @@ test('owner delete removes one shop and refuses everyone else', {
     await connection`INSERT INTO document_mutations (shop_id, id, user_id, request) VALUES (${shopId}, ${randomUUID()}, ${owner.id}, '{}')`;
     await connection`INSERT INTO audit_logs (shop_id, event_type) VALUES (${shopId}, 'SHOP_CREATED')`;
     await connection`INSERT INTO inventory_adjustment_batches (shop_id, id, user_id, request_hash) VALUES (${shopId}, ${inventoryId}, ${owner.id}, 'hash')`;
-    await connection`INSERT INTO general_prices (raw_name, raw_material_name) VALUES ('Shared flour', 'Flour')`;
+    await connection`INSERT INTO general_prices (raw_name, raw_material_name, country_code, sku) VALUES ('Shared flour', 'Flour', 'ES', '123')`;
     await connection`INSERT INTO recipes (shop_id, name, storage_path) VALUES (${brokenId}, 'Outside', 'outside/path.jpg')`;
 
     assert.equal((await api.delete(`/api/v1/shops/${shopId}`).send({ name: 'Doomed Shop' })).status, 401);

@@ -86,12 +86,13 @@ export const recipes = pgTable('recipes', {
     .where(sql`${t.storagePath} IS NOT NULL`),
 }));
 
-/** Country-scoped Scrapy offers, plus historical and manual prices without a country. */
+/** Country-scoped catalog offers and shop-owned manual prices. */
 export const generalPrices = pgTable('general_prices', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   rawName: text('raw_name').notNull(),
   sku: text('sku'),
   countryCode: varchar('country_code', { length: 2 }),
+  manualShopId: uuid('manual_shop_id').references(() => shops.id, { onDelete: 'cascade' }),
   rawMaterialName: text('raw_material_name').notNull(),
   rawSrcUnit: text('raw_src_unit'),
   srcUnit: text('src_unit'),
@@ -100,8 +101,12 @@ export const generalPrices = pgTable('general_prices', {
   baseUnitCost: numeric('base_unit_cost', { precision: 18, scale: 6 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
-  legacyMaterialSkuUnique: uniqueIndex('general_prices_legacy_material_sku_unique')
-    .on(t.rawMaterialName, t.sku).where(sql`${t.countryCode} IS NULL`),
+  manualShopIdx: index('general_prices_manual_shop_idx')
+    .on(t.manualShopId).where(sql`${t.manualShopId} IS NOT NULL`),
+  priceScope: check('general_prices_scope_check', sql`
+    (${t.manualShopId} IS NULL AND ${t.countryCode} IS NOT NULL AND ${t.sku} IS NOT NULL)
+    OR (${t.manualShopId} IS NOT NULL AND ${t.countryCode} IS NULL AND ${t.sku} IS NULL)
+  `),
   marketMaterialSkuUnique: uniqueIndex('general_prices_country_material_sku_unique')
     .on(t.countryCode, t.rawMaterialName, t.sku),
   canonicalCountryCode: check('general_prices_country_code_canonical', sql`${t.countryCode} ~ '^[A-Z]{2}$'`),

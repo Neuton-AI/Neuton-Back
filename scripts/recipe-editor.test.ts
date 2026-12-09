@@ -61,7 +61,7 @@ test('GTIN fallback rejects substring matches and different digits without strip
   }
 });
 
-async function harness(responses: Record<string, unknown[]> = {}, search: ProductSearch | null = async () => [product], role = 'owner', countryCode: string | null = 'ES') {
+async function harness(responses: Record<string, unknown[]> = {}, search: ProductSearch | null = async () => [product], role = 'owner', countryCode = 'ES') {
   const app = await buildCatalogApp(role, search ? () => search : searchProductForCountry, countryCode);
   const db = new FakeDb(responses);
   app.use({ db: db as never, deleteObject: async () => {} });
@@ -216,20 +216,6 @@ test('recipe edits atomically persist metadata and original ingredient fields wi
       ...ingredient, shopId: SHOP_ID, recipeId: ID, generalPriceId: PRICE_ID, inventoryItemId: null,
       quantity: '0.250', baseUnit: 'ml', baseUnitAmount: '250.000',
     }]);
-  } finally { await h.close(); }
-});
-
-test('barcode pricing requires a shop country before contacting Scrapy', async () => {
-  const h = await harness({ 'select:recipes': [[{ id: ID }]] }, async () => {
-    assert.fail('A shop with no country should never search');
-  }, 'owner', null);
-  try {
-    const response = await h.app.inject({
-      method: 'POST', url: `/api/v1/recipes/${ID}/barcode-price`,
-      payload: { barcode: BARCODE, ...ingredient },
-    });
-    assert.equal(response.statusCode, 400, response.body);
-    assert.equal(h.db.callsTo('insert', 'generalPrices').length, 0);
   } finally { await h.close(); }
 });
 

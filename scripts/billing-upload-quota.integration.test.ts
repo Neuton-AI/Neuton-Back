@@ -26,8 +26,8 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     const userId = randomUUID();
     const otherUserId = randomUUID();
     const orderId = randomUUID();
-    await sql`insert into shops (id, name, slug, timezone) values
-      (${shopId}, 'Upload quota', ${shopId}, 'UTC'), (${otherShopId}, 'Other shop', ${otherShopId}, 'UTC')`;
+    await sql`insert into shops (country_code, id, name, slug, timezone) values
+      ('ES', ${shopId}, 'Upload quota', ${shopId}, 'UTC'), ('ES', ${otherShopId}, 'Other shop', ${otherShopId}, 'UTC')`;
     await sql`insert into users (id, email) values
       (${userId}, ${`${userId}@example.test`}), (${otherUserId}, ${`${otherUserId}@example.test`})`;
     await sql`insert into recipes (shop_id, name, status)
@@ -109,7 +109,7 @@ for (const [plan, recipeLimit, receiptLimit] of [
     const shopId = randomUUID();
     const userId = randomUUID();
     try {
-      await sql`insert into shops (id, name, slug, timezone) values (${shopId}, ${plan}, ${shopId}, 'UTC')`;
+      await sql`insert into shops (country_code, id, name, slug, timezone) values ('ES', ${shopId}, ${plan}, ${shopId}, 'UTC')`;
       await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
       if (plan !== 'free') {
         await sql`insert into shop_billing (shop_id, plan, access_until)

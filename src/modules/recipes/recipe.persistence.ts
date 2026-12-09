@@ -2,11 +2,11 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { db } from '../../db/client.js';
 import type { TransactionalDatabase, ReadDatabase } from '../../db/types.js';
-import { recipes, mediaUploads, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
+import { recipes, mediaUploads, recipeIngredients, inventoryItems, generalPrices, shops } from '../../db/schema/index.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import type { Recipe } from '../../db/schema/catalog.js';
 import { notFound, conflict } from '../../lib/errors.js';
-import { assertCatalogLinks } from '../../lib/catalogLinks.js';
+import { assertCatalogLinks, priceAvailableToShop } from '../../lib/catalogLinks.js';
 import { quantity } from '../../lib/money.js';
 import type { CreateRecipeInput, RecipeDto, RecipeQuery, RecipeSourceDto, RecipePatchInput, PreparedRecipeIngredient, VerifyRecipeInput } from './contracts.js';
 import type { prepareManualProduct } from '../../lib/manualProduct.js';
@@ -203,11 +203,12 @@ export class RecipePersistence {
     if (!recipe) throw notFound('Recipe not found');
   }
   async manualProduct(
+    shopId: string,
     product: ReturnType<typeof prepareManualProduct>,
   ) {
     const [saved] = await this.database
       .insert(generalPrices)
-      .values(product)
+      .values({ ...product, manualShopId: shopId })
       .returning({ id: generalPrices.id });
     if (!saved) throw new Error('Manual general price insert returned no row');
     return { ...product, id: saved.id, name: product.rawName };
@@ -241,11 +242,12 @@ export async function readRecipeCostIngredients(
       averageUnitCost: recipeIngredientUnitCost,
     })
     .from(recipeIngredients)
+    .innerJoin(shops, eq(shops.id, recipeIngredients.shopId))
     .leftJoin(
       inventoryItems,
       and(eq(inventoryItems.id, recipeIngredients.inventoryItemId), eq(inventoryItems.shopId, shopId)),
     )
-    .leftJoin(generalPrices, eq(generalPrices.id, recipeIngredients.generalPriceId))
+    .leftJoin(generalPrices, and(eq(generalPrices.id, recipeIngredients.generalPriceId), priceAvailableToShop()))
     .where(
       and(
         eq(recipeIngredients.shopId, shopId),

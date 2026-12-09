@@ -27,7 +27,7 @@ test('order list, detail, and sync snapshots agree on payment state and handle a
   const foreign = randomUUID();
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
   try {
-    await connection`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Payment reads', ${shopId}), (${otherShopId}, 'Other shop', ${otherShopId})`;
+    await connection`INSERT INTO shops (country_code, id, name, slug) VALUES ('ES', ${shopId}, 'Payment reads', ${shopId}), ('ES', ${otherShopId}, 'Other shop', ${otherShopId})`;
     await connection`INSERT INTO orders (id, shop_id, order_number, total_amount, status, profit_snapshot, cancellation_made_items, cancelled_at) VALUES
       (${paid}, ${shopId}, 1, 200, 'processing', 110, NULL, NULL), (${cancelled}, ${shopId}, 2, 200, 'cancelled', 200, false, now()),
       (${noPayments}, ${shopId}, 3, 21.15, 'delivered', 21.15, NULL, NULL), (${zero}, ${shopId}, 4, 0, 'processing', 0, NULL, NULL),

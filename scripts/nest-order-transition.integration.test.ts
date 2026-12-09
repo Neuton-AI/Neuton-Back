@@ -109,8 +109,8 @@ test('undo delivery is scoped, versioned, audited, and replayable', {
   const member = await buildSyncApplication(database, shop, userId, 'member');
   try {
     await database.insert(users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'unused-fixture-hash' });
-    await database.insert(shops).values({ id: shopId, name: shop.name, slug: shopId });
-    await database.insert(shops).values({ id: otherShopId, name: 'Other shop', slug: otherShopId });
+    await database.insert(shops).values({ countryCode: 'ES', id: shopId, name: shop.name, slug: shopId });
+    await database.insert(shops).values({ countryCode: 'ES', id: otherShopId, name: 'Other shop', slug: otherShopId });
     await database.insert(orders).values({ id: otherOrderId, shopId: otherShopId, orderNumber: 1, status: 'delivered', profitSnapshot: '0.00' });
     const [before] = await database.insert(orders).values({
       id: orderId, shopId, orderNumber: 1, status: 'delivered',

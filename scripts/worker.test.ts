@@ -267,22 +267,6 @@ test('receipt: hands a receipt to review inside one transaction when ranked sear
   assert.equal(patch.errorMessage, null, 'a previous failure message must be cleared');
 });
 
-test('receipt: a shop without a country can review extraction without a Scrapy lookup', async () => {
-  const { db, deps, job, jobData } = harness({
-    responses: {
-      'select:shops': [[{ ...DEFAULT_SHOP, countryCode: null }]],
-      'select:receipts': [[{ id: 'rcpt-1' }]],
-      ...ONE_ITEM_EXTRACTED,
-    },
-    extractions: { receipt: receipt() },
-  });
-  deps.searchProductForCountry = () => {
-    assert.fail('Missing shop country should skip Scrapy');
-  };
-  await processReceipt(deps, jobData, job);
-  assert.ok(db.callsTo('update', 'receipts').some(call => call.set?.status === 'unverified'));
-});
-
 test('receipt: the header total falls back to the sum of the line totals', async () => {
   const { db, deps, job, jobData } = harness({
     responses: { 'select:receipts': [[{ id: 'rcpt-1' }]], ...ONE_ITEM_EXTRACTED },

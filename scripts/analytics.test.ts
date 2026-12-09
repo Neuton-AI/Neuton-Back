@@ -605,7 +605,7 @@ test('only Owner receives financial dashboard data while staff can read low stoc
     client.inject({ method: 'GET', url: `/api/v1/analytics/${resource}`, headers });
   try {
     await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test`, passwordHash: 'fixture' });
-    await database.insert(schema.shops).values([shop, { id: foreignShopId, name: 'Foreign shop', slug: foreignShopId }]);
+    await database.insert(schema.shops).values([shop, { countryCode: 'ES', id: foreignShopId, name: 'Foreign shop', slug: foreignShopId }]);
     const order = { status: 'processing' as const, orderNumber: 1, orderDate: new Date(),
       totalAmount: '200.00', totalCost: '80.00', deliveryFee: '10.00', appliedProfitMargin: '35.00', profitSnapshot: '110.00' };
     await database.insert(schema.orders).values([

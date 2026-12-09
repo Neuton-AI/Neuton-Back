@@ -74,7 +74,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
   const usageRows = () => db.select().from(documentUsage).where(eq(documentUsage.shopId, shopId));
 
   try {
-    await db.insert(shops).values({ id: shopId, name: 'Activation shop', slug: shopId });
+    await db.insert(shops).values({ countryCode: 'ES', id: shopId, name: 'Activation shop', slug: shopId });
     await db.insert(users).values({ id: userId, email: `owner-${userId}@example.com` });
     await db.insert(shopMembers).values({ shopId, userId, role: 'owner' });
     await db.insert(recipes).values([
@@ -134,7 +134,7 @@ test('activation is idempotent and checkout can stop without blocking a missed b
       user: { id: userId, email: `owner-${userId}@example.com`, fullName: null, avatarUrl: null },
       shop: {
         id: shopId, name: 'Activation shop', slug: shopId, currency: 'USD', timezone: 'UTC',
-        countryCode: null, storeAddress: null, targetProfitMargin: '0.00', hourlyLaborCost: '0.00',
+        countryCode: 'ES', storeAddress: null, targetProfitMargin: '0.00', hourlyLaborCost: '0.00',
         deliveryBaseFee: '0.00',
       },
       role: 'owner' as const, requestId: randomUUID(), traceId: randomUUID(), log,

@@ -42,7 +42,7 @@ test('download-url returns signed URL for owned path', { skip }, async () => {
   const shopId = randomUUID();
   const path = tenantPrefix(shopId, 'receipts/owned.png');
 
-  await db.insert(shops).values({ id: shopId, name: 'Signed download fixture', slug: shopId });
+  await db.insert(shops).values({ countryCode: 'ES', id: shopId, name: 'Signed download fixture', slug: shopId });
   try {
     await db.insert(receipts).values({ shopId, storagePath: path });
     const [owned] = await db.select({ storagePath: receipts.storagePath }).from(receipts)

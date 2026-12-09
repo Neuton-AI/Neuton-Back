@@ -49,7 +49,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       ALTER TABLE ${namespace}.recipe_ingredients ADD FOREIGN KEY (recipe_id) REFERENCES ${namespace}.recipes(id) ON DELETE CASCADE;
       ALTER TABLE ${namespace}.media_uploads ADD FOREIGN KEY (recipe_id) REFERENCES ${namespace}.recipes(id) ON DELETE CASCADE;`);
     const foreignShop = randomUUID();
-    await connection`INSERT INTO shops(id,name,slug) VALUES (${SHOP_ID},'Catalog shop',${SHOP_ID})`;
+    await connection`INSERT INTO shops(country_code, id,name,slug) VALUES ('ES', ${SHOP_ID},'Catalog shop',${SHOP_ID})`;
     await connection`INSERT INTO categories(shop_id,name) VALUES
       (${SHOP_ID},'Zulu'),(${foreignShop},'Foreign'),(${SHOP_ID},'Alpha')`;
     await connection`INSERT INTO inventory_items

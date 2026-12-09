@@ -107,7 +107,7 @@ test('the invitation migration preserves memberships and enforces the new storag
       await tx`CREATE TABLE shop_members (LIKE public.shop_members INCLUDING ALL)`;
 
       const [shop] = await tx<{ id: string }[]>`
-        INSERT INTO shops (name, slug) VALUES ('Prior Shop', 'prior-shop') RETURNING id
+        INSERT INTO shops (country_code, name, slug) VALUES ('ES', 'Prior Shop', 'prior-shop') RETURNING id
       `;
       const accounts = await tx<{ id: string }[]>`
         INSERT INTO users (email) VALUES ('owner@example.test'), ('admin@example.test'),

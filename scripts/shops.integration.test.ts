@@ -53,8 +53,10 @@ test(
       assert.equal(first.countryCode, 'IL');
       assert.equal(second.countryCode, 'ES');
       assert.equal((await persistence.find(second.id)).countryCode, 'ES');
-      const [legacy] = await database.insert(schema.shops).values({ name: 'Legacy', slug: 'legacy' }).returning();
-      assert.equal(legacy?.countryCode, null);
+      await assert.rejects(
+        connection`INSERT INTO shops(name, slug) VALUES ('Missing country', 'missing-country')`,
+        { code: '23502' },
+      );
       assert.equal(createShopSchema.safeParse({ name: 'Another' }).success, false);
       assert.equal(createShopSchema.safeParse({ name: 'Another', countryCode: '123' }).success, false);
       assert.equal(
@@ -110,9 +112,9 @@ test('shop settings require independent read and edit grants while personal prof
   try {
     await database.insert(schema.users).values(accounts.map(({ id, email, fullName }) => ({ id, email, fullName })));
     await database.insert(schema.shops).values([
-      { id: shopId, name: 'Settings shop', slug: shopId, hourlyLaborCost: '25.00' },
+      { countryCode: 'ES', id: shopId, name: 'Settings shop', slug: shopId, hourlyLaborCost: '25.00' },
       {
-        id: foreignShopId, name: 'Foreign shop', slug: foreignShopId,
+        countryCode: 'ES', id: foreignShopId, name: 'Foreign shop', slug: foreignShopId,
         targetProfitMargin: '42.00', hourlyLaborCost: '58.00', deliveryBaseFee: '5.75',
       },
     ]);

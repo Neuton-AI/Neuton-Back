@@ -17,7 +17,7 @@ test('finished stock belongs to a saved line and retained cancellations require 
       const otherRecipe = randomUUID();
       const line = randomUUID();
       const crossShopLine = randomUUID();
-      await tx`INSERT INTO shops (id, name, slug) VALUES (${shop}, 'Stock', ${shop}), (${other}, 'Other', ${other})`;
+      await tx`INSERT INTO shops (country_code, id, name, slug) VALUES ('ES', ${shop}, 'Stock', ${shop}), ('ES', ${other}, 'Other', ${other})`;
       await assert.rejects(tx.savepoint(save => save`INSERT INTO orders (shop_id, order_number, status, profit_snapshot)
         VALUES (${shop}, 1, 'cancelled', 0)`), { constraint_name: 'orders_cancellation_details_check' });
       await assert.rejects(tx.savepoint(save => save`INSERT INTO orders (shop_id, order_number, profit_snapshot, cancellation_made_items)

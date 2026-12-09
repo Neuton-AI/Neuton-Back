@@ -19,7 +19,7 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
     const { mediaJobId } = await import('../src/lib/queue.js');
     const shopId = randomUUID();
     const userId = randomUUID();
-    await sql`insert into shops (id, name, slug, timezone) values (${shopId}, 'Recovery', ${shopId}, 'UTC')`;
+    await sql`insert into shops (country_code, id, name, slug, timezone) values ('ES', ${shopId}, 'Recovery', ${shopId}, 'UTC')`;
     await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
     await sql`insert into recipes (shop_id, name, status)
       select ${shopId}, 'Existing recipe ' || i, 'verified' from generate_series(1, 4) i`;

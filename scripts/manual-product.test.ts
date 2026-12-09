@@ -49,7 +49,7 @@ test('manual product endpoint saves normalized package pricing to general prices
     assert.equal(saved.baseUnit, 'g');
     assert.equal(saved.baseUnitAmount, '250.000');
     assert.equal(saved.baseUnitCost, '0.018000');
-    assert.equal(saved.shopId, undefined);
+    assert.equal(saved.manualShopId, SHOP_ID);
     assert.deepEqual(db.callSequence(), ['select:recipes', 'insert:generalPrices']);
   } finally { await h.close(); }
 });

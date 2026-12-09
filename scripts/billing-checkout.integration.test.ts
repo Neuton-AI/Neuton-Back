@@ -61,7 +61,7 @@ test('checkout is owner-scoped, preserves one provider draft on a lost response,
     const userId = signup.body.user.id as string;
     const csrf = await api.post('/api/v1/auth/csrf').set({ Origin: origin, Cookie: cookie }).expect(200);
     const auth = { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf.body.token };
-    await sql`insert into shops (id, name, slug) values (${shopId}, 'Checkout fixture', ${shopId}), (${otherShop}, 'Other fixture', ${otherShop})`;
+    await sql`insert into shops (country_code, id, name, slug) values ('ES', ${shopId}, 'Checkout fixture', ${shopId}), ('ES', ${otherShop}, 'Other fixture', ${otherShop})`;
     await sql`insert into shop_members (shop_id, user_id, role) values (${shopId}, ${userId}, 'admin'), (${otherShop}, ${userId}, 'owner')`;
     const begin = (target = shopId) => api.post('/api/v1/billing/checkout').set({ ...auth, 'x-shop-id': target });
     const usage = () => api.get('/api/v1/billing/usage').set({ ...auth, 'x-shop-id': shopId });

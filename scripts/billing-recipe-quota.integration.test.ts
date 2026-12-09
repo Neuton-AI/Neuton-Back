@@ -13,7 +13,7 @@ test('only one create wins the final recipe slot and archiving frees it', {
     const { RecipePersistence } = await import('../src/modules/recipes/recipe.persistence.js');
     const { recipeSchema } = await import('../src/modules/recipes/contracts.js');
     const shopId = randomUUID();
-    await sql`insert into shops (id, name, slug) values (${shopId}, 'Recipe cap fixture', ${shopId})`;
+    await sql`insert into shops (country_code, id, name, slug) values ('ES', ${shopId}, 'Recipe cap fixture', ${shopId})`;
     await sql`insert into recipes (shop_id, name, status)
       select ${shopId}, 'Existing recipe ' || i, 'verified' from generate_series(1, 4) i`;
 

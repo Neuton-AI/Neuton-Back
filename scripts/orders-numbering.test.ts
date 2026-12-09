@@ -38,6 +38,7 @@ async function seedShop(): Promise<string> {
   await db.execute(sql`insert into public.users (id, email, password_hash) VALUES (${USER_ID}, 'n105@example.com', 'unused-fixture-hash') on conflict do nothing`);
   await db.insert(shops).values({
     id: SHOP_ID,
+    countryCode: 'ES',
     name: 'N105 sequence shop',
     slug: `n105-sequence-${Date.now()}`,
   });
@@ -90,8 +91,10 @@ test('parallel creates come out as one gapless per-shop sequence', { skip }, asy
           payload: {
             customerName: `Order ${index}`,
             destinationAddress: 'Market Street',
-
-            items: [{ recipeId, quantity: 1 }],
+            orderDate: '2026-11-20T12:00:00Z',
+            deliveryDate: '2026-11-20',
+            deliveryFee: '0.00',
+            items: [{ recipeId, quantity: 1, expectedUnitPrice: '2.00' }],
           },
         }),
       ),
@@ -134,8 +137,10 @@ test('a cancelled order keeps its number and it is never handed out again', { sk
       payload: {
         customerName: 'Voided sale',
         destinationAddress: 'Market Street',
-
-        items: [{ recipeId, quantity: 1 }],
+        orderDate: '2026-11-20T12:00:00Z',
+        deliveryDate: '2026-11-20',
+        deliveryFee: '0.00',
+        items: [{ recipeId, quantity: 1, expectedUnitPrice: '2.00' }],
       },
     });
 

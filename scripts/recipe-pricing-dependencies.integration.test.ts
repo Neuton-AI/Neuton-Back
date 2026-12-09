@@ -17,7 +17,7 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
   const ingredientId = randomUUID(), inventoryId = randomUUID(), priceId = randomUUID();
   const shop = {
     id: shopId, name: 'Pricing sync', slug: shopId, currency: 'USD', timezone: 'UTC',
-    countryCode: null, storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '0',
+    countryCode: 'ES', storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '0',
     deliveryBaseFee: '0',
   };
   const app = await buildSyncApplication(db, shop, userId);
@@ -41,14 +41,14 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
     assert.equal(response.json().recipe.orderPricing.unitPrice, expectedPrice);
   };
   try {
-    await db.execute(sql`INSERT INTO shops(id,name,slug,hourly_labor_cost,target_profit_margin)
-      VALUES (${shopId}::uuid,'Pricing sync',${shopId},0,30)`);
+    await db.execute(sql`INSERT INTO shops(country_code, id,name,slug,hourly_labor_cost,target_profit_margin)
+      VALUES ('ES', ${shopId}::uuid,'Pricing sync',${shopId},0,30)`);
     await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,prep_time_minutes,yield_quantity)
       VALUES (${recipeId}::uuid,${shopId}::uuid,'Bread','verified',60,2)`);
     await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
       VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','g','g',1,3,3)`);
-    await db.execute(sql`INSERT INTO general_prices(id,raw_name,raw_material_name,base_unit,base_unit_amount,base_unit_cost)
-      VALUES (${priceId}::uuid,'Flour',${priceId},'g',1,4)`);
+    await db.execute(sql`INSERT INTO general_prices(id,raw_name,raw_material_name,base_unit,base_unit_amount,base_unit_cost,country_code,sku)
+      VALUES (${priceId}::uuid,'Flour',${priceId},'g',1,4,'ES','123')`);
     await changed(sql`INSERT INTO recipe_ingredients(id,shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
       VALUES (${ingredientId}::uuid,${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',2,'g','g',2)`, '3.90');
     await changed(sql`UPDATE inventory_items SET base_unit_average_cost=4 WHERE id=${inventoryId}::uuid`, '5.20');

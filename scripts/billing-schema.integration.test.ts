@@ -14,8 +14,8 @@ test('shop billing defaults to Free and usage reservations cannot cross shops', 
     const otherShopId = randomUUID();
     const documentId = randomUUID();
     const periodStart = '2026-11-01T00:00:00Z';
-    await sql`insert into shops (id, name, slug) values
-      (${shopId}, 'Billing fixture', ${shopId}), (${otherShopId}, 'Other shop', ${otherShopId})`;
+    await sql`insert into shops (country_code, id, name, slug) values
+      ('ES', ${shopId}, 'Billing fixture', ${shopId}), ('ES', ${otherShopId}, 'Other shop', ${otherShopId})`;
     const [billing] = await sql`insert into shop_billing (shop_id) values (${shopId}) returning plan`;
     assert.equal(billing?.plan, 'free');
     const rerun = execFileSync(process.execPath,

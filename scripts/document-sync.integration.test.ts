@@ -28,13 +28,13 @@ test(
     ] as const;
     const userId = randomUUID();
     const recipeId = randomUUID();
-    const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',countryCode:null, storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5'},userId);
+    const app=await buildSyncApplication(db,{id:shopId,name:'Sync fixture',slug:shopId,currency:'USD',timezone:'UTC',countryCode:'ES', storeAddress:null,targetProfitMargin:'30',hourlyLaborCost:'25',deliveryBaseFee:'5'},userId);
     try {
       await db.execute(
         sql`insert into public.users(id,email, password_hash) VALUES (${userId}::uuid, 'sync@example.com', 'unused-fixture-hash')`,
       );
       await db.execute(
-        sql`insert into shops(id,name,slug) values (${shopId}::uuid,'Sync fixture',${shopId})`,
+        sql`insert into shops(country_code, id,name,slug) values ('ES', ${shopId}::uuid,'Sync fixture',${shopId})`,
       );
       await db.execute(
         sql`insert into recipes(id,shop_id,name,status) values (${recipeId}::uuid,${shopId}::uuid,'Original','unverified')`,
@@ -50,7 +50,7 @@ test(
           headers,
           payload: { documents: [] },
         });
-      await db.execute(sql`insert into shops(id,name,slug) values (${foreignShopId}::uuid,'Foreign shop',${foreignShopId})`);
+      await db.execute(sql`insert into shops(country_code, id,name,slug) values ('ES', ${foreignShopId}::uuid,'Foreign shop',${foreignShopId})`);
       await db.execute(sql`insert into orders(id,shop_id,order_number,profit_snapshot)
         values (${foreignDocuments[0].id}::uuid,${foreignShopId}::uuid,1,0)`);
       await db.execute(sql`insert into receipts(id,shop_id,storage_path) values
@@ -74,7 +74,7 @@ test(
       const actor: ActorContext = {
         role: 'owner', user: { id: userId, email: null, fullName: null, avatarUrl: null },
         shop: { id: shopId, name: 'Sync fixture', slug: shopId, currency: 'USD', timezone: 'UTC',
-          countryCode: null, storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5' },
+          countryCode: 'ES', storeAddress: null, targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5' },
         requestId: randomUUID(), traceId: randomUUID(), log: apiLogger,
       };
       const guarded: SyncMutation = {

@@ -16,8 +16,8 @@ async function fixture() {
   ]);
   const shopId = randomUUID(), userId = randomUUID(), recipeId = randomUUID(), inventoryId = randomUUID(), ingredientId = randomUUID();
   await db.execute(sql`INSERT INTO users(id,email) VALUES (${userId}::uuid,${`${userId}@example.test`})`);
-  await db.execute(sql`INSERT INTO shops(id,name,slug,target_profit_margin,hourly_labor_cost,delivery_base_fee)
-    VALUES (${shopId}::uuid,'Race fixture',${shopId},30,0,5)`);
+  await db.execute(sql`INSERT INTO shops(country_code, id,name,slug,target_profit_margin,hourly_labor_cost,delivery_base_fee)
+    VALUES ('ES', ${shopId}::uuid,'Race fixture',${shopId},30,0,5)`);
   await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
     VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,2,2)`);
   await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status) VALUES (${recipeId}::uuid,${shopId}::uuid,'Focaccia','verified')`);
@@ -25,7 +25,7 @@ async function fixture() {
     VALUES (${ingredientId}::uuid,${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
   const gate = pauseBeforeOrderWrite(db);
   const app = await buildSyncApplication(gate.database, {
-    id: shopId, name: 'Race fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
+    id: shopId, name: 'Race fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: 'ES', storeAddress: null,
     targetProfitMargin: '30', hourlyLaborCost: '0', deliveryBaseFee: '5',
   }, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
@@ -274,8 +274,8 @@ for (const state of ['deleted', 'inactive', 'unverified', 'malformed-yield', 're
 test('a shared general-price race preserves the source snapshot and updates the next review', { skip: skipWithoutDisposableDatabase }, async () => {
   const f = await fixture();
   const generalId = randomUUID();
-  await f.db.execute(f.sql`INSERT INTO general_prices(id,raw_name,raw_material_name,base_unit,base_unit_amount,base_unit_cost)
-    VALUES (${generalId}::uuid,'Shared flour',${generalId},'each',1,2)`);
+  await f.db.execute(f.sql`INSERT INTO general_prices(id,raw_name,raw_material_name,base_unit,base_unit_amount,base_unit_cost,country_code,sku)
+    VALUES (${generalId}::uuid,'Shared flour',${generalId},'each',1,2,'ES','123')`);
   await f.db.execute(f.sql`UPDATE recipe_ingredients SET inventory_item_id=null,general_price_id=${generalId}::uuid WHERE id=${f.ingredientId}::uuid`);
   const pending = f.save();
   try {
@@ -304,7 +304,7 @@ test('foreign recipe IDs expose no foreign names, prices or financial effects', 
   const foreignShop = randomUUID(), foreignRecipe = randomUUID();
   f.gate.release();
   try {
-    await f.db.execute(f.sql`INSERT INTO shops(id,name,slug) VALUES (${foreignShop}::uuid,'Foreign shop',${foreignShop})`);
+    await f.db.execute(f.sql`INSERT INTO shops(country_code, id,name,slug) VALUES ('ES', ${foreignShop}::uuid,'Foreign shop',${foreignShop})`);
     await f.db.execute(f.sql`INSERT INTO recipes(id,shop_id,name,status) VALUES (${foreignRecipe}::uuid,${foreignShop}::uuid,'Private foreign recipe','verified')`);
     const result = await f.app.inject({ method: 'POST', url: '/api/v1/orders', headers: f.headers,
       payload: { ...f.payload, items: [...f.payload.items, { recipeId: foreignRecipe, quantity: 1, expectedUnitPrice: '0.00' }] } });

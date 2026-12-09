@@ -43,7 +43,7 @@ test('order payment history enforces amount, kind, refund uniqueness, and owners
   const occurredAt = '2026-11-20T08:00:00.000Z';
   let shopCreated = false;
   try {
-    await connection`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Payment schema', ${shopId})`;
+    await connection`INSERT INTO shops (country_code, id, name, slug) VALUES ('ES', ${shopId}, 'Payment schema', ${shopId})`;
     shopCreated = true;
     await connection`INSERT INTO users (id, email, password_hash) VALUES (${actorId}, ${`${actorId}@example.test`}, 'unused-fixture-hash')`;
     await connection`INSERT INTO orders (id, shop_id, order_number, status, profit_snapshot)

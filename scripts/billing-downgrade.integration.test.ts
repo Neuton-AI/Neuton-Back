@@ -80,7 +80,7 @@ test('schedules Solo once, retains paid Team and existing usage, and reconciles 
     const user = signup.body.user.id as string;
     const csrf = await api.post('/api/v1/auth/csrf').set({ Origin: origin, Cookie: cookie }).expect(200);
     const headers = { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf.body.token };
-    await sql`insert into shops (id, name, slug) values (${shop}, 'Team shop', ${shop}), (${otherShop}, 'Other shop', ${otherShop})`;
+    await sql`insert into shops (country_code, id, name, slug) values ('ES', ${shop}, 'Team shop', ${shop}), ('ES', ${otherShop}, 'Other shop', ${otherShop})`;
     await sql`insert into shop_members (shop_id, user_id, role) values (${shop}, ${user}, 'admin'), (${otherShop}, ${user}, 'owner')`;
     await sql`insert into shop_billing
       (shop_id, plan, environment, customer_id, subscription_id, provider_status, payment_id, paid_plan, paid_from, paid_through, access_until)

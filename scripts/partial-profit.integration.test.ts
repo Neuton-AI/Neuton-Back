@@ -46,10 +46,10 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
   const shopId = randomUUID(), userId = randomUUID(), completeId = randomUUID();
   const partialId = randomUUID(), zeroId = randomUUID(), inventoryId = randomUUID();
   await db.execute(sql`INSERT INTO users(id,email) VALUES (${userId}::uuid,${`${userId}@example.test`})`);
-  await db.execute(sql`INSERT INTO shops(id,name,slug,target_profit_margin,hourly_labor_cost)
-    VALUES (${shopId}::uuid,'Profit fixture',${shopId},30,1)`);
+  await db.execute(sql`INSERT INTO shops(country_code, id,name,slug,target_profit_margin,hourly_labor_cost)
+    VALUES ('ES', ${shopId}::uuid,'Profit fixture',${shopId},30,1)`);
   const shop = {
-    id: shopId, name: 'Profit fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
+    id: shopId, name: 'Profit fixture', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: 'ES', storeAddress: null,
     targetProfitMargin: '30', hourlyLaborCost: '1', deliveryBaseFee: '0',
   };
   const app = await buildSyncApplication(db, shop, userId);
@@ -164,9 +164,9 @@ test('fully costed orders save profit on create and line edits and preserve it w
   const shopId = randomUUID(), userId = randomUUID(), recipeId = randomUUID(), inventoryId = randomUUID();
   const addedRecipeId = randomUUID();
   await db.execute(sql`INSERT INTO users(id,email) VALUES (${userId}::uuid,${`${userId}@example.test`})`);
-  await db.execute(sql`INSERT INTO shops(id,name,slug) VALUES (${shopId}::uuid,'Complete profit fixture',${shopId})`);
+  await db.execute(sql`INSERT INTO shops(country_code, id,name,slug) VALUES ('ES', ${shopId}::uuid,'Complete profit fixture',${shopId})`);
   const app = await buildSyncApplication(db, {
-    id: shopId, name: 'Complete profit fixture', slug: shopId, currency: 'USD', countryCode: null, timezone: 'UTC', storeAddress: null,
+    id: shopId, name: 'Complete profit fixture', slug: shopId, currency: 'USD', countryCode: 'ES', timezone: 'UTC', storeAddress: null,
     targetProfitMargin: '0', hourlyLaborCost: '0', deliveryBaseFee: '0',
   }, userId);
   const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };

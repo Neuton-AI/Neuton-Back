@@ -58,9 +58,9 @@ test('portal issues fresh sessions for the selected shop and rejects unauthorize
     const userId = signup.body.user.id as string;
     const csrf = await api.post('/api/v1/auth/csrf').set({ Origin: origin, Cookie: cookie }).expect(200);
     const headers = { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf.body.token };
-    await sql`insert into shops (id, name, slug) values
-      (${shopId}, 'First fixture', ${shopId}), (${secondShop}, 'Second fixture', ${secondShop}),
-      (${unrelatedShop}, 'Unrelated fixture', ${unrelatedShop})`;
+    await sql`insert into shops (country_code, id, name, slug) values
+      ('ES', ${shopId}, 'First fixture', ${shopId}), ('ES', ${secondShop}, 'Second fixture', ${secondShop}),
+      ('ES', ${unrelatedShop}, 'Unrelated fixture', ${unrelatedShop})`;
     await sql`insert into shop_members (shop_id, user_id, role) values
       (${shopId}, ${userId}, 'admin'), (${secondShop}, ${userId}, 'owner')`;
     await sql`insert into shop_billing

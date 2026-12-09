@@ -57,11 +57,10 @@ export async function prepareRecipeFallbackPrices(
 export async function persistRecipeFallbackPrices(
   database: Pick<Database, 'select' | 'insert' | 'update'>,
   shopId: string,
-  countryCode: string | null,
+  countryCode: string,
   recipeId: string,
   matches: PreparedPrices,
 ): Promise<void> {
-  if (!countryCode) return;
   const ingredients = await database.select().from(recipeIngredients).where(and(
     eq(recipeIngredients.shopId, shopId), eq(recipeIngredients.recipeId, recipeId),
     isNull(recipeIngredients.inventoryItemId), isNull(recipeIngredients.generalPriceId),

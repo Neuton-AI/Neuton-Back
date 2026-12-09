@@ -33,7 +33,7 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
     const foreignInventory = randomUUID();
     const ownedInventory = randomUUID();
     const recipe = randomUUID();
-    await connection`INSERT INTO shops(id,name,slug) VALUES (${SHOP_ID},'Catalog shop',${SHOP_ID})`;
+    await connection`INSERT INTO shops(country_code, id,name,slug) VALUES ('ES', ${SHOP_ID},'Catalog shop',${SHOP_ID})`;
     await connection`INSERT INTO categories(id,shop_id,name) VALUES (${foreignCategory},${foreignShop},'Foreign'),(${ownedCategory},${SHOP_ID},'Owned')`;
     await connection`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost)
       VALUES (${foreignInventory},${foreignShop},'Foreign flour','flour','kg','g',1000,0.01),(${ownedInventory},${SHOP_ID},'Owned flour','flour','kg','g',1000,0.01)`;

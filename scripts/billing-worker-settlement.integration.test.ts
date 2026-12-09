@@ -26,7 +26,7 @@ test('a redelivered receipt settles once across a month boundary and downgrade',
       sourceId: randomUUID(), storagePath: `${shopId}/receipts/${page}.jpg`,
       contentType: 'image/jpeg', byteSize: 2, originalFilename: `${page}.jpg`,
     }));
-    await sql`insert into shops (id, name, slug, timezone) values (${shopId}, 'Settlement', ${shopId}, 'UTC')`;
+    await sql`insert into shops (country_code, id, name, slug, timezone) values ('ES', ${shopId}, 'Settlement', ${shopId}, 'UTC')`;
     await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
     await sql`insert into shop_billing (shop_id, plan, access_until)
       values (${shopId}, 'solo', now() + interval '1 day')`;

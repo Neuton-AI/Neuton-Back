@@ -53,8 +53,8 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
   const otherShopId = randomUUID();
   const otherUploaderId = randomUUID();
   await db.insert(shops).values([
-    { id: SHOP_ID, name: 'Capture permissions', slug: SHOP_ID },
-    { id: otherShopId, name: 'Other capture shop', slug: otherShopId },
+    { countryCode: 'ES', id: SHOP_ID, name: 'Capture permissions', slug: SHOP_ID },
+    { countryCode: 'ES', id: otherShopId, name: 'Other capture shop', slug: otherShopId },
   ]);
   await db.insert(users).values([
     { id: USER_ID, email: `${USER_ID}@example.test` },

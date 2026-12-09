@@ -27,7 +27,7 @@ test(
         slug: shopId,
         currency: 'USD',
         timezone: 'UTC',
-        countryCode: null, storeAddress: null,
+        countryCode: 'ES', storeAddress: null,
         targetProfitMargin: '30',
         hourlyLaborCost: '25',
         deliveryBaseFee: '5',
@@ -39,7 +39,7 @@ test(
         sql`insert into public.users(id,email, password_hash) VALUES (${userId}::uuid, 'base@example.test', 'unused-fixture-hash')`,
       );
       await db.execute(
-        sql`insert into shops(id,name,slug) values (${shopId}::uuid,'Base fixture',${shopId})`,
+        sql`insert into shops(country_code, id,name,slug) values ('ES', ${shopId}::uuid,'Base fixture',${shopId})`,
       );
       await db.execute(
         sql`insert into recipes(id,shop_id,name,status) values (${recipeId}::uuid,${shopId}::uuid,'Original','unverified')`,

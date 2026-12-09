@@ -14,7 +14,7 @@ import type { AuditInput } from '../../src/lib/audit.js';
 export const SHOP_ID = '22222222-2222-2222-2222-222222222222';
 export const USER_ID = '33333333-3333-3333-3333-333333333333';
 export const TEST_SHOP = {
-  id: SHOP_ID, name: 'Shop', slug: 'shop', currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null, targetProfitMargin: '30.00', hourlyLaborCost: '25.00', deliveryBaseFee: '5.00'
+  id: SHOP_ID, name: 'Shop', slug: 'shop', currency: 'USD', timezone: 'UTC', countryCode: 'ES', storeAddress: null, targetProfitMargin: '30.00', hourlyLaborCost: '25.00', deliveryBaseFee: '5.00'
 };
 export function actorFor(role: ShopRole = 'owner'): ActorContext {
   return {

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import { orders, orderItems, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
 import type { Order } from '../../db/schema/orders.js';
+import { priceAvailableToShop } from '../../lib/catalogLinks.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import { money, quantity as qty } from '../../lib/money.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
@@ -56,8 +57,9 @@ export class OrdersPersistence {
         averageUnitCost: recipeIngredientUnitCost,
       })
       .from(recipeIngredients)
+      .innerJoin(shops, eq(shops.id, recipeIngredients.shopId))
       .leftJoin(inventoryItems, and(eq(inventoryItems.id, recipeIngredients.inventoryItemId), eq(inventoryItems.shopId, shopId)))
-      .leftJoin(generalPrices, eq(generalPrices.id, recipeIngredients.generalPriceId))
+      .leftJoin(generalPrices, and(eq(generalPrices.id, recipeIngredients.generalPriceId), priceAvailableToShop()))
       .where(and(eq(recipeIngredients.shopId, shopId), inArray(recipeIngredients.recipeId, recipeIds)));
     return { recipeRows, ingredientRows };
   }

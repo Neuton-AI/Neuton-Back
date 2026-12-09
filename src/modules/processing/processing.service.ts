@@ -145,9 +145,7 @@ export async function processReceipt(
     throw new Error('Gemini returned no parsable receipt extraction');
   }
 
-  const receiptItemsWithEnrichment = shop.countryCode
-    ? await enrichReciptItems(extraction, deps.searchProductForCountry(shop.countryCode))
-    : extraction.items.map(item => ({ item, itemEnrichment: [] }));
+  const receiptItemsWithEnrichment = await enrichReciptItems(extraction, deps.searchProductForCountry(shop.countryCode));
   const itemsWithUnitsAmounts = setUnitsData(receiptItemsWithEnrichment);
 
   await updateReceiptProgress(
@@ -216,15 +214,13 @@ export async function processRecipe(
     data.shopId,
     convertedRecipe.ingredients,
   );
-  const fallbackPrices = shop.countryCode
-    ? await prepareRecipeFallbackPrices(
-      convertedRecipe.ingredients.map((ingredient, index) => ({
-        ...ingredient,
-        inventoryItemId: linkedIngredientIds[index] ?? null,
-      })),
-      deps.searchProductForCountry(shop.countryCode),
-    )
-    : new Map();
+  const fallbackPrices = await prepareRecipeFallbackPrices(
+    convertedRecipe.ingredients.map((ingredient, index) => ({
+      ...ingredient,
+      inventoryItemId: linkedIngredientIds[index] ?? null,
+    })),
+    deps.searchProductForCountry(shop.countryCode),
+  );
 
   await saveRecipe(
     deps,

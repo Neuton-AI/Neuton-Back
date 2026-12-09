@@ -1,7 +1,14 @@
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { categories, generalPrices, inventoryItems, shops } from '../db/schema/index.js';
 import { forbidden } from './errors.js';
+
+export function priceAvailableToShop() {
+  return or(
+    eq(generalPrices.manualShopId, shops.id),
+    eq(generalPrices.countryCode, shops.countryCode),
+  );
+}
 
 /** Semantic request validation; locks preserve ownership until the write commits. */
 export async function assertCatalogLinks(database: Pick<Database, 'select'>, shopId: string, input: {
@@ -25,9 +32,9 @@ export async function assertCatalogLinks(database: Pick<Database, 'select'>, sho
       .innerJoin(shops, eq(shops.id, shopId))
       .where(and(
         inArray(generalPrices.id, priceIds),
-        or(isNull(generalPrices.countryCode), eq(generalPrices.countryCode, shops.countryCode)),
+        priceAvailableToShop(),
       ))
       .for('key share', { of: generalPrices });
-    if (prices.length !== priceIds.length) throw forbidden('Ingredient price must be available in this shop’s country');
+    if (prices.length !== priceIds.length) throw forbidden('Ingredient price must be available to this shop');
   }
 }

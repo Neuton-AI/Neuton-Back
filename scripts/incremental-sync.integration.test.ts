@@ -18,7 +18,7 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
   const userId = randomUUID();
   const foreignId = randomUUID();
   const app = await buildSyncApplication(db, {
-    id: shopId, name: 'Incremental sync', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: null, storeAddress: null,
+    id: shopId, name: 'Incremental sync', slug: shopId, currency: 'USD', timezone: 'UTC', countryCode: 'ES', storeAddress: null,
     targetProfitMargin: '30', hourlyLaborCost: '25', deliveryBaseFee: '5',
   }, userId);
   const hints: string[] = [];
@@ -28,7 +28,7 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
   try {
     await source.ready();
     await db.execute(sql`insert into users(id,email,password_hash) values (${userId}::uuid,'incremental@example.test','fixture')`);
-    await db.execute(sql`insert into shops(id,name,slug) values (${shopId}::uuid,'Shop',${shopId}),(${foreignShop}::uuid,'Other shop',${foreignShop})`);
+    await db.execute(sql`insert into shops(country_code, id,name,slug) values ('ES', ${shopId}::uuid,'Shop',${shopId}),('ES', ${foreignShop}::uuid,'Other shop',${foreignShop})`);
     await db.execute(sql`insert into shop_members(shop_id,user_id,role) values (${shopId}::uuid,${userId}::uuid,'owner')`);
     await db.execute(sql`insert into document_versions(shop_id,kind,id,updated_at)
       select ${shopId}::uuid,'recipe',gen_random_uuid(),1 from generate_series(1,501)`);

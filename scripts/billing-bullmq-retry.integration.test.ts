@@ -70,7 +70,7 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
     await retried.retry('failed', { resetAttemptsMade: true, resetAttemptsStarted: true });
     await delayed.promote();
 
-    await sql`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Cutover shop', ${shopId})`;
+    await sql`INSERT INTO shops (country_code, id, name, slug) VALUES ('ES', ${shopId}, 'Cutover shop', ${shopId})`;
     await sql`INSERT INTO users (id, email) VALUES (${userId}, ${`${userId}@example.test`})`;
     const actor = { shopId, userId, role: 'owner' as const, currency: 'USD' };
     const uploads = {
@@ -147,7 +147,7 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
   const worker = new Worker<MediaJobData>(name, (job) => runJob(job.data, job, deps), { connection: redis });
   try {
     const shopId = randomUUID(), userId = randomUUID();
-    await sql`insert into shops (id, name, slug, timezone) values (${shopId}, 'Retry shop', ${shopId}, 'UTC')`;
+    await sql`insert into shops (country_code, id, name, slug, timezone) values ('ES', ${shopId}, 'Retry shop', ${shopId}, 'UTC')`;
     await sql`insert into users (id, email) values (${userId}, ${`${userId}@example.test`})`;
     const actor = { shopId, userId, role: 'owner' as const, currency: 'USD' };
     const uploads = {

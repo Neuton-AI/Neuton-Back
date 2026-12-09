@@ -72,8 +72,8 @@ test('billing worker recovers a missed checkout, fences stale state, and applies
   const inboxTestLock = await sql.reserve();
   try {
     await inboxTestLock`select pg_advisory_lock(hashtext('test:paddle-event-inbox'))`;
-    await db.insert(shops).values([{ id: shopId, name: 'Sandbox shop', slug: shopId },
-      { id: otherShop, name: 'Unrelated shop', slug: otherShop }]);
+    await db.insert(shops).values([{ countryCode: 'ES', id: shopId, name: 'Sandbox shop', slug: shopId },
+      { countryCode: 'ES', id: otherShop, name: 'Unrelated shop', slug: otherShop }]);
     const [intent] = await db.insert(paddleCheckoutIntents).values({ ...openIntent, customerId: otherCustomerId }).returning();
     await deliver('transaction.completed', { id: purchaseId, subscription_id: subscriptionId, custom_data: { shopId: otherShop } });
     assert.equal((await ownBilling()).length, 0);

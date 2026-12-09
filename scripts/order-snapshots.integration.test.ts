@@ -14,7 +14,7 @@ test('the clean schema requires explicit profit, saved names and completeness', 
   const recipeId = randomUUID();
   try {
     await sql.begin(async (tx) => {
-      await tx`INSERT INTO shops (id, name, slug) VALUES (${shopId}, 'Snapshot shop', ${shopId})`;
+      await tx`INSERT INTO shops (country_code, id, name, slug) VALUES ('ES', ${shopId}, 'Snapshot shop', ${shopId})`;
       await tx`INSERT INTO recipes (id, shop_id, name) VALUES (${recipeId}, ${shopId}, 'Bread')`;
       const notNull = (error: unknown) => getDatabaseErrorCode(error) === '23502';
       await assert.rejects(tx.savepoint((sp) =>

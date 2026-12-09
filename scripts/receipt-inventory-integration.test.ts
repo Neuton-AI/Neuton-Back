@@ -23,7 +23,7 @@ test('an edit queued behind verification preserves the verified receipt and its 
   const receiptId = randomUUID();
   const lineId = randomUUID();
   try {
-    await db.insert(schema.shops).values({ id: shopId, name: 'Receipt corrections', slug: shopId });
+    await db.insert(schema.shops).values({ countryCode: 'ES', id: shopId, name: 'Receipt corrections', slug: shopId });
     await db.insert(schema.users).values({ id: userId, email: `${userId}@example.test` });
     await db.insert(schema.receipts).values({
       id: receiptId, shopId, status: 'unverified', merchantName: 'Original',
@@ -110,7 +110,7 @@ test('verified purchases accumulate total base units and serialize concurrent SM
   const userId = randomUUID();
   try {
     await connection`INSERT INTO public.users(id,email, password_hash) VALUES (${userId}, 'receipt-inventory-test@example.com', 'unused-fixture-hash')`;
-    await db.insert(schema.shops).values({ id: shopId, name: 'Receipt inventory regression', slug: shopId });
+    await db.insert(schema.shops).values({ countryCode: 'ES', id: shopId, name: 'Receipt inventory regression', slug: shopId });
     async function purchase(cost: number, quantity: number, accepted = true) {
       const [receipt] = await db.insert(schema.receipts).values({ shopId, status: 'unverified', storagePath: `${shopId}/receipts/${randomUUID()}.png` }).returning();
       assert.ok(receipt);

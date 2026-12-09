@@ -57,7 +57,7 @@ export interface ShopDto {
   slug: string;
   lastOrderNumber: number;
   currency: string;
-  countryCode: string | null;
+  countryCode: string;
   timezone: string;
   storeAddress: string | null;
   targetProfitMargin: string;
