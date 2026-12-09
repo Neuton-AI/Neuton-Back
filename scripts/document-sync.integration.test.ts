@@ -247,7 +247,7 @@ test(
         from recipe_ingredients where recipe_id=${recipeId}::uuid order by id`)];
       await rejectReceipt(() => app.inject({ method: 'POST', url: `/api/v1/recipes/${recipeId}/verify`, headers: {
         ...headers, 'x-sync-id': rejectedMutation, 'x-sync-version': String(beforeRecipeRollback.updatedAt + 100),
-      }, payload: { ingredients: [{ rawName: 'Must roll back', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }] } }));
+      }, payload: { ingredients: [{ rawName: 'Must roll back', rawMaterialName: 'Must roll back', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }] } }));
       assert.equal((await db.execute(sql`select status from recipes where id=${recipeId}::uuid`))[0]?.status, 'unverified');
       assert.deepEqual([...await db.execute(sql`select id,raw_name,quantity,base_unit_amount
         from recipe_ingredients where recipe_id=${recipeId}::uuid order by id`)], ingredientsBefore);

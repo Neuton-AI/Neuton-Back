@@ -8,7 +8,7 @@ import { buildReceiptsApp } from './support/receiptsApp.js';
 
 const ID = '66666666-6666-6666-6666-666666666666';
 const LINE_ID = '77777777-7777-7777-7777-777777777777';
-const INGREDIENT = { rawName: 'Flour', quantity: 2, rawSrcUnit: 'kg' };
+const INGREDIENT = { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSrcUnit: 'kg' };
 
 async function catalog(responses: Record<string, unknown[]> = {}, role = 'owner') {
   const h = await buildCatalogApp(role);

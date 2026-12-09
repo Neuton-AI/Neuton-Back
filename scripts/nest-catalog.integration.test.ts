@@ -132,7 +132,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     events.length = 0;
     effects.length = 0;
     const recipeInput = recipeSchema.parse({
-      name: 'Rollback recipe', ingredients: [{ rawName: 'User flour', quantity: 1, rawSrcUnit: 'kg' }],
+      name: 'Rollback recipe', ingredients: [{ rawName: 'User flour', rawMaterialName: 'User flour', quantity: 1, rawSrcUnit: 'kg' }],
     });
     const recipeService = app.app.get(RecipeService);
     await assert.rejects(database.transaction(async tx => {

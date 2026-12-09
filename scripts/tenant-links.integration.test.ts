@@ -38,7 +38,7 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
     await connection`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost)
       VALUES (${foreignInventory},${foreignShop},'Foreign flour','flour','kg','g',1000,0.01),(${ownedInventory},${SHOP_ID},'Owned flour','flour','kg','g',1000,0.01)`;
     await connection`INSERT INTO recipes(id,shop_id,name,status) VALUES (${recipe},${SHOP_ID},'Original','unverified')`;
-    const ingredient = { rawName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: foreignInventory };
+    const ingredient = { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: foreignInventory };
     for (const method of ['POST', 'PATCH'] as const) {
       const url = `/api/v1/recipes${method === 'PATCH' ? `/${recipe}` : ''}`;
       for (const payload of [{ name: 'Blocked', ingredients: [ingredient] }, { name: 'Blocked', categoryId: foreignCategory, ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }] }]) {

@@ -19,7 +19,7 @@ function ingredientValues(shopId: string, recipeId: string, ingredients: readonl
   return ingredients.map(ingredient => ({
     shopId, recipeId, inventoryItemId: ingredient.inventoryItemId ?? null,
     generalPriceId: ingredient.generalPriceId ?? null, rawName: ingredient.rawName,
-    rawMaterialName: ingredient.rawMaterialName?.trim() || ingredient.rawName,
+    rawMaterialName: ingredient.rawMaterialName,
     quantity: quantity(ingredient.quantity), rawSrcUnit: ingredient.rawSrcUnit,
     baseUnit: ingredient.baseUnit ?? null, baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
   }));

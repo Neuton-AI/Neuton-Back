@@ -229,7 +229,7 @@ test('recipe edits retain ingredients for metadata-only changes and convert revi
     assert.equal(metadata.status, 200);
     assert.equal(database.callsTo('delete', 'recipeIngredients').length, 0);
     const edited = await request(nest.app.getHttpServer()).patch(`/api/v1/recipes/${recipe.id}`).set(headers).send({
-      ingredients: [{ rawName: 'User corrected flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: 'ml', baseUnitAmount: 3 }],
+      ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: 'ml', baseUnitAmount: 3 }],
     });
     assert.equal(edited.status, 200);
     const lines = database.onlyCallTo('insert', 'recipeIngredients');
@@ -253,7 +253,7 @@ test('recipe verification saves user corrections atomically and rejects repeated
   const nest = await buildNestCatalogApp(database as unknown as Database, 'admin');
   try {
     const response = await request(nest.app.getHttpServer()).post(`/api/v1/recipes/${recipe.id}/verify`).set(headers).send({
-      ingredients: [{ rawName: 'User corrected flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }],
+      ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }],
     });
     assert.equal(response.status, 200);
     assert.equal(response.body.recipe.status, 'verified');

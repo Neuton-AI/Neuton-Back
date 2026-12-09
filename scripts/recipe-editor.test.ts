@@ -233,6 +233,25 @@ test('barcode pricing requires a shop country before contacting Scrapy', async (
   } finally { await h.close(); }
 });
 
+test('recipe edits require a canonical material name before writing', async () => {
+  const h = await buildCatalogApp();
+  const db = new FakeDb();
+  h.use({ db: db as never, deleteObject: async () => {} });
+  try {
+    const { rawMaterialName: _name, ...missingName } = ingredient;
+    for (const line of [missingName, { ...ingredient, rawMaterialName: '  ' }]) {
+      const response = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/recipes/${ID}`,
+        payload: { ingredients: [line] },
+      });
+      assert.equal(response.statusCode, 400, response.body);
+    }
+    assert.equal(db.callsTo('update', 'recipes').length, 0);
+    assert.equal(db.callsTo('insert', 'recipeIngredients').length, 0);
+  } finally { await h.close(); }
+});
+
 test('recipe edits retain unresolved units rather than trusting stale base values', async () => {
   const h = await harness({ 'select:recipes': [[{ id: ID }]], 'update:recipes': [[recipeRow({ id: ID })]] });
   try {

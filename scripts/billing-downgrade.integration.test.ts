@@ -135,7 +135,7 @@ test('schedules Solo once, retains paid Team and existing usage, and reconciles 
     const detail = await api.get(`/api/v1/recipes/${saved.id}`).set({ Cookie: cookie, 'x-shop-id': shop }).expect(200);
     assert.equal(detail.body.recipe.name, saved.name);
     const rejected = await api.post('/api/v1/recipes').set({ ...headers, 'x-shop-id': shop }).send({
-      name: 'Over quota', ingredients: [{ rawName: 'Flour', quantity: 10, rawSrcUnit: 'g' }],
+      name: 'Over quota', ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 10, rawSrcUnit: 'g' }],
     }).expect(409);
     assert.equal(rejected.body.error.code, 'QUOTA_EXCEEDED');
     assert.equal(writes, 2);

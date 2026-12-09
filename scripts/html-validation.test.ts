@@ -169,7 +169,7 @@ test('POST /shops refuses HTML in the shop address', async () => {
 test('POST /recipes refuses HTML wherever the recipe text lives', async () => {
   const clean = {
     name: 'Focaccia',
-    ingredients: [{ rawName: 'Flour', quantity: 1, rawSrcUnit: 'kg' }],
+    ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg' }],
   };
   // Short enough for every field's own length cap, so the only issue raised
   // is the HTML one and the assertion stays exact.
@@ -195,7 +195,7 @@ test('POST /recipes refuses HTML wherever the recipe text lives', async () => {
   try {
     const { status, body } = await post(h, '/api/v1/recipes', {
       ...clean,
-      ingredients: [{ rawName: '<b>Flour</b>', quantity: 1, rawSrcUnit: 'kg' }],
+      ingredients: [{ rawName: '<b>Flour</b>', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg' }],
     });
     assert.equal(status, 400, 'ingredient text is covered too');
     assert.deepEqual(flaggedPaths(body), ['ingredients']);

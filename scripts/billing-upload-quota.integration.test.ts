@@ -63,7 +63,7 @@ test('grouped presign reserves one shop slot and shares recipe capacity with man
     const imported = { clientRequestId: randomUUID(), kind: 'product', sources };
     const results = await Promise.allSettled([
       recipes.createRecipe(shopId, recipeSchema.parse({
-        name: 'Manual', ingredients: [{ rawName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
+        name: 'Manual', ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
       })),
       presign(imported),
     ]);
@@ -137,7 +137,7 @@ for (const [plan, recipeLimit, receiptLimit] of [
       });
       const recipeResults = await Promise.allSettled([
         new RecipePersistence().createRecipe(shopId, recipeSchema.parse({
-          name: 'Manual', ingredients: [{ rawName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
+          name: 'Manual', ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g' }],
         })),
         presign('recipe'),
       ]);
