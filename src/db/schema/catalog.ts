@@ -123,7 +123,7 @@ export const recipeIngredients = pgTable('recipe_ingredients', {
   generalPriceId: uuid('general_price_id').references(() => generalPrices.id, {
     onDelete: 'set null',
   }),
-  rawName: text('raw_name').notNull(),
+  extractedName: text('extracted_name').notNull(),
   rawMaterialName: text('raw_material_name').notNull(),
   quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull(),
   rawSrcUnit: text('raw_src_unit').notNull(),

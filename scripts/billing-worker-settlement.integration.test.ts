@@ -114,7 +114,7 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
         return {
           name: 'Extracted recipe', description: null, prepTimeMinutes: null, yieldQuantity: 1,
           yieldUnit: 'portion', allergens: [], steps: [],
-          ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g', baseUnit: 'g', baseUnitAmount: 1 }],
+          ingredients: [{ extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'g', baseUnit: 'g', baseUnitAmount: 1 }],
         };
       },
     };

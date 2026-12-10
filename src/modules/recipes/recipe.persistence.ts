@@ -18,7 +18,7 @@ export const RECIPE_DATABASE = Symbol('RECIPE_DATABASE');
 function ingredientValues(shopId: string, recipeId: string, ingredients: readonly PreparedRecipeIngredient[]) {
   return ingredients.map(ingredient => ({
     shopId, recipeId, inventoryItemId: ingredient.inventoryItemId ?? null,
-    generalPriceId: ingredient.generalPriceId ?? null, rawName: ingredient.rawName,
+    generalPriceId: ingredient.generalPriceId ?? null, extractedName: ingredient.extractedName,
     rawMaterialName: ingredient.rawMaterialName,
     quantity: quantity(ingredient.quantity), rawSrcUnit: ingredient.rawSrcUnit,
     baseUnit: ingredient.baseUnit ?? null, baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
@@ -239,13 +239,13 @@ export async function readRecipeCostIngredients(
       id: recipeIngredients.id,
       inventoryItemId: recipeIngredients.inventoryItemId,
       generalPriceId: recipeIngredients.generalPriceId,
-      rawName: recipeIngredients.rawName,
+      extractedName: recipeIngredients.extractedName,
       rawSrcUnit: recipeIngredients.rawSrcUnit,
       rawMaterialName: recipeIngredients.rawMaterialName,
       baseUnit: recipeIngredients.baseUnit,
       baseUnitAmount: recipeIngredients.baseUnitAmount,
       quantity: recipeIngredients.quantity,
-      name: sql<string>`coalesce(${inventoryItems.name}, ${generalPrices.rawName})`,
+      retrievedName: sql<string | null>`coalesce(${inventoryItems.name}, ${generalPrices.rawName})`,
       currentQuantity: inventoryItems.currentQuantity,
       averageUnitCost: recipeIngredientUnitCost,
     })

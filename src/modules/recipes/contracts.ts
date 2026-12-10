@@ -62,7 +62,7 @@ export interface RecipeDetailDto extends CostedRecipeDto {
 
 export interface RecipeIngredientCostDto {
   id: string;
-  name: string;
+  retrievedName: string;
   quantity: number;
   rawSrcUnit: string;
   rawMaterialName: string;
@@ -73,7 +73,7 @@ export interface RecipeIngredientCostDto {
   currentQuantity: number;
   inventoryItemId: string | null;
   generalPriceId: string | null;
-  rawName: string;
+  extractedName: string;
   linked: boolean;
 }
 
@@ -98,7 +98,7 @@ export const recipeIngredientSchema = z
   .object({
     inventoryItemId: z.string().uuid().nullable().optional(),
     generalPriceId: z.string().uuid().nullable().optional(),
-    rawName: htmlFree(z.string().trim().min(1).max(160)),
+    extractedName: htmlFree(z.string().trim().min(1).max(160)),
     rawMaterialName: htmlFree(z.string().trim().min(1).max(160)),
     quantity: z.coerce.number().positive(),
     rawSrcUnit: htmlFree(z.string().trim().min(1).max(24)),

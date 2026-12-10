@@ -129,7 +129,7 @@ test('manual replacement saves selected recipe usage and general-price link with
       url: `/api/v1/recipes/${ID}`,
       headers: queueVersionedMutation(db, ID),
       payload: {
-        ingredients: [{ rawName: selected.name, rawMaterialName: selected.rawMaterialName,
+        ingredients: [{ extractedName: selected.name, rawMaterialName: selected.rawMaterialName,
           quantity: selected.quantity, rawSrcUnit: selected.rawSrcUnit,
           generalPriceId: create.json().product.id, inventoryItemId: null }],
       },

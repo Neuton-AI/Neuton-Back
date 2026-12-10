@@ -10,13 +10,14 @@ import { getTableConfig } from 'drizzle-orm/pg-core';
 test('recipe extraction schema is valid JSON and preserves ordered steps and renamed fields', () => {
   const schema = JSON.parse(RECIPE_SCHEMA);
   assert.ok(schema.properties.steps);
+  assert.deepEqual(schema.properties.ingredients.items.required, ['extractedName', 'rawMaterialName', 'quantity', 'rawSrcUnit']);
   assert.equal(schema.properties.instructions, undefined);
   const recipe = parseRecipeExtraction({
     name: 'Bread', steps: [{ stepNumber: 1, instruction: 'Mix 1.5 kg flour.' }, { stepNumber: 2, instruction: '<b>Bake</b>' }],
-    ingredients: [{ rawName: '2 cups flour', rawMaterialName: 'flour', rawSrcUnit: 'cups', quantity: '2' }],
+    ingredients: [{ extractedName: '2 cups flour', rawMaterialName: 'flour', rawSrcUnit: 'cups', quantity: '2' }],
   });
   assert.deepEqual(recipe.steps, [{ stepNumber: 1, instruction: 'Mix 1.5 kg flour.' }, { stepNumber: 2, instruction: 'Bake' }]);
-  assert.deepEqual(recipe.ingredients[0], { rawName: '2 cups flour', rawMaterialName: 'flour', rawSrcUnit: 'cups', quantity: 2, baseUnit: null, baseUnitAmount: null });
+  assert.deepEqual(recipe.ingredients[0], { extractedName: '2 cups flour', rawMaterialName: 'flour', rawSrcUnit: 'cups', quantity: 2, baseUnit: null, baseUnitAmount: null });
   assert.deepEqual(parseRecipeExtraction({}).steps, []);
 });
 
@@ -52,16 +53,16 @@ test('the clean recipe schema stores ordered steps, exact amounts and price link
       assert.equal(price?.base_unit_amount, '500.125');
       assert.equal(price?.base_unit_cost, '0.012345');
       const [ingredient] = await tx`INSERT INTO recipe_ingredients (
-        shop_id, recipe_id, raw_name, raw_material_name, raw_src_unit, quantity, base_unit, base_unit_amount, general_price_id
+        shop_id, recipe_id, extracted_name, raw_material_name, raw_src_unit, quantity, base_unit, base_unit_amount, general_price_id
       ) VALUES (${shopId}, ${recipe!.id}, 'two kg flour', 'flour', 'kg', 2, 'g', 2000.125, ${price!.id})
       RETURNING id, base_unit_amount, general_price_id`;
       assert.equal(ingredient?.base_unit_amount, '2000.125');
       assert.equal(ingredient?.general_price_id, price!.id);
 
       await tx`DELETE FROM general_prices WHERE id = ${price!.id}`;
-      const [remaining] = await tx`SELECT raw_name, general_price_id FROM recipe_ingredients
+      const [remaining] = await tx`SELECT extracted_name, general_price_id FROM recipe_ingredients
         WHERE id = ${ingredient!.id}`;
-      assert.deepEqual(remaining, { raw_name: 'two kg flour', general_price_id: null });
+      assert.deepEqual(remaining, { extracted_name: 'two kg flour', general_price_id: null });
       await tx`DELETE FROM shops WHERE id = ${shopId}`;
     });
   } finally {

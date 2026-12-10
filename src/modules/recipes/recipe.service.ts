@@ -84,7 +84,7 @@ export class RecipeService {
         prepareManualProduct(input),
       ),
       usage: convertEditedIngredients([
-        { rawName: input.name, rawMaterialName: input.rawMaterialName, quantity: input.quantity, rawSrcUnit: input.rawSrcUnit },
+        { extractedName: input.name, rawMaterialName: input.rawMaterialName, quantity: input.quantity, rawSrcUnit: input.rawSrcUnit },
       ])[0]!,
     };
   }

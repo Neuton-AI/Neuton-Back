@@ -59,7 +59,7 @@ async function seedShop(): Promise<string> {
     shopId: SHOP_ID,
     recipeId: recipe.id,
     inventoryItemId: flour.id,
-    rawName: 'Flour',
+    extractedName: 'Flour',
     rawMaterialName: 'Flour',
     quantity: '1.000',
     rawSrcUnit: 'kg',

@@ -64,7 +64,7 @@ export interface ReceiptExtraction {
 }
 
 export interface RecipeIngredient {
-  rawName: string;
+  extractedName: string;
   rawMaterialName: string;
   quantity: number | null;
   rawSrcUnit: string | null;
@@ -138,12 +138,12 @@ export const RECIPE_SCHEMA = `{
       "items": {
         "type": "object",
         "properties": {
-          "rawName": { "type": "string", "description": "The name of the ingredient as it appears on the recipe" },
+          "extractedName": { "type": "string", "description": "The name of the ingredient as it appears on the recipe" },
           "rawMaterialName": { "type": "string", "description": "The name of the raw material the ingredient is made of" },
           "quantity": { "type": "number" },
           "rawSrcUnit": { "type": "string", "description": "The unit of measure of the ingredient(g, kg, lb, oz, piece, etc)" }
         },
-        "required": ["rawName", "rawMaterialName", "quantity", "rawSrcUnit"]
+        "required": ["extractedName", "rawMaterialName", "quantity", "rawSrcUnit"]
       }
     }
   },
@@ -442,7 +442,7 @@ export function parseRecipeExtraction(value: unknown): RecipeExtraction {
     steps: parseRecipeSteps(raw.steps),
     ingredients: ingredients.map((item) => {
       return {
-        rawName: asString(item.rawName) ?? 'Unknown ingredient',
+        extractedName: asString(item.extractedName) ?? 'Unknown ingredient',
         rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown material',
         quantity: asNumber(item.quantity),
         rawSrcUnit: asString(item.rawSrcUnit),

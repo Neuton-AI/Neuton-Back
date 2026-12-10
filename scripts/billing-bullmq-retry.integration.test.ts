@@ -47,7 +47,7 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
     extractRecipe: async () => ({
       name: 'Captured bread', description: null, prepTimeMinutes: 20, yieldQuantity: 1,
       yieldUnit: 'loaf', allergens: [], steps: [],
-      ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null }],
+      ingredients: [{ extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null }],
     }),
   };
   try {

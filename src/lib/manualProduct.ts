@@ -16,8 +16,8 @@ export const manualProductSchema = z.object({
 /** quantity/rawSrcUnit are the user's recipe usage, not the old extraction. */
 export function prepareManualProduct(input: z.infer<typeof manualProductSchema>) {
   const [product, ingredient] = convertEditedIngredients([
-    { rawName: input.name, rawMaterialName: input.name, quantity: input.packageSize, rawSrcUnit: input.packageUnit },
-    { rawName: input.name, rawMaterialName: input.rawMaterialName, quantity: input.quantity, rawSrcUnit: input.rawSrcUnit },
+    { extractedName: input.name, rawMaterialName: input.name, quantity: input.packageSize, rawSrcUnit: input.packageUnit },
+    { extractedName: input.name, rawMaterialName: input.rawMaterialName, quantity: input.quantity, rawSrcUnit: input.rawSrcUnit },
   ]);
   if (!product?.baseUnit || !product.baseUnitAmount || !ingredient?.baseUnitAmount ||
       Number(product.baseUnitAmount.toFixed(3)) <= 0 || Number(ingredient.baseUnitAmount.toFixed(3)) <= 0 ||

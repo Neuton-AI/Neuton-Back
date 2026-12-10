@@ -7,7 +7,7 @@ import { queueVersionedMutation } from './support/versionedMutation.js';
 
 const ID = '66666666-6666-4666-8666-666666666666';
 const FOREIGN_ID = '88888888-8888-4888-8888-888888888888';
-const ingredient = { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: FOREIGN_ID };
+const ingredient = { extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: FOREIGN_ID };
 
 for (const method of ['POST', 'PATCH'] as const) {
   test(`${method} recipe rejects foreign category/inventory before writes`, async () => {

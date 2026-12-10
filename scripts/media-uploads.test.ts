@@ -132,7 +132,7 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
         name: 'Captured focaccia', description: null, prepTimeMinutes: 20,
         yieldQuantity: 2, yieldUnit: 'portions', allergens: ['gluten'],
         steps: [{ stepNumber: 1, instruction: 'Bake.' }],
-        ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null }],
+        ingredients: [{ extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null }],
       }),
     };
     for (const data of [...member.dispatched, ...admin.dispatched] as MediaJobData[]) {

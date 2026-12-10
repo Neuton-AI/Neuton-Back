@@ -43,7 +43,7 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
       VALUES (${foreignInventory},${foreignShop},'Foreign flour','flour','kg','g',1000,0.01),(${ownedInventory},${SHOP_ID},'Owned flour','flour','kg','g',1000,0.01)`;
     await connection`INSERT INTO recipes(id,shop_id,name,status) VALUES (${recipe},${SHOP_ID},'Original','unverified')`;
     await connection`INSERT INTO document_versions(shop_id,id,kind,updated_at) VALUES (${SHOP_ID},${recipe},'recipe',100)`;
-    const ingredient = { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: foreignInventory };
+    const ingredient = { extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: foreignInventory };
     for (const method of ['POST', 'PATCH'] as const) {
       const url = `/api/v1/recipes${method === 'PATCH' ? `/${recipe}` : ''}`;
       for (const payload of [{ name: 'Blocked', ingredients: [ingredient] }, { name: 'Blocked', categoryId: foreignCategory, ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }] }]) {
@@ -61,7 +61,7 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
     assert.equal((await connection`SELECT inventory_item_id FROM recipe_ingredients`)[0]?.inventory_item_id, ownedInventory);
 
     // Historical malformed links must not reveal another shop's stock/costs.
-    await connection`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,raw_src_unit,quantity,base_unit,base_unit_amount)
+    await connection`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,raw_src_unit,quantity,base_unit,base_unit_amount)
       VALUES (${SHOP_ID},${recipe},${foreignInventory},'Original flour','flour','kg',1,'g',1000)`;
     const [row] = await database.select().from(recipes).where(eq(recipes.id, recipe));
     assert.ok(row);
@@ -69,7 +69,7 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
     await connection.unsafe(`CREATE TABLE ${namespace}.general_prices (LIKE public.general_prices INCLUDING ALL)`);
     const costing = await costRecipe(SHOP_ID, row, '30', '25', database);
     assert.equal(costing.costComplete, false);
-    assert.equal(costing.ingredients[0]?.name, 'Original flour');
+    assert.equal(costing.ingredients[0]?.retrievedName, 'Original flour');
     assert.equal(costing.ingredients[0]?.currentQuantity, 0);
   } finally {
     await h.close();

@@ -67,7 +67,7 @@ export async function costRecipe(
     totalCount,
     ingredients: ingredientRows.map((ingredient, index) => ({
       id: ingredient.id,
-      name: ingredient.name ?? ingredient.rawName,
+      retrievedName: ingredient.retrievedName ?? ingredient.extractedName,
       quantity: toNumber(ingredient.quantity),
       rawSrcUnit: ingredient.rawSrcUnit,
       rawMaterialName: ingredient.rawMaterialName,
@@ -78,7 +78,7 @@ export async function costRecipe(
       currentQuantity: ingredient.currentQuantity ? toNumber(ingredient.currentQuantity) : 0,
       inventoryItemId: ingredient.inventoryItemId,
       generalPriceId: ingredient.generalPriceId,
-      rawName: ingredient.rawName,
+      extractedName: ingredient.extractedName,
       linked: lineCosts[index] !== null,
     })),
   };

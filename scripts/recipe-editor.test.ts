@@ -17,7 +17,7 @@ const ID = '66666666-6666-6666-6666-666666666666';
 const PRICE_ID = '77777777-7777-7777-7777-777777777777';
 const INVENTORY_ID = '88888888-8888-8888-8888-888888888888';
 const BARCODE = '7290000000001';
-const ingredient = { rawName: 'Original recipe milk', rawMaterialName: 'Milk', quantity: 0.25, rawSrcUnit: 'l' };
+const ingredient = { extractedName: 'Original recipe milk', rawMaterialName: 'Milk', quantity: 0.25, rawSrcUnit: 'l' };
 const product = priceResult({ itemCode: BARCODE, itemName: 'Original supermarket milk', unitQty: 'l', quantity: '1', itemPrice: '6' });
 
 test('zero-padded GTIN-14 resolves its exact EAN-13 catalog equivalent', async () => {
@@ -324,18 +324,18 @@ test('scanned package pricing costs only the recipe amount and feeds recipe tota
       method: 'PATCH',
       url: `/api/v1/recipes/${ID}`,
       headers: queueVersionedMutation(h.db, ID),
-      payload: { ingredients: [{ ...source, rawName: price.rawName, rawMaterialName: price.rawMaterialName, generalPriceId: price.id }] },
+      payload: { ingredients: [{ ...source, extractedName: price.rawName, rawMaterialName: price.rawMaterialName, generalPriceId: price.id }] },
     });
     assert.equal(save.statusCode, 200, save.body);
     const [saved] = h.db.onlyCallTo('insert', 'recipeIngredients').values as Record<string, unknown>[];
     h.db.push('select', 'recipeIngredients', [{
-      ...saved, id: 'line-1', name: price.rawName,
+      ...saved, id: 'line-1', retrievedName: price.rawName,
       averageUnitCost: price.baseUnitCost, currentQuantity: null,
     }]);
     const recipe = { id: ID, prepTimeMinutes: 0, yieldQuantity: '1', targetMarginPct: null } as typeof recipes.$inferSelect;
     const costing = await costRecipe(SHOP_ID, recipe, '30', '0', h.db as unknown as Database);
     assert.equal(costing.costComplete, true);
-    assert.equal(costing.ingredients[0]?.rawName, product.itemName);
+    assert.equal(costing.ingredients[0]?.extractedName, product.itemName);
     assert.equal(saved?.rawMaterialName, price.rawMaterialName);
     assert.equal(costing.ingredients[0]?.quantity, 250);
     assert.equal(costing.ingredients[0]?.rawSrcUnit, 'ml');

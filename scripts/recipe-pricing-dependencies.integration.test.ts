@@ -54,7 +54,7 @@ test('ingredient, inventory, general-price and shop edits deliver fresh pricing 
       VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','g','g',1,3,3)`);
     await db.execute(sql`INSERT INTO general_prices(id,raw_name,raw_material_name,base_unit,base_unit_amount,base_unit_cost,country_code,sku)
       VALUES (${priceId}::uuid,'Flour',${priceId},'g',1,4,'ES','123')`);
-    await changed(sql`INSERT INTO recipe_ingredients(id,shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
+    await changed(sql`INSERT INTO recipe_ingredients(id,shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
       VALUES (${ingredientId}::uuid,${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',2,'g','g',2)`, '3.90');
     await changed(sql`UPDATE inventory_items SET base_unit_average_cost=4 WHERE id=${inventoryId}::uuid`, '5.20');
     await changed(sql`UPDATE recipe_ingredients SET inventory_item_id=null,general_price_id=${priceId}::uuid WHERE id=${ingredientId}::uuid`, '5.20');

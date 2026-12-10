@@ -312,7 +312,7 @@ export async function saveRecipe(
         shopId: data.shopId,
         recipeId: data.documentId,
         inventoryItemId,
-        rawName: ingredient.rawName,
+        extractedName: ingredient.extractedName,
         rawMaterialName: ingredient.rawMaterialName,
         quantity: qty(
           ingredient.quantity && ingredient.quantity > 0

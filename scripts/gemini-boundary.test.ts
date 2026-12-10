@@ -64,7 +64,7 @@ test('recipe preserves tolerant scalar normalization and optional collections', 
   const recipe = await extractRecipe(document);
   assert.equal(recipe?.name, 'Bread');
   assert.equal(recipe?.prepTimeMinutes, 30);
-  assert.equal(recipe?.ingredients[0]?.rawName, 'Unknown ingredient');
+  assert.equal(recipe?.ingredients[0]?.extractedName, 'Unknown ingredient');
   assert.deepEqual(recipe?.steps, []);
   assert.deepEqual((await extractRecipe(document))?.ingredients, []);
 });

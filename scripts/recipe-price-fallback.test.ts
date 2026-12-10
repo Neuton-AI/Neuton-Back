@@ -21,7 +21,7 @@ import { prepareManualProduct } from '../src/lib/manualProduct.js';
 import { assertCatalogLinks } from '../src/lib/catalogLinks.js';
 
 const product = priceResult({ unitQty: 'l', quantity: '1', bIsWeighted: '0' });
-const line = { id: 'line-1', rawName: ' Milk ', rawMaterialName: ' Milk ', inventoryItemId: null, generalPriceId: null };
+const line = { id: 'line-1', extractedName: ' Milk ', rawMaterialName: ' Milk ', inventoryItemId: null, generalPriceId: null };
 const asDatabase = (db: FakeDb) => db as unknown as Database;
 
 test('manual prices belong to their shop and the same SKU retains separate prices by country', {
@@ -71,7 +71,7 @@ test('manual prices belong to their shop and the same SKU retains separate price
       const [recipe] = await tx.insert(schema.recipes).values({ shopId: shop.id, name: 'Milk recipe' }).returning();
       assert.ok(recipe);
       await persistence.editRecipe(shop.id, recipe.id, {}, [{
-        rawName: 'Manual milk', rawMaterialName: 'Milk', quantity: 0.5, rawSrcUnit: 'l',
+        extractedName: 'Manual milk', rawMaterialName: 'Milk', quantity: 0.5, rawSrcUnit: 'l',
         generalPriceId: manual.id, baseUnit: 'ml', baseUnitAmount: 500,
       }]);
       const costing = await costRecipe(shop.id, recipe, '0', '0', tx);
@@ -125,7 +125,7 @@ test('fallback skips both existing link types and empty names on a retry', async
   const db = new FakeDb({ 'select:recipeIngredients': [[
     { ...line, inventoryItemId: 'inv-1' },
     { ...line, generalPriceId: 'price-1' },
-    { ...line, rawName: ' ', rawMaterialName: ' ' },
+    { ...line, extractedName: ' ', rawMaterialName: ' ' },
   ]] });
   await linkRecipeFallbackPrices(asDatabase(db), 'shop-1', 'recipe-1', async () => {
     assert.fail('linked ingredients must not be searched');
@@ -153,8 +153,8 @@ test('name normalization handles Hebrew quotes and repeated spaces', () => {
 
 test('mixed inventory and fallback prices count as fully costed without claiming fallback stock', async () => {
   const db = new FakeDb({ 'select:recipeIngredients': [[
-    { inventoryItemId: 'inv-1', generalPriceId: null, rawName: 'Flour', quantity: '2', baseUnitAmount: '2', rawSrcUnit: 'kg', averageUnitCost: '4', currentQuantity: '10' },
-    { inventoryItemId: null, generalPriceId: 'price-1', rawName: 'Milk', quantity: '3', baseUnitAmount: '3', rawSrcUnit: 'unit', averageUnitCost: '6', currentQuantity: null },
+    { inventoryItemId: 'inv-1', generalPriceId: null, extractedName: 'Flour', quantity: '2', baseUnitAmount: '2', rawSrcUnit: 'kg', averageUnitCost: '4', currentQuantity: '10' },
+    { inventoryItemId: null, generalPriceId: 'price-1', extractedName: 'Milk', quantity: '3', baseUnitAmount: '3', rawSrcUnit: 'unit', averageUnitCost: '6', currentQuantity: null },
   ]] });
   const recipe = { id: 'recipe-1', prepTimeMinutes: 0, yieldQuantity: '2', targetMarginPct: '30' } as typeof recipes.$inferSelect;
   const costing = await costRecipe('shop-1', recipe, '30', '0', asDatabase(db));
@@ -171,7 +171,7 @@ test('mixed inventory and fallback prices count as fully costed without claiming
 
 test('preserved links with unresolved base conversion cannot count as valid zero-cost matches', async () => {
   const db = new FakeDb({ 'select:recipeIngredients': [[
-    { inventoryItemId: null, generalPriceId: 'price-unresolved', rawName: 'Milk', quantity: '1', rawSrcUnit: 'cup', baseUnitAmount: null, averageUnitCost: null, currentQuantity: null },
+    { inventoryItemId: null, generalPriceId: 'price-unresolved', extractedName: 'Milk', quantity: '1', rawSrcUnit: 'cup', baseUnitAmount: null, averageUnitCost: null, currentQuantity: null },
   ]] });
   const recipe = { id: 'recipe-1', prepTimeMinutes: 0, yieldQuantity: '1', targetMarginPct: '30' } as typeof recipes.$inferSelect;
   const costing = await costRecipe('shop-1', recipe, '30', '0', asDatabase(db));
@@ -232,8 +232,8 @@ test('catalog search keeps invalid-price winners available for explicit unresolv
 
 test('recipe APIs use converted line cost, labor and yield, including valid free ingredients', async () => {
   const db = new FakeDb({ 'select:recipeIngredients': [[
-    { inventoryItemId: 'inv-1', generalPriceId: null, rawName: 'Flour', quantity: '0.2', baseUnitAmount: '200', baseUnit: 'g', rawSrcUnit: 'kg', averageUnitCost: '0.01', currentQuantity: '10' },
-    { inventoryItemId: null, generalPriceId: 'price-free', rawName: 'Water', quantity: '250', baseUnitAmount: '250', baseUnit: 'ml', rawSrcUnit: 'ml', averageUnitCost: '0', currentQuantity: null },
+    { inventoryItemId: 'inv-1', generalPriceId: null, extractedName: 'Flour', quantity: '0.2', baseUnitAmount: '200', baseUnit: 'g', rawSrcUnit: 'kg', averageUnitCost: '0.01', currentQuantity: '10' },
+    { inventoryItemId: null, generalPriceId: 'price-free', extractedName: 'Water', quantity: '250', baseUnitAmount: '250', baseUnit: 'ml', rawSrcUnit: 'ml', averageUnitCost: '0', currentQuantity: null },
   ]] });
   const recipe = { id: 'recipe-1', prepTimeMinutes: 30, yieldQuantity: '4', targetMarginPct: '30' } as typeof recipes.$inferSelect;
   const costing = await costRecipe('shop-1', recipe, '30', '20', asDatabase(db));

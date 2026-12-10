@@ -2,7 +2,7 @@ import { convertRecipeToBaseUnits } from './recipeConversion.js';
 import type { RecipeIngredient } from './gemini.js';
 
 type EditedIngredient = {
-  rawName: string;
+  extractedName: string;
   rawMaterialName: string;
   quantity: number;
   rawSrcUnit: string;
@@ -14,7 +14,7 @@ export function convertEditedIngredients<T extends EditedIngredient>(ingredients
     name: null, description: null, prepTimeMinutes: null,
     yieldQuantity: null, yieldUnit: null, allergens: [], steps: [],
     ingredients: ingredients.map((ingredient): RecipeIngredient => ({
-      rawName: ingredient.rawName,
+      extractedName: ingredient.extractedName,
       rawMaterialName: ingredient.rawMaterialName,
       quantity: ingredient.quantity,
       rawSrcUnit: ingredient.rawSrcUnit,

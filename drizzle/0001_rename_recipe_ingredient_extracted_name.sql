@@ -1,0 +1,1 @@
+ALTER TABLE "recipe_ingredients" RENAME COLUMN "raw_name" TO "extracted_name";

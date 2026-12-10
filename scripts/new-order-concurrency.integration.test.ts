@@ -21,7 +21,7 @@ async function fixture() {
   await db.execute(sql`INSERT INTO inventory_items(id,shop_id,name,raw_material_name,unit,base_unit,base_unit_amount,base_unit_cost,base_unit_average_cost)
     VALUES (${inventoryId}::uuid,${shopId}::uuid,'Flour','Flour','each','each',1,2,2)`);
   await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status) VALUES (${recipeId}::uuid,${shopId}::uuid,'Focaccia','verified')`);
-  await db.execute(sql`INSERT INTO recipe_ingredients(id,shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
+  await db.execute(sql`INSERT INTO recipe_ingredients(id,shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
     VALUES (${ingredientId}::uuid,${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
   const gate = pauseBeforeOrderWrite(db);
   const app = await buildSyncApplication(gate.database, {
@@ -71,7 +71,7 @@ test('editing retains saved prices and invoice number, reviews new prices and re
     const addedId = randomUUID();
     await f.db.execute(f.sql`UPDATE recipes SET is_active=false, name='Renamed' WHERE id=${f.recipeId}::uuid`);
     await f.db.execute(f.sql`INSERT INTO recipes(id,shop_id,name,status) VALUES (${addedId}::uuid,${f.shopId}::uuid,'Cake','verified')`);
-    await f.db.execute(f.sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
+    await f.db.execute(f.sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
       VALUES (${f.shopId}::uuid,${addedId}::uuid,${f.inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
 
     const edit = (price: string, base: number, mutationId = randomUUID(), version = Math.max(Date.now(), base + 1)) =>
@@ -153,7 +153,7 @@ for (const change of ['inventory-price', 'ingredient-link', 'ingredient-insert',
           VALUES (${nextInventory}::uuid,${f.shopId}::uuid,'New flour','New flour','each','each',1,4,4)`);
         await f.db.execute(f.sql`UPDATE recipe_ingredients SET inventory_item_id=${nextInventory}::uuid WHERE id=${f.ingredientId}::uuid`);
       } else if (change === 'ingredient-insert') {
-        await f.db.execute(f.sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
+        await f.db.execute(f.sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,extracted_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
           VALUES (${f.shopId}::uuid,${f.recipeId}::uuid,'Unresolved','Unresolved',1,'each','each',1)`);
       } else if (change === 'recipe-inactive') {
         await f.db.execute(f.sql`UPDATE recipes SET is_active=false WHERE id=${f.recipeId}::uuid`);

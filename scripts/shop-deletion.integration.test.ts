@@ -101,7 +101,7 @@ test('owner delete removes one shop and refuses everyone else', {
     const [recipe] = await connection<{ id: string }[]>`SELECT id FROM recipes WHERE shop_id = ${shopId}`;
     const [inventory] = await connection<{ id: string }[]>`SELECT id FROM inventory_items WHERE shop_id = ${shopId}`;
     assert.ok(recipe && inventory);
-    await connection`INSERT INTO recipe_ingredients (shop_id, recipe_id, inventory_item_id, raw_name, raw_material_name, quantity, raw_src_unit)
+    await connection`INSERT INTO recipe_ingredients (shop_id, recipe_id, inventory_item_id, extracted_name, raw_material_name, quantity, raw_src_unit)
       VALUES (${shopId}, ${recipe.id}, ${inventory.id}, 'Flour', 'Flour', 1, 'kg')`;
     await connection`INSERT INTO orders (shop_id, order_number, profit_snapshot) VALUES (${shopId}, 1, 0)`;
     const [order] = await connection<{ id: string }[]>`SELECT id FROM orders WHERE shop_id = ${shopId}`;

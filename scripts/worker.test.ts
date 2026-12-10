@@ -499,8 +499,8 @@ const RECIPE = {
   allergens: ['gluten'],
   steps: [{ stepNumber: 1, instruction: 'Bake.' }],
   ingredients: [
-    { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
-    { rawName: 'Salt', rawMaterialName: 'Salt', quantity: null, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
+    { extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
+    { extractedName: 'Salt', rawMaterialName: 'Salt', quantity: null, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
   ],
 };
 
@@ -533,7 +533,7 @@ test('recipe: stores the recipe and links only the ingredients it could price', 
       shopId: SHOP_ID,
       recipeId: 'rec-1',
       inventoryItemId: null,
-      rawName: 'Flour',
+      extractedName: 'Flour',
       rawMaterialName: 'Flour',
       quantity: '2.000',
       rawSrcUnit: 'kg',
@@ -544,7 +544,7 @@ test('recipe: stores the recipe and links only the ingredients it could price', 
       shopId: SHOP_ID,
       recipeId: 'rec-1',
       inventoryItemId: null,
-      rawName: 'Salt',
+      extractedName: 'Salt',
       rawMaterialName: 'Salt',
       quantity: '1.000',
       rawSrcUnit: 'kg',
@@ -581,7 +581,7 @@ test('recipe: extraction search the full ingredient phrase before committing', a
   const rawMaterialName = 'Unsweetened oat milk';
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
-      'select:recipeIngredients': [[{ id: 'line-1', rawName: rawMaterialName, rawMaterialName, inventoryItemId: null, generalPriceId: null }]],
+      'select:recipeIngredients': [[{ id: 'line-1', extractedName: rawMaterialName, rawMaterialName, inventoryItemId: null, generalPriceId: null }]],
       'insert:generalPrices': [[{ id: 'price-1' }]],
     },
     extractions: { recipe: { ...RECIPE, ingredients: [{ ...RECIPE.ingredients[0]!, rawMaterialName }] } },
@@ -937,9 +937,9 @@ test('runJob: a permanent failure on a recipe job records failure on the recipe 
 
 test('recipe: preserves repeated linked lines before verification and skips supermarket search', async () => {
   const ingredients = [
-    { rawName: 'Raw flour', rawMaterialName: 'flour', quantity: 100, rawSrcUnit: 'g' },
-    { rawName: 'Raw flour', rawMaterialName: 'flour', quantity: 2, rawSrcUnit: 'kg' },
-    { rawName: 'Brand flour', rawMaterialName: 'missing', quantity: 3, rawSrcUnit: 'g' },
+    { extractedName: 'Raw flour', rawMaterialName: 'flour', quantity: 100, rawSrcUnit: 'g' },
+    { extractedName: 'Raw flour', rawMaterialName: 'flour', quantity: 2, rawSrcUnit: 'kg' },
+    { extractedName: 'Brand flour', rawMaterialName: 'missing', quantity: 3, rawSrcUnit: 'g' },
   ];
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
@@ -959,7 +959,7 @@ test('recipe: preserves repeated linked lines before verification and skips supe
   assert.deepEqual(bill.map(line => line.inventoryItemId), ['inv-1', 'inv-1', 'inv-1']);
   assert.deepEqual(bill.map(line => line.quantity), ['100.000', '2.000', '3.000']);
   assert.deepEqual(bill.map(line => line.baseUnitAmount), ['100.000', '2000.000', '3.000']);
-  assert.deepEqual(bill.map(line => line.rawName), ingredients.map(line => line.rawName));
+  assert.deepEqual(bill.map(line => line.extractedName), ingredients.map(line => line.extractedName));
   assert.equal(db.onlyCallTo('insert', 'recipeIngredients').inTransaction, true);
   assert.equal(searches, 0);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);

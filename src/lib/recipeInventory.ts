@@ -4,7 +4,7 @@ import { inventoryItems } from '../db/schema/index.js';
 
 interface IngredientNames {
   rawMaterialName?: string | null;
-  rawName: string;
+  extractedName: string;
 }
 
 function normalizeName(name: string | null | undefined): string {
@@ -41,6 +41,6 @@ export async function resolveRecipeInventoryLinks(
   }
   return ingredients.map((ingredient) =>
     materials.get(normalizeName(ingredient.rawMaterialName)) ??
-    names.get(normalizeName(ingredient.rawName)) ?? null,
+    names.get(normalizeName(ingredient.extractedName)) ?? null,
   );
 }

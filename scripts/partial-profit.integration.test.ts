@@ -62,7 +62,7 @@ test('mixed profit is frozen across create, reads, sync, analytics and later rec
       (${completeId}::uuid,${shopId}::uuid,'Complete','verified',1,0,62),
       (${partialId}::uuid,${shopId}::uuid,'Partial','verified',3,60,null),
       (${zeroId}::uuid,${shopId}::uuid,'Zero','verified',1,0,null)`);
-    await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount) VALUES
+    await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount) VALUES
       (${shopId}::uuid,${completeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1),
       (${shopId}::uuid,${partialId}::uuid,null,'Unknown','Unknown',1,'each','each',1),
       (${shopId}::uuid,${zeroId}::uuid,null,'Unknown','Unknown',1,'each','each',1)`);
@@ -176,7 +176,7 @@ test('fully costed orders save profit on create and line edits and preserve it w
     await db.execute(sql`INSERT INTO recipes(id,shop_id,name,status,yield_quantity,prep_time_minutes,target_margin_pct) VALUES
       (${recipeId}::uuid,${shopId}::uuid,'Complete','verified',1,0,66.67),
       (${addedRecipeId}::uuid,${shopId}::uuid,'Added','verified',1,0,25)`);
-    await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount) VALUES
+    await db.execute(sql`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount) VALUES
       (${shopId}::uuid,${recipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1),
       (${shopId}::uuid,${addedRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1,'each','each',1)`);
     const cases = [

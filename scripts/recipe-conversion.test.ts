@@ -11,7 +11,7 @@ function recipe(quantity: number | null, rawSrcUnit: string | null): RecipeExtra
     name: 'Bread', description: 'Original description', prepTimeMinutes: 30,
     yieldQuantity: 2, yieldUnit: 'loaves', allergens: ['gluten'],
     steps: [{ stepNumber: 1, instruction: 'Mix, then bake.' }],
-    ingredients: [{ rawName: 'flour', rawMaterialName: 'flour', quantity, rawSrcUnit, baseUnit: null, baseUnitAmount: null }],
+    ingredients: [{ extractedName: 'flour', rawMaterialName: 'flour', quantity, rawSrcUnit, baseUnit: null, baseUnitAmount: null }],
   };
 }
 

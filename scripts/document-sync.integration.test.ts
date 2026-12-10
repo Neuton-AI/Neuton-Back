@@ -139,7 +139,7 @@ test(
               ? {
                   ingredients: [
                     {
-                      rawName: 'Flour',
+                      extractedName: 'Flour',
                       rawMaterialName: 'Flour',
                       quantity: 1,
                       rawSrcUnit: 'g',
@@ -217,7 +217,7 @@ test(
       const orderRecipeId = randomUUID();
       await db.execute(sql`insert into recipes(id,shop_id,name,status)
         values (${orderRecipeId}::uuid,${shopId}::uuid,'Order fixture','verified')`);
-      await db.execute(sql`insert into recipe_ingredients(shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
+      await db.execute(sql`insert into recipe_ingredients(shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,quantity,raw_src_unit,base_unit,base_unit_amount)
         values (${shopId}::uuid,${orderRecipeId}::uuid,${inventoryId}::uuid,'Flour','Flour',1000,'g','g',1000)`);
       const rejectedMutation = randomUUID();
       const constraintName = `sync_order_rollback_${shopId.replaceAll('-', '')}`;
@@ -262,14 +262,14 @@ test(
       }, payload: { name: 'Must roll back' } }));
       assert.equal((await db.execute(sql`select name from recipes where id=${recipeId}::uuid`))[0]?.name, nameBefore);
       assert.equal((await recipeAudits())[0]?.count, auditCountBefore, 'rolled-back recipe edit emits no audit');
-      const ingredientsBefore = [...await db.execute(sql`select id,raw_name,quantity,base_unit_amount
+      const ingredientsBefore = [...await db.execute(sql`select id,extracted_name,quantity,base_unit_amount
         from recipe_ingredients where recipe_id=${recipeId}::uuid order by id`)];
       await rejectReceipt(() => app.inject({ method: 'POST', url: `/api/v1/recipes/${recipeId}/verify`, headers: {
         ...headers, 'x-sync-id': rejectedMutation, 'x-sync-version': String(beforeRecipeRollback.updatedAt + 100),
         'x-sync-base-version': String(beforeRecipeRollback.updatedAt),
-      }, payload: { ingredients: [{ rawName: 'Must roll back', rawMaterialName: 'Must roll back', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }] } }));
+      }, payload: { ingredients: [{ extractedName: 'Must roll back', rawMaterialName: 'Must roll back', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }] } }));
       assert.equal((await db.execute(sql`select status from recipes where id=${recipeId}::uuid`))[0]?.status, 'unverified');
-      assert.deepEqual([...await db.execute(sql`select id,raw_name,quantity,base_unit_amount
+      assert.deepEqual([...await db.execute(sql`select id,extracted_name,quantity,base_unit_amount
         from recipe_ingredients where recipe_id=${recipeId}::uuid order by id`)], ingredientsBefore);
       assert.equal((await recipeAudits())[0]?.count, auditCountBefore, 'rolled-back verification emits no audit');
       await rejectReceipt(() => mutateOrder('', rejectedMutation, orderVersion, orderPayload));
@@ -417,7 +417,7 @@ test(
       assert.equal(snapshot.statusCode, 200, snapshot.body);
       assert.equal(snapshot.json().syncVersion, archivedVersion + 100);
       assert.equal(snapshot.json().recipe.isActive, false);
-      assert.equal(snapshot.json().recipe.costing.ingredients[0].rawName, 'Flour');
+      assert.equal(snapshot.json().recipe.costing.ingredients[0].extractedName, 'Flour');
       assert.equal(
         (await patch('Stale edit', archivedVersion - 50, archivedVersion)).json().syncConflict,
         true,

@@ -33,9 +33,9 @@ const recipe = {
 } satisfies Recipe;
 const ingredient = {
   id: 'line', inventoryItemId: inventory.id, generalPriceId: null,
-  rawName: 'User corrected flour', rawMaterialName: 'corrected flour',
+  extractedName: 'User corrected flour', rawMaterialName: 'corrected flour',
   rawSrcUnit: 'g', baseUnit: 'g', baseUnitAmount: '100.000', quantity: '100.000',
-  name: 'Flour', currentQuantity: '0.000', averageUnitCost: '0.002000',
+  retrievedName: 'Flour', currentQuantity: '0.000', averageUnitCost: '0.002000',
 };
 
 test('catalog reads expose explicit fields and preserve decimal and date precision', async () => {
@@ -108,7 +108,8 @@ test('recipe list and detail expose reviewed values and include sources only in 
       assert.deepEqual(value.steps, recipe.steps);
       assert.equal(value.yieldQuantity, '2.000');
       assert.equal(value.createdAt, createdAt.toISOString());
-      assert.equal(costing.ingredients[0].rawName, 'User corrected flour');
+      assert.equal(costing.ingredients[0].extractedName, 'User corrected flour');
+      assert.equal(costing.ingredients[0].retrievedName, 'Flour');
       assert.equal(costing.ingredients[0].baseUnitAmount, '100.000');
       assert.equal(costing.inStock, false);
       assert.equal(costing.unitCost, 0.1);
@@ -165,7 +166,7 @@ test('recipe creation stays pending, preserves supplied ingredient values, and c
   const member = await buildNestCatalogApp(memberDb as unknown as Database, 'member');
   const payload = {
     name: recipe.name, status: 'verified', steps: recipe.steps,
-    ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'corrected flour', quantity: 1,
+    ingredients: [{ extractedName: 'User corrected flour', rawMaterialName: 'corrected flour', quantity: 1,
       rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 1000 }],
   };
   try {
@@ -186,7 +187,7 @@ test('recipe creation stays pending, preserves supplied ingredient values, and c
     assert.equal(stored.shopId, SHOP_ID);
     const lines = database.onlyCallTo('insert', 'recipeIngredients').values;
     assert.deepEqual(lines, [{ shopId: SHOP_ID, recipeId: recipe.id, inventoryItemId: null, generalPriceId: null,
-      rawName: 'User corrected flour', rawMaterialName: 'corrected flour', quantity: '1.000', rawSrcUnit: 'kg',
+      extractedName: 'User corrected flour', rawMaterialName: 'corrected flour', quantity: '1.000', rawSrcUnit: 'kg',
       baseUnit: 'g', baseUnitAmount: '1000.000' }]);
     assert.equal(database.transactionCount, 2, 'foreign-link attempt rolls back before successful create');
     assert.equal(database.calls.filter(call => call.op === 'insert').every(call => call.inTransaction), true);
@@ -210,13 +211,13 @@ test('recipe edits retain ingredients for metadata-only changes and convert revi
     assert.equal(database.callsTo('delete', 'recipeIngredients').length, 0);
     const edited = await request(nest.app.getHttpServer()).patch(`/api/v1/recipes/${recipe.id}`)
       .set(headers).set(queueVersionedMutation(database, recipe.id, 101)).send({
-        ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: 'ml', baseUnitAmount: 3 }],
+        ingredients: [{ extractedName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 1, rawSrcUnit: 'kg', baseUnit: 'ml', baseUnitAmount: 3 }],
       });
     assert.equal(edited.status, 200);
     const lines = database.onlyCallTo('insert', 'recipeIngredients');
     assert.equal(lines.inTransaction, true);
     assert.deepEqual(lines.values, [{ shopId: SHOP_ID, recipeId: recipe.id,
-      inventoryItemId: null, generalPriceId: null, rawName: 'User corrected flour', rawMaterialName: 'User corrected flour',
+      inventoryItemId: null, generalPriceId: null, extractedName: 'User corrected flour', rawMaterialName: 'User corrected flour',
       quantity: '1.000', rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: '1000.000' }]);
     assert.deepEqual(nest.audits.map(audit => audit.eventType), ['RECIPE_UPDATED', 'RECIPE_UPDATED']);
     const missingRecipeId = '77777777-7777-4777-8777-777777777777';
@@ -240,14 +241,14 @@ test('recipe verification saves user corrections atomically and rejects repeated
   try {
     const response = await request(nest.app.getHttpServer()).post(`/api/v1/recipes/${recipe.id}/verify`)
       .set(headers).set(queueVersionedMutation(database, recipe.id)).send({
-        ingredients: [{ rawName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }],
+        ingredients: [{ extractedName: 'User corrected flour', rawMaterialName: 'User corrected flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: 2000 }],
       });
     assert.equal(response.status, 200);
     assert.equal(response.body.recipe.status, 'verified');
     assert.equal(database.onlyCallTo('update', 'recipes').set?.status, 'verified');
     assert.deepEqual(database.onlyCallTo('insert', 'recipeIngredients').values, [{
       shopId: SHOP_ID, recipeId: recipe.id, inventoryItemId: null, generalPriceId: null,
-      rawName: 'User corrected flour', rawMaterialName: 'User corrected flour',
+      extractedName: 'User corrected flour', rawMaterialName: 'User corrected flour',
       quantity: '2.000', rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: '2000.000',
     }]);
     assert.equal(database.calls.every(call => call.inTransaction), true);

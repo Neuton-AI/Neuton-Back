@@ -28,7 +28,7 @@ test('changing a linked price advances the recipe revision and leaves unrelated 
       ) VALUES (${shopId}, 'Flour', 'flour', 'g', 500, 0.01) RETURNING id`;
       assert.ok(price);
       await tx`INSERT INTO recipe_ingredients (
-        shop_id, recipe_id, raw_name, raw_material_name, quantity, raw_src_unit, general_price_id
+        shop_id, recipe_id, extracted_name, raw_material_name, quantity, raw_src_unit, general_price_id
       ) VALUES (${shopId}, ${recipeId}, 'Flour', 'flour', 100, 'g', ${price.id})`;
 
       const versions = async () => new Map((await tx<{

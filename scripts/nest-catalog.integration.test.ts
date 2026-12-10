@@ -89,7 +89,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     const [ownedItem] = await connection`SELECT id FROM inventory_items WHERE shop_id=${SHOP_ID} AND name='Threshold'`;
     for (const recipeId of [verifiedId, draftId, inactiveId]) {
       await connection`INSERT INTO recipe_ingredients
-        (shop_id,recipe_id,inventory_item_id,raw_name,raw_material_name,raw_src_unit,quantity,base_unit,base_unit_amount)
+        (shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,raw_src_unit,quantity,base_unit,base_unit_amount)
         VALUES (${SHOP_ID},${recipeId},${ownedItem!.id},'Reviewed flour','flour','g',100,'g',100)`;
     }
     const recipeNames = (response: { body: { recipes: { name: string }[] } }) => response.body.recipes.map(row => row.name);
@@ -99,7 +99,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     assert.deepEqual(recipeNames(await get('/recipes?includeUnverified=true&search=dRaFt')), ['Draft']);
     const draft = await get(`/recipes/${draftId}`);
     assert.equal(draft.status, 200, 'unverified recipes remain available for review');
-    assert.equal(draft.body.recipe.costing.ingredients[0].rawName, 'Reviewed flour');
+    assert.equal(draft.body.recipe.costing.ingredients[0].extractedName, 'Reviewed flour');
     assert.deepEqual(draft.body.recipe.sources, []);
     assert.equal((await get(`/recipes/${inactiveId}`)).status, 200);
     assert.equal((await get(`/recipes/${foreignId}`)).status, 404);
@@ -132,7 +132,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     events.length = 0;
     effects.length = 0;
     const recipeInput = recipeSchema.parse({
-      name: 'Rollback recipe', ingredients: [{ rawName: 'User flour', rawMaterialName: 'User flour', quantity: 1, rawSrcUnit: 'kg' }],
+      name: 'Rollback recipe', ingredients: [{ extractedName: 'User flour', rawMaterialName: 'User flour', quantity: 1, rawSrcUnit: 'kg' }],
     });
     const recipeService = app.app.get(RecipeService);
     await assert.rejects(database.transaction(async tx => {
@@ -233,7 +233,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
         assert.deepEqual((await connection`SELECT sources FROM media_uploads WHERE recipe_id=${id}`)[0]?.sources, sources);
         await member.get(path).set(headers).expect(200).expect(({ body }) => {
           assert.equal(body.recipe.isActive, false);
-          assert.equal(body.recipe.costing.ingredients[0].rawName, 'Reviewed flour');
+          assert.equal(body.recipe.costing.ingredients[0].extractedName, 'Reviewed flour');
           assert.equal(body.recipe.sources[0].storagePath, storagePath);
         });
       }

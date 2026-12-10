@@ -20,7 +20,7 @@ test('only one create wins the final recipe slot and archiving frees it', {
     const recipes = new RecipePersistence();
     const create = (name: string) => recipes.createRecipe(shopId, recipeSchema.parse({
       name,
-      ingredients: [{ rawName: 'Flour', rawMaterialName: 'Flour', quantity: 100, rawSrcUnit: 'g' }],
+      ingredients: [{ extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 100, rawSrcUnit: 'g' }],
     }));
     const results = await Promise.allSettled([create('First request'), create('Second request')]);
     const accepted = results.find((result) => result.status === 'fulfilled');

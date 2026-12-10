@@ -20,13 +20,13 @@ test('recipe matching is exact, normalized, material-first, deterministic and sh
       return { rows: candidates.filter(row => row[3] === params[0]).map(row => row.slice(0, 3)) };
     });
     const links = await resolveRecipeInventoryLinks(db, 'shop-a', [
-      { rawMaterialName: 'wheat flour', rawName: 'raw flour' },
-      { rawMaterialName: 'missing', rawName: ' RAW\tflour ' },
-      { rawMaterialName: 'foreign material', rawName: 'Foreign only' },
-      { rawMaterialName: ' ', rawName: '\t' },
-      { rawName: 'raw flour' },
-      { rawMaterialName: 'wheat', rawName: 'flour' },
-      { rawMaterialName: 'wheat flour', rawName: 'different line' },
+      { rawMaterialName: 'wheat flour', extractedName: 'raw flour' },
+      { rawMaterialName: 'missing', extractedName: ' RAW\tflour ' },
+      { rawMaterialName: 'foreign material', extractedName: 'Foreign only' },
+      { rawMaterialName: ' ', extractedName: '\t' },
+      { extractedName: 'raw flour' },
+      { rawMaterialName: 'wheat', extractedName: 'flour' },
+      { rawMaterialName: 'wheat flour', extractedName: 'different line' },
     ]);
     assert.deepEqual(links, ['a', 'c', null, null, 'c', null, 'a']);
   }
@@ -50,7 +50,7 @@ test('a recipe stores repeated linked and unlinked ingredients with their own qu
         id, shop_id, name, raw_material_name, unit, base_unit, base_unit_amount, base_unit_cost
       ) VALUES (${inventoryId}, ${shopId}, 'Flour', 'flour', 'g', 'g', 1000, 0.01)`;
       await tx`INSERT INTO recipe_ingredients (
-        shop_id, recipe_id, inventory_item_id, raw_name, raw_material_name, quantity, raw_src_unit
+        shop_id, recipe_id, inventory_item_id, extracted_name, raw_material_name, quantity, raw_src_unit
       ) VALUES
         (${shopId}, ${recipeId}, ${inventoryId}, 'Flour', 'flour', 100, 'g'),
         (${shopId}, ${recipeId}, ${inventoryId}, 'Flour', 'flour', 2, 'kg'),
