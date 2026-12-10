@@ -8,7 +8,9 @@ class ProbeController {
     throw new Error('private-boom');
   }
   @Get('permanent') permanent() {
-    throw new Error('Recipe insert returned no row');
+    throw new Error('Query failed', {
+      cause: Object.assign(new Error('column private-column does not exist'), { code: '42703' }),
+    });
   }
   @Get('transient') transient() {
     throw Object.assign(
