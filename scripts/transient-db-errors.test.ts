@@ -228,3 +228,18 @@ test('transient failures retain safe stack frames and correlation without privat
     await probe.close();
   }
 });
+
+test('logs the SQLSTATE of a failed query without exposing database details', async () => {
+  const lines: Array<Record<string, unknown>> = [];
+  const log = new LoggerImpl({ write: (_level, _message, meta) => { lines.push(meta); } }, {}, 'debug');
+  const probe = await probeApplication(log);
+  try {
+    const response = await probe.inject({ method: 'GET', url: '/__/boom/permanent' });
+    assert.equal(response.statusCode, 500);
+    assert.equal(lines.find((row) => row.event === 'http_request_failed')?.sqlState, '42703');
+    assert.doesNotMatch(JSON.stringify(lines), /private-column/);
+    assert.doesNotMatch(response.body, /42703|private-column/);
+  } finally {
+    await probe.close();
+  }
+});

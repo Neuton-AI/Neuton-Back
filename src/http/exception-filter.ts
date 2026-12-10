@@ -3,7 +3,7 @@ import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
 import type { Response } from 'express';
 import { ZodError } from 'zod';
 import { AppError } from '../lib/errors.js';
-import { isTransientDatabaseError, RETRY_AFTER_SECONDS, SERVICE_UNAVAILABLE_CODE, SERVICE_UNAVAILABLE_MESSAGE } from '../lib/dbErrors.js';
+import { getDatabaseErrorCode, isTransientDatabaseError, RETRY_AFTER_SECONDS, SERVICE_UNAVAILABLE_CODE, SERVICE_UNAVAILABLE_MESSAGE } from '../lib/dbErrors.js';
 import type { HttpRequest } from './request-context.js';
 
 @Catch()
@@ -33,13 +33,18 @@ export class ApiExceptionFilter implements ExceptionFilter {
       if (error.status === 400) { status = 400; code = 'BAD_REQUEST'; message = 'Invalid request body'; }
       if (error.status === 415) { status = 415; code = 'UNSUPPORTED_MEDIA_TYPE'; message = 'Unsupported request encoding'; }
     }
-    if (status >= 500) request.log?.error({
-      event: 'http_request_failed', statusCode: status, errorCode: code,
-      errorType: error instanceof Error ? error.constructor.name : typeof error,
-      // Messages, SQL parameters and arbitrary error properties can contain PII.
-      // Retain call sites, excluding the message and chained-cause text.
-      stackFrames: error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 20) : undefined,
-    }, 'request failed');
+    if (status >= 500) {
+      const databaseCode = getDatabaseErrorCode(error);
+      const sqlState = databaseCode && /^(?=.*[0-9])[A-Z0-9]{5}$/.test(databaseCode) ? databaseCode : undefined;
+      request.log?.error({
+        event: 'http_request_failed', statusCode: status, errorCode: code,
+        errorType: error instanceof Error ? error.constructor.name : typeof error,
+        sqlState,
+        // Messages, SQL parameters and arbitrary error properties can contain PII.
+        // Retain call sites, excluding the message and chained-cause text.
+        stackFrames: error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 20) : undefined,
+      }, 'request failed');
+    }
     response.status(status).json({ error: { code, message, ...(details === undefined ? {} : { details }), traceId: request.traceId } });
   }
 }
