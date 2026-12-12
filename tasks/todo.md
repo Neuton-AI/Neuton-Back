@@ -94,14 +94,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Create `src/lib/recipeConversionCache.ts` to perform exact active-factor lookups by country key inside a database transaction, race-safely insert new factors on a cache miss (reusing the winning row if a concurrent transaction inserted first), and execute C1 passive discrepancy tracking on cache hits when a valid fresh estimate matches the final key—incrementing `confirmationCount` at or below `RECIPE_CONVERSION_DISCREPANCY_PCT` (15%) or incrementing `discrepancyCount` and inserting one `ingredient_conversion_discrepancies` row above tolerance without replacing the cached factor.
 
 **Acceptance criteria:**
-- [ ] Exact lookups match only `status = 'active'` entries for the shop's `countryCode`, `canonicalIngredient`, `preparation`, `fromUnit`, `toUnit`, and `measurementConvention`, ignoring brand/SKU/price and never expiring by TTL or model upgrade.
-- [ ] Concurrent writes or repeated identical keys in one scan produce at most one active factor, preserve the winning factor's provenance and `modelVersion`, and count each compared scan line at most once.
-- [ ] Discrepancy comparisons normalize fresh and cached multipliers to the same base units before rounding; differences `<= 15%` (e.g., `138 g/cup` vs. `120 g/cup`) increment only `confirmationCount`, while differences `> 15%` (e.g., `200 g/cup` vs. `120 g/cup`, `66.67%`) increment `discrepancyCount`, insert one discrepancy row with `freshModelVersion`, and still cost with the cached factor.
+- [x] Exact lookups match only `status = 'active'` entries for the shop's `countryCode`, `canonicalIngredient`, `preparation`, `fromUnit`, `toUnit`, and `measurementConvention`, ignoring brand/SKU/price and never expiring by TTL or model upgrade.
+- [x] Concurrent writes or repeated identical keys in one scan produce at most one active factor, preserve the winning factor's provenance and `modelVersion`, and count each compared scan line at most once.
+- [x] Discrepancy comparisons normalize fresh and cached multipliers to the same base units before rounding; differences `<= 15%` (e.g., `138 g/cup` vs. `120 g/cup`) increment only `confirmationCount`, while differences `> 15%` (e.g., `200 g/cup` vs. `120 g/cup`, `66.67%`) increment `discrepancyCount`, insert one discrepancy row with `freshModelVersion`, and still cost with the cached factor.
 
 **Verification:**
-- [ ] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/recipe-conversion-cache.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Confirm discrepancy payloads and return objects contain zero shop IDs, recipe text, line IDs, or product prices.
+- [x] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/recipe-conversion-cache.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Confirm discrepancy payloads and return objects contain zero shop IDs, recipe text, line IDs, or product prices.
 
 **Dependencies:** Task 1, Task 3
 
