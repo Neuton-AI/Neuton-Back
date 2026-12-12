@@ -82,10 +82,10 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 ---
 
 ## Checkpoint: After Tasks 1-3
-- [ ] `npm run db:validate`, `npm run typecheck`, `npm run typecheck:test`, and all unit tests pass
-- [ ] Application builds without errors (`npm run build`)
-- [ ] Schema migration and pure conversion math cover all identity, preparation, clarification, and validation rules
-- [ ] Review with human if any schema or prompt assumptions need adjustment before wiring persistence
+- [x] `npm run db:validate`, `npm run typecheck`, `npm run typecheck:test`, and all unit tests pass
+- [x] Application builds without errors (`npm run build`)
+- [x] Schema migration and pure conversion math cover all identity, preparation, clarification, and validation rules
+- [x] Review with human if any schema or prompt assumptions need adjustment before wiring persistence
 
 ---
 
