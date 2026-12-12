@@ -38,7 +38,7 @@ test('recipe verification saves corrections and verifies in one transaction', as
     assert.equal(insert.inTransaction, true);
     assert.deepEqual(insert.values, [{
       shopId: SHOP_ID, recipeId: ID, inventoryItemId: null, generalPriceId: null,
-      extractedName: 'Flour', rawMaterialName: 'Flour', quantity: '2.000', rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null,
+      extractedName: 'Flour', rawMaterialName: 'Flour', quantity: '2.000', rawSrcUnit: 'kg', baseUnit: 'g', baseUnitAmount: '2000.000',
     }]);
     assert.equal(h.db.calls.some((call) => call.table === 'receipts'), false);
   } finally { await h.close(); }
