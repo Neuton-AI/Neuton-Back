@@ -543,3 +543,288 @@ test('resolveEditedIngredients matches duplicate saved lines one-to-one without 
   assert.equal(resolved[1]?.conversionMode, null);
   assert.equal(resolved[1]?.appliedConversionFactor, null);
 });
+
+test('POST /recipes/:id/verify preserves unchanged estimated line conversions and provenance when payload omits baseUnitAmount', async () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const savedLine = {
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: '2.000',
+    rawSrcUnit: 'cups',
+    baseUnit: 'g',
+    baseUnitAmount: '240.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini',
+    conversionMode: 'fresh_estimate',
+    appliedConversionFactor: '0.507210847549',
+  };
+  const h = await harness({
+    'select:recipes': [[{ id: ID, status: 'unverified', hasUpload: true }]],
+    'select:generalPrices': [[{ id: PRICE_ID, baseUnit: 'g' }]],
+    'select:recipeIngredients': [[savedLine]],
+    'update:recipes': [[recipeRow({ id: ID, status: 'verified' })]],
+  });
+  try {
+    const response = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/recipes/${ID}/verify`,
+      headers: queueVersionedMutation(h.db, ID),
+      payload: {
+        ingredients: [{
+          extractedName: '2 cups all-purpose flour',
+          rawMaterialName: 'all-purpose flour',
+          quantity: 2,
+          rawSrcUnit: 'cups',
+          generalPriceId: PRICE_ID,
+        }],
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const [saved] = h.db.onlyCallTo('insert', 'recipeIngredients').values as Record<string, unknown>[];
+    assert.deepEqual(saved, {
+      shopId: SHOP_ID,
+      recipeId: ID,
+      inventoryItemId: null,
+      generalPriceId: PRICE_ID,
+      extractedName: '2 cups all-purpose flour',
+      rawMaterialName: 'all-purpose flour',
+      quantity: '2.000',
+      rawSrcUnit: 'cups',
+      baseUnit: 'g',
+      baseUnitAmount: '240.000',
+      conversionFactorId: factorId,
+      conversionSource: 'gemini',
+      conversionMode: 'fresh_estimate',
+      appliedConversionFactor: '0.507210847549',
+    });
+  } finally { await h.close(); }
+});
+
+test('PATCH /recipes/:id preserves unchanged estimated lines when editing metadata and sibling lines', async () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const savedFlour = {
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: '2.000',
+    rawSrcUnit: 'cups',
+    baseUnit: 'g',
+    baseUnitAmount: '240.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini',
+    conversionMode: 'cache_hit',
+    appliedConversionFactor: '0.507210847549',
+  };
+  const savedSugar = {
+    inventoryItemId: INVENTORY_ID,
+    generalPriceId: null,
+    extractedName: '100 g sugar',
+    rawMaterialName: 'sugar',
+    quantity: '100.000',
+    rawSrcUnit: 'g',
+    baseUnit: 'g',
+    baseUnitAmount: '100.000',
+    conversionFactorId: null,
+    conversionSource: null,
+    conversionMode: null,
+    appliedConversionFactor: null,
+  };
+  const h = await harness({
+    'select:recipes': [[{ id: ID }]],
+    'select:generalPrices': [[{ id: PRICE_ID, baseUnit: 'g' }]],
+    'select:inventoryItems': [[{ id: INVENTORY_ID, baseUnit: 'g' }]],
+    'select:recipeIngredients': [[savedFlour, savedSugar]],
+    'update:recipes': [[recipeRow({ id: ID, name: 'Updated cake' })]],
+  });
+  try {
+    const response = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
+      payload: {
+        name: 'Updated cake',
+        ingredients: [
+          {
+            extractedName: '2 cups all-purpose flour',
+            rawMaterialName: 'all-purpose flour',
+            quantity: 2,
+            rawSrcUnit: 'cups',
+            generalPriceId: PRICE_ID,
+          },
+          {
+            extractedName: '150 g sugar',
+            rawMaterialName: 'sugar',
+            quantity: 150,
+            rawSrcUnit: 'g',
+            inventoryItemId: INVENTORY_ID,
+          },
+        ],
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const saved = h.db.onlyCallTo('insert', 'recipeIngredients').values as Record<string, unknown>[];
+    assert.equal(saved.length, 2);
+    assert.equal(saved[0]?.baseUnit, 'g');
+    assert.equal(saved[0]?.baseUnitAmount, '240.000');
+    assert.equal(saved[0]?.conversionFactorId, factorId);
+    assert.equal(saved[0]?.conversionSource, 'gemini');
+    assert.equal(saved[0]?.conversionMode, 'cache_hit');
+    assert.equal(saved[0]?.appliedConversionFactor, '0.507210847549');
+    assert.equal(saved[1]?.baseUnit, 'g');
+    assert.equal(saved[1]?.baseUnitAmount, '150.000');
+    assert.equal(saved[1]?.conversionFactorId, undefined);
+  } finally { await h.close(); }
+});
+
+test('PATCH /recipes/:id clears stale estimated conversion and provenance when relinked to a different baseUnit', async () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const savedFlour = {
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: '2.000',
+    rawSrcUnit: 'cups',
+    baseUnit: 'g',
+    baseUnitAmount: '240.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini',
+    conversionMode: 'fresh_estimate',
+    appliedConversionFactor: '0.507210847549',
+  };
+  const h = await harness({
+    'select:recipes': [[{ id: ID }]],
+    'select:inventoryItems': [[{ id: INVENTORY_ID, baseUnit: 'ml' }]],
+    'select:recipeIngredients': [[savedFlour]],
+    'update:recipes': [[recipeRow({ id: ID })]],
+  });
+  try {
+    const response = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/recipes/${ID}`,
+      headers: queueVersionedMutation(h.db, ID),
+      payload: {
+        ingredients: [{
+          extractedName: '2 cups all-purpose flour',
+          rawMaterialName: 'all-purpose flour',
+          quantity: 2,
+          rawSrcUnit: 'cups',
+          inventoryItemId: INVENTORY_ID,
+          baseUnit: 'g',
+          baseUnitAmount: 240,
+        }],
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const [saved] = h.db.onlyCallTo('insert', 'recipeIngredients').values as Record<string, unknown>[];
+    assert.equal(saved?.baseUnit, 'ml');
+    assert.equal(saved?.baseUnitAmount, '473.176');
+    assert.equal(saved?.conversionFactorId, undefined);
+    assert.equal(saved?.conversionSource, undefined);
+    assert.equal(saved?.conversionMode, undefined);
+    assert.equal(saved?.appliedConversionFactor, undefined);
+  } finally { await h.close(); }
+});
+
+test('GET /recipes/:id preserves the existing public RecipeDetailDto without exposing server-side conversion provenance', async () => {
+  const h = await harness({
+    'select:recipes': [[recipeRow({ id: ID, status: 'verified' })]],
+    'select:recipeIngredients': [[{
+      id: 'line-1',
+      inventoryItemId: null,
+      generalPriceId: PRICE_ID,
+      extractedName: '2 cups all-purpose flour',
+      rawSrcUnit: 'cups',
+      rawMaterialName: 'all-purpose flour',
+      baseUnit: 'g',
+      baseUnitAmount: '240.000',
+      quantity: '2.000',
+      retrievedName: 'All-purpose flour 1kg',
+      currentQuantity: null,
+      averageUnitCost: '0.010000',
+      conversionFactorId: '99999999-9999-4999-8999-999999999999',
+      conversionSource: 'gemini',
+      conversionMode: 'fresh_estimate',
+      appliedConversionFactor: '0.507210847549',
+    }]],
+    'select:mediaUploads': [[]],
+  });
+  try {
+    const response = await h.app.inject({ method: 'GET', url: `/api/v1/recipes/${ID}` });
+    assert.equal(response.statusCode, 200, response.body);
+    const line = response.json().recipe.costing.ingredients[0] as Record<string, unknown>;
+    assert.deepEqual(Object.keys(line).sort(), [
+      'averageUnitCost',
+      'baseUnit',
+      'baseUnitAmount',
+      'currentQuantity',
+      'extractedName',
+      'generalPriceId',
+      'id',
+      'inventoryItemId',
+      'lineCost',
+      'linked',
+      'quantity',
+      'rawMaterialName',
+      'rawSrcUnit',
+      'retrievedName',
+    ]);
+    assert.equal(line.baseUnit, 'g');
+    assert.equal(line.baseUnitAmount, '240.000');
+    assert.equal(line.lineCost, 2.4);
+    assert.equal(line.linked, true);
+  } finally { await h.close(); }
+});
+
+test('POST /recipes/:id/verify clears stale estimated conversion and provenance when a line is edited during verification', async () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const savedLine = {
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: '2.000',
+    rawSrcUnit: 'cups',
+    baseUnit: 'g',
+    baseUnitAmount: '240.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini',
+    conversionMode: 'fresh_estimate',
+    appliedConversionFactor: '0.507210847549',
+  };
+  const h = await harness({
+    'select:recipes': [[{ id: ID, status: 'unverified', hasUpload: true }]],
+    'select:generalPrices': [[{ id: PRICE_ID, baseUnit: 'g' }]],
+    'select:recipeIngredients': [[savedLine]],
+    'update:recipes': [[recipeRow({ id: ID, status: 'verified' })]],
+  });
+  try {
+    const response = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/recipes/${ID}/verify`,
+      headers: queueVersionedMutation(h.db, ID),
+      payload: {
+        ingredients: [{
+          extractedName: '2 cups all-purpose flour',
+          rawMaterialName: 'all-purpose flour',
+          quantity: 3,
+          rawSrcUnit: 'cups',
+          generalPriceId: PRICE_ID,
+          baseUnit: 'g',
+          baseUnitAmount: 240,
+        }],
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    const [saved] = h.db.onlyCallTo('insert', 'recipeIngredients').values as Record<string, unknown>[];
+    assert.equal(saved?.baseUnit, 'ml');
+    assert.equal(saved?.baseUnitAmount, '709.764');
+    assert.equal(saved?.conversionFactorId, undefined);
+    assert.equal(saved?.conversionSource, undefined);
+    assert.equal(saved?.conversionMode, undefined);
+    assert.equal(saved?.appliedConversionFactor, undefined);
+  } finally { await h.close(); }
+});
