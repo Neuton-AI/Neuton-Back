@@ -1,4 +1,5 @@
 import type { SourcePreview } from '../../db/schema/uploads.js';
+import type { IngredientConversionSource, RecipeConversionMode } from '../../db/schema/enums.js';
 import type { OrderPricingResult } from '../../lib/pricing.js';
 import { z } from 'zod';
 import { htmlFree } from '../../lib/safeText.js';
@@ -153,7 +154,13 @@ export type RecipeIngredientInput = z.infer<typeof recipeIngredientSchema>;
 export type PreparedRecipeIngredient = Omit<
   RecipeIngredientInput,
   'baseUnit'
-> & { baseUnit?: string | null };
+> & {
+  baseUnit?: string | null;
+  conversionFactorId?: string | null;
+  conversionSource?: IngredientConversionSource | null;
+  conversionMode?: RecipeConversionMode | null;
+  appliedConversionFactor?: string | null;
+};
 export const verifyRecipeSchema = z.object({
   ingredients: z.array(recipeIngredientSchema).min(1).optional(),
 });

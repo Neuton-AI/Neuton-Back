@@ -12,6 +12,7 @@ import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
 import type { Database } from '../src/db/client.js';
 import type { recipes } from '../src/db/schema/index.js';
 import { prepareBarcodePrice } from '../src/lib/recipeBarcodePrice.js';
+import { resolveEditedIngredients } from '../src/lib/recipeEdits.js';
 
 const ID = '66666666-6666-6666-6666-666666666666';
 const PRICE_ID = '77777777-7777-7777-7777-777777777777';
@@ -345,4 +346,200 @@ test('scanned package pricing costs only the recipe amount and feeds recipe tota
     assert.equal(costing.unitCost, 1.5);
     assert.equal(costing.retailPrice, 1.95);
   } finally { await h.close(); }
+});
+
+test('resolveEditedIngredients preserves unchanged estimated conversions and provenance when payload omits baseUnitAmount', () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const saved = [{
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: '2.000',
+    rawSrcUnit: 'cups',
+    baseUnit: 'g',
+    baseUnitAmount: '240.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini' as const,
+    conversionMode: 'fresh_estimate' as const,
+    appliedConversionFactor: '0.507210847549',
+  }];
+  const resolved = resolveEditedIngredients(
+    [{
+      extractedName: '2 cups all-purpose flour',
+      rawMaterialName: 'all-purpose flour',
+      quantity: 2,
+      rawSrcUnit: 'cups',
+      generalPriceId: PRICE_ID,
+    }],
+    saved,
+    {
+      inventoryBaseUnits: new Map(),
+      generalPriceBaseUnits: new Map([[PRICE_ID, 'g']]),
+    },
+  );
+  assert.deepEqual(resolved, [{
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: 2,
+    rawSrcUnit: 'cups',
+    generalPriceId: PRICE_ID,
+    baseUnit: 'g',
+    baseUnitAmount: 240,
+    conversionFactorId: factorId,
+    conversionSource: 'gemini',
+    conversionMode: 'fresh_estimate',
+    appliedConversionFactor: '0.507210847549',
+  }]);
+});
+
+test('resolveEditedIngredients preserves conversion when relinking to another product with the same baseUnit', () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const saved = [{
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: '2.000',
+    rawSrcUnit: 'cups',
+    baseUnit: 'g',
+    baseUnitAmount: '240.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini' as const,
+    conversionMode: 'cache_hit' as const,
+    appliedConversionFactor: '0.507210847549',
+  }];
+  const resolved = resolveEditedIngredients(
+    [{
+      extractedName: '2 cups all-purpose flour',
+      rawMaterialName: 'all-purpose flour',
+      quantity: 2,
+      rawSrcUnit: 'cups',
+      inventoryItemId: INVENTORY_ID,
+    }],
+    saved,
+    {
+      inventoryBaseUnits: new Map([[INVENTORY_ID, 'g']]),
+      generalPriceBaseUnits: new Map(),
+    },
+  );
+  assert.equal(resolved[0]?.baseUnit, 'g');
+  assert.equal(resolved[0]?.baseUnitAmount, 240);
+  assert.equal(resolved[0]?.conversionFactorId, factorId);
+  assert.equal(resolved[0]?.conversionSource, 'gemini');
+  assert.equal(resolved[0]?.conversionMode, 'cache_hit');
+  assert.equal(resolved[0]?.appliedConversionFactor, '0.507210847549');
+});
+
+test('resolveEditedIngredients clears stale conversions when ingredient, measurement, or target baseUnit changes', () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const baseSaved = {
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '2 cups all-purpose flour',
+    rawMaterialName: 'all-purpose flour',
+    quantity: '2.000',
+    rawSrcUnit: 'cups',
+    baseUnit: 'g',
+    baseUnitAmount: '240.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini' as const,
+    conversionMode: 'fresh_estimate' as const,
+    appliedConversionFactor: '0.507210847549',
+  };
+  const cases = [
+    {
+      name: 'quantity changed',
+      submitted: { extractedName: '2 cups all-purpose flour', rawMaterialName: 'all-purpose flour', quantity: 3, rawSrcUnit: 'cups', generalPriceId: PRICE_ID },
+      priceBaseUnit: 'g',
+      expectedBaseUnit: 'ml',
+      expectedAmount: 709.764,
+    },
+    {
+      name: 'rawMaterialName changed',
+      submitted: { extractedName: '2 cups all-purpose flour', rawMaterialName: 'almond flour', quantity: 2, rawSrcUnit: 'cups', generalPriceId: PRICE_ID },
+      priceBaseUnit: 'g',
+      expectedBaseUnit: 'ml',
+      expectedAmount: 473.176,
+    },
+    {
+      name: 'extractedName changed',
+      submitted: { extractedName: '2 cups sifted flour', rawMaterialName: 'all-purpose flour', quantity: 2, rawSrcUnit: 'cups', generalPriceId: PRICE_ID },
+      priceBaseUnit: 'g',
+      expectedBaseUnit: 'ml',
+      expectedAmount: 473.176,
+    },
+    {
+      name: 'rawSrcUnit changed',
+      submitted: { extractedName: '2 cups all-purpose flour', rawMaterialName: 'all-purpose flour', quantity: 2, rawSrcUnit: 'tbsp', generalPriceId: PRICE_ID },
+      priceBaseUnit: 'g',
+      expectedBaseUnit: 'ml',
+      expectedAmount: 29.5736,
+    },
+    {
+      name: 'target product baseUnit changed',
+      submitted: { extractedName: '2 cups all-purpose flour', rawMaterialName: 'all-purpose flour', quantity: 2, rawSrcUnit: 'cups', generalPriceId: PRICE_ID },
+      priceBaseUnit: 'ml',
+      expectedBaseUnit: 'ml',
+      expectedAmount: 473.176,
+    },
+    {
+      name: 'product unlinked',
+      submitted: { extractedName: '2 cups all-purpose flour', rawMaterialName: 'all-purpose flour', quantity: 2, rawSrcUnit: 'cups', generalPriceId: null },
+      priceBaseUnit: 'g',
+      expectedBaseUnit: 'ml',
+      expectedAmount: 473.176,
+    },
+  ];
+  for (const entry of cases) {
+    const [resolved] = resolveEditedIngredients(
+      [entry.submitted],
+      [baseSaved],
+      {
+        inventoryBaseUnits: new Map(),
+        generalPriceBaseUnits: new Map([[PRICE_ID, entry.priceBaseUnit]]),
+      },
+    );
+    assert.equal(resolved?.baseUnit, entry.expectedBaseUnit, entry.name);
+    assert.equal(resolved?.baseUnitAmount, entry.expectedAmount, entry.name);
+    assert.equal(resolved?.conversionFactorId, null, entry.name);
+    assert.equal(resolved?.conversionSource, null, entry.name);
+    assert.equal(resolved?.conversionMode, null, entry.name);
+    assert.equal(resolved?.appliedConversionFactor, null, entry.name);
+  }
+});
+
+test('resolveEditedIngredients matches duplicate saved lines one-to-one without copying provenance to new lines', () => {
+  const factorId = '99999999-9999-4999-8999-999999999999';
+  const saved = [{
+    inventoryItemId: null,
+    generalPriceId: PRICE_ID,
+    extractedName: '1 cup flour',
+    rawMaterialName: 'flour',
+    quantity: '1.000',
+    rawSrcUnit: 'cup',
+    baseUnit: 'g',
+    baseUnitAmount: '120.000',
+    conversionFactorId: factorId,
+    conversionSource: 'gemini' as const,
+    conversionMode: 'cache_hit' as const,
+    appliedConversionFactor: '0.507210847549',
+  }];
+  const submitted = [
+    { extractedName: '1 cup flour', rawMaterialName: 'flour', quantity: 1, rawSrcUnit: 'cup', generalPriceId: PRICE_ID },
+    { extractedName: '1 cup flour', rawMaterialName: 'flour', quantity: 1, rawSrcUnit: 'cup', generalPriceId: PRICE_ID },
+  ];
+  const resolved = resolveEditedIngredients(submitted, saved, {
+    inventoryBaseUnits: new Map(),
+    generalPriceBaseUnits: new Map([[PRICE_ID, 'g']]),
+  });
+  assert.equal(resolved[0]?.baseUnit, 'g');
+  assert.equal(resolved[0]?.baseUnitAmount, 120);
+  assert.equal(resolved[0]?.conversionFactorId, factorId);
+  assert.equal(resolved[1]?.baseUnit, 'ml');
+  assert.equal(resolved[1]?.baseUnitAmount, 236.588);
+  assert.equal(resolved[1]?.conversionFactorId, null);
+  assert.equal(resolved[1]?.conversionSource, null);
+  assert.equal(resolved[1]?.conversionMode, null);
+  assert.equal(resolved[1]?.appliedConversionFactor, null);
 });
