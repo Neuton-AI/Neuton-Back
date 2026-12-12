@@ -16,7 +16,13 @@ import { resolveEditedIngredients, type SavedRecipeIngredientConversion } from '
 import { assertRecipeCapacity } from '../billing/quota.persistence.js';
 export const RECIPE_DATABASE = Symbol('RECIPE_DATABASE');
 
-function ingredientValues(shopId: string, recipeId: string, ingredients: readonly PreparedRecipeIngredient[]) {
+function ingredientValues(
+  shopId: string,
+  recipeId: string,
+  ingredients: readonly (Omit<PreparedRecipeIngredient, 'baseUnitAmount'> & {
+    baseUnitAmount?: number | string | null;
+  })[],
+) {
   return ingredients.map((ingredient) => {
     const row: typeof recipeIngredients.$inferInsert = {
       shopId,
@@ -28,7 +34,9 @@ function ingredientValues(shopId: string, recipeId: string, ingredients: readonl
       quantity: quantity(ingredient.quantity),
       rawSrcUnit: ingredient.rawSrcUnit,
       baseUnit: ingredient.baseUnit ?? null,
-      baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
+      baseUnitAmount: typeof ingredient.baseUnitAmount === 'string'
+        ? ingredient.baseUnitAmount
+        : (ingredient.baseUnitAmount?.toFixed(3) ?? null),
     };
     if (ingredient.conversionFactorId != null) {
       row.conversionFactorId = ingredient.conversionFactorId;

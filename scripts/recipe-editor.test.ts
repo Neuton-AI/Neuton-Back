@@ -363,7 +363,7 @@ test('resolveEditedIngredients preserves unchanged estimated conversions and pro
     quantity: '2.000',
     rawSrcUnit: 'cups',
     baseUnit: 'g',
-    baseUnitAmount: '240.000',
+    baseUnitAmount: '10000000000000.001',
     conversionFactorId: factorId,
     conversionSource: 'gemini' as const,
     conversionMode: 'fresh_estimate' as const,
@@ -390,7 +390,7 @@ test('resolveEditedIngredients preserves unchanged estimated conversions and pro
     rawSrcUnit: 'cups',
     generalPriceId: PRICE_ID,
     baseUnit: 'g',
-    baseUnitAmount: 240,
+    baseUnitAmount: '10000000000000.001',
     conversionFactorId: factorId,
     conversionSource: 'gemini',
     conversionMode: 'fresh_estimate',
@@ -429,7 +429,7 @@ test('resolveEditedIngredients preserves conversion when relinking to another pr
     },
   );
   assert.equal(resolved[0]?.baseUnit, 'g');
-  assert.equal(resolved[0]?.baseUnitAmount, 240);
+  assert.equal(resolved[0]?.baseUnitAmount, '240.000');
   assert.equal(resolved[0]?.conversionFactorId, factorId);
   assert.equal(resolved[0]?.conversionSource, 'gemini');
   assert.equal(resolved[0]?.conversionMode, 'cache_hit');
@@ -539,7 +539,7 @@ test('resolveEditedIngredients matches duplicate saved lines one-to-one without 
     generalPriceBaseUnits: new Map([[PRICE_ID, 'g']]),
   });
   assert.equal(resolved[0]?.baseUnit, 'g');
-  assert.equal(resolved[0]?.baseUnitAmount, 120);
+  assert.equal(resolved[0]?.baseUnitAmount, '120.000');
   assert.equal(resolved[0]?.conversionFactorId, factorId);
   assert.equal(resolved[1]?.baseUnit, 'ml');
   assert.equal(resolved[1]?.baseUnitAmount, 236.588);

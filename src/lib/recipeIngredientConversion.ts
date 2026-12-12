@@ -713,7 +713,7 @@ function resolveMeasurementPreparation(
     }
   }
 
-  if (PORTION_REQUIRED_FOR_COUNT.has(canonicalIngredient) && finalPreparation === 'standard') {
+  if (PORTION_REQUIRED_FOR_COUNT.has(canonicalIngredient) && pieceDescriptor === null) {
     return { ok: false, reason: 'ambiguous_piece_portion' };
   }
 
@@ -818,6 +818,17 @@ export function resolveIngredientConversionPlan(
   const sourceBaseAmount = ingredient.baseUnitAmount;
 
   if (fromUnit === toUnit) {
+    if (fromUnit === 'each') {
+      const prepResolution = resolveMeasurementPreparation(
+        productMatch.canonicalIngredient ?? '',
+        ingredient.preparation,
+        ingredient.pieceDescriptor,
+        true,
+      );
+      if (!prepResolution.ok) {
+        return { status: 'unresolved', reason: prepResolution.reason };
+      }
+    }
     const rounded = roundBaseUnitAmount(sourceBaseAmount);
     if (rounded === null) {
       return { status: 'unresolved', reason: 'amount_out_of_bounds' };

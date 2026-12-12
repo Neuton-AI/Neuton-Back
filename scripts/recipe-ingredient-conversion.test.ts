@@ -505,7 +505,7 @@ test('piece fixtures: standard onion, large onion, medium onions, garlic clove v
     },
     targetBaseUnit: 'g',
   });
-  const bareGarlic = resolveIngredientConversionPlan({
+  const bareGarlicInput = {
     countryCode: 'IL',
     ingredient: {
       extractedName: '1 garlic',
@@ -515,10 +515,15 @@ test('piece fixtures: standard onion, large onion, medium onions, garlic clove v
       baseUnit: 'each',
       baseUnitAmount: 1,
       canonicalIngredient: 'garlic',
-      preparation: 'standard',
+      preparation: 'chopped',
       estimatedEquivalents: { g: 5 },
     },
     targetBaseUnit: 'g',
+  };
+  const bareGarlic = resolveIngredientConversionPlan(bareGarlicInput);
+  const bareGarlicCount = resolveIngredientConversionPlan({
+    ...bareGarlicInput,
+    targetBaseUnit: 'each',
   });
   const unknownButterPackage = resolveIngredientConversionPlan({
     countryCode: 'IL',
@@ -541,6 +546,7 @@ test('piece fixtures: standard onion, large onion, medium onions, garlic clove v
   assert.equal(garlicHead.status, 'needs_conversion');
   assert.equal(garlicHead.key.preparation, 'head');
   assert.equal(bareGarlic.status, 'unresolved');
+  assert.equal(bareGarlicCount.status, 'unresolved');
   assert.equal(unknownButterPackage.status, 'unresolved');
 });
 

@@ -141,7 +141,7 @@ export function resolveEditedIngredients<T extends EditableRecipeIngredient>(
       return {
         ...ingredient,
         baseUnit: saved.baseUnit,
-        baseUnitAmount: toNumber(saved.baseUnitAmount),
+        baseUnitAmount: saved.baseUnitAmount,
         conversionFactorId: saved.conversionFactorId ?? null,
         conversionSource: saved.conversionSource ?? null,
         conversionMode: saved.conversionMode ?? null,

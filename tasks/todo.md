@@ -62,14 +62,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Create a pure, deterministic domain module `src/lib/recipeIngredientConversion.ts` that resolves a scanned line's final cache key `(countryCode, canonicalIngredient, preparation, fromUnit, toUnit, measurementConvention)`, applies product-assisted clarification for generic recipe names while rejecting contradictory product matches (even when units already match), enforces measurement-time preparation and piece-size rules (average `standard` for unsized identifiable pieces vs. unresolved for bare `1 garlic` or unknown-size packages), verifies estimate assumption alignment, and validates positive finite multipliers and 3-decimal rounded target quantities.
 
 **Acceptance criteria:**
-- [ ] Generic ingredients clarified by a consistent matched product adopt the specific canonical identity while keeping recipe measurement preparation (e.g., `sifted flour` + `all-purpose wheat flour` → `all_purpose_flour` + `sifted`), whereas conflicting matches (`almond flour` + `wheat flour`) are rejected even when both use `g`.
-- [ ] An extracted estimate is eligible for costing, caching, or discrepancy comparison only when its assumed ingredient and preparation match the final key, its portion/piece identity is unambiguous, and the resulting `baseUnitAmount` is positive, finite, within `numeric(24, 3)` bounds, and does not round to `0.000`.
-- [ ] Applying the `240 / 473.176` g/ml factor to `1 cup`, `1 tbsp`, and `1 tsp` yields `120.000 g`, `7.500 g`, and `2.500 g` respectively after rounding.
+- [x] Generic ingredients clarified by a consistent matched product adopt the specific canonical identity while keeping recipe measurement preparation (e.g., `sifted flour` + `all-purpose wheat flour` → `all_purpose_flour` + `sifted`), whereas conflicting matches (`almond flour` + `wheat flour`) are rejected even when both use `g`.
+- [x] An extracted estimate is eligible for costing, caching, or discrepancy comparison only when its assumed ingredient and preparation match the final key, its portion/piece identity is unambiguous, and the resulting `baseUnitAmount` is positive, finite, within `numeric(24, 3)` bounds, and does not round to `0.000`.
+- [x] Applying the `240 / 473.176` g/ml factor to `1 cup`, `1 tbsp`, and `1 tsp` yields `120.000 g`, `7.500 g`, and `2.500 g` respectively after rounding.
 
 **Verification:**
-- [ ] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/recipe-ingredient-conversion.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Verify measurement-order fixtures (`sifted` vs. sifted-afterward, `chopped` vs. chopped-afterward) and piece fixtures (`standard` onion, `large` onion, `clove` vs. `head` vs. bare `garlic`) produce distinct keys or unresolved results as specified.
+- [x] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/recipe-ingredient-conversion.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Verify measurement-order fixtures (`sifted` vs. sifted-afterward, `chopped` vs. chopped-afterward) and piece fixtures (`standard` onion, `large` onion, `clove` vs. `head` vs. bare `garlic`) produce distinct keys or unresolved results as specified.
 
 **Dependencies:** Task 2
 
@@ -153,14 +153,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Update `RecipePersistence.editRecipe`, `RecipePersistence.verifyRecipe`, and `src/lib/recipeEdits.ts` so that saving recipe edits or verifying a recipe preserves a line's previously resolved conversion (`baseUnit`, `baseUnitAmount`, and provenance) when the line's ingredient identity, `quantity`, `rawSrcUnit`, and linked product's target `baseUnit` are unchanged (even though the frontend payload omits `baseUnitAmount`), while immediately clearing stale converted values whenever the ingredient, measurement, or product base unit changes. Keep public recipe response contracts unchanged (no client-facing estimate indicator in V1).
 
 **Acceptance criteria:**
-- [ ] Verifying a scanned recipe or editing metadata / sibling lines preserves unchanged estimated lines' `baseUnit`, `baseUnitAmount`, and server-side provenance, and compatible same-unit price updates automatically recalculate `lineCost` on read without a Gemini call.
-- [ ] Editing a converted line's ingredient name, `quantity`, `rawSrcUnit`, or relinking it to a product with a different `baseUnit` clears stale estimated conversion values and provenance so old grams are never paired with a new unit.
-- [ ] Soft-invalidating a cached factor in `ingredient_conversions` leaves previously saved recipes' `baseUnitAmount` and costs untouched on subsequent reads.
+- [x] Verifying a scanned recipe or editing metadata / sibling lines preserves unchanged estimated lines' `baseUnit`, `baseUnitAmount`, and server-side provenance, and compatible same-unit price updates automatically recalculate `lineCost` on read without a Gemini call.
+- [x] Editing a converted line's ingredient name, `quantity`, `rawSrcUnit`, or relinking it to a product with a different `baseUnit` clears stale estimated conversion values and provenance so old grams are never paired with a new unit.
+- [x] Soft-invalidating a cached factor in `ingredient_conversions` leaves previously saved recipes' `baseUnitAmount` and costs untouched on subsequent reads.
 
 **Verification:**
-- [ ] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/recipe-editor.test.ts scripts/recipe-field-contract.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Verify `GET /api/v1/recipes/:id` response shape matches existing `RecipeDetailDto` with no unapproved client fields added.
+- [x] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/recipe-editor.test.ts scripts/recipe-field-contract.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Verify `GET /api/v1/recipes/:id` response shape matches existing `RecipeDetailDto` with no unapproved client fields added.
 
 **Dependencies:** Task 1
 
