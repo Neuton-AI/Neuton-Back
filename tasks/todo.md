@@ -9,14 +9,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Define the country-scoped `ingredient_conversions` and `ingredient_conversion_discrepancies` tables (without tenant RLS or shop-identifying columns) and extend `recipe_ingredients` with line-level conversion provenance columns (`conversionFactorId`, `conversionSource`, `conversionMode`, `appliedConversionFactor`). Add the configurable `RECIPE_CONVERSION_DISCREPANCY_PCT` setting (default `15`) to `src/env.ts`, generate/write the fresh pre-alpha SQL migration in `drizzle/`, and add a PostgreSQL schema constraint test verifying active-key uniqueness and soft-invalidation (`status = 'invalidated'`).
 
 **Acceptance criteria:**
-- [ ] `ingredient_conversions` enforces canonical 2-letter uppercase `country_code`, positive finite `factor` (`numeric(24, 12)`), non-negative `confirmation_count` / `discrepancy_count`, `status` (`active` | `invalidated`), and at most one `active` row per `(country_code, canonical_ingredient, preparation, from_unit, to_unit, measurement_convention)`.
-- [ ] `ingredient_conversion_discrepancies` records `factor_id`, `cached_factor`, `fresh_factor`, `from_unit`, `to_unit`, `difference_pct`, `tolerance_pct`, optional `fresh_model_version`, and `observed_at`, with zero shop, recipe, line, or price columns; `recipe_ingredients` stores nullable provenance fields with RLS preserved.
-- [ ] `env.RECIPE_CONVERSION_DISCREPANCY_PCT` defaults to `15` and validates positive finite percentages; `npm run db:validate` passes on the new migration.
+- [x] `ingredient_conversions` enforces canonical 2-letter uppercase `country_code`, positive finite `factor` (`numeric(24, 12)`), non-negative `confirmation_count` / `discrepancy_count`, `status` (`active` | `invalidated`), and at most one `active` row per `(country_code, canonical_ingredient, preparation, from_unit, to_unit, measurement_convention)`.
+- [x] `ingredient_conversion_discrepancies` records `factor_id`, `cached_factor`, `fresh_factor`, `from_unit`, `to_unit`, `difference_pct`, `tolerance_pct`, optional `fresh_model_version`, and `observed_at`, with zero shop, recipe, line, or price columns; `recipe_ingredients` stores nullable provenance fields with RLS preserved.
+- [x] `env.RECIPE_CONVERSION_DISCREPANCY_PCT` defaults to `15` and validates positive finite percentages; `npm run db:validate` passes on the new migration.
 
 **Verification:**
-- [ ] Tests pass: `npm run db:validate` and `npm run test:postgres -- scripts/recipe-conversion-schema.integration.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Confirm `ingredient_conversions` allows inserting a new `active` row for a key after the previous row is updated to `status = 'invalidated'`.
+- [x] Tests pass: `npm run db:validate` and `npm run test:postgres -- scripts/recipe-conversion-schema.integration.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Confirm `ingredient_conversions` allows inserting a new `active` row for a key after the previous row is updated to `status = 'invalidated'`.
 
 **Dependencies:** None
 
@@ -36,14 +36,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Supply the server's exact volume ratios (`1 cup = 236.588 ml`, `1 tbsp = 14.7868 ml`, `1 tsp = 4.92892 ml`) in `EXTRACT_RECIPE_PROMPT` and extend `RECIPE_SCHEMA` and `parseRecipeExtraction` with optional normalized English conversion fields (`canonicalIngredient`, `preparation`, `pieceDescriptor`, `estimateAssumedIngredient`, `estimateAssumedPreparation`, and line-total `estimatedEquivalents` for `g`, `ml`, `each`) plus the winning `modelVersion` from `walkModels`. Add Hebrew cup (`כוס` / `כוסות`) recognition to `HEBREW_VOLUME_REGEX` so Hebrew and English volume measures normalize to identical `ml` amounts.
 
 **Acceptance criteria:**
-- [ ] `parseRecipeExtraction` sanitizes and parses all optional conversion fields and positive finite equivalents while returning `null`/omitted fields cleanly when Gemini omits them or returns malformed values, preserving ordinary extraction and local display/search names.
-- [ ] `extractRecipe` surfaces the winning Gemini model identifier alongside the parsed `RecipeExtraction`, and `EXTRACT_RECIPE_PROMPT` embeds the exact volume constants exported from `src/lib/supermarket/conversion.ts`.
-- [ ] `convertRecipeToBaseUnits` normalizes `כוס` and `כוסות` to `236.588 ml` per cup while continuing to reject unknown, compound, and package units.
+- [x] `parseRecipeExtraction` sanitizes and parses all optional conversion fields and positive finite equivalents while returning `null`/omitted fields cleanly when Gemini omits them or returns malformed values, preserving ordinary extraction and local display/search names.
+- [x] `extractRecipe` surfaces the winning Gemini model identifier alongside the parsed `RecipeExtraction`, and `EXTRACT_RECIPE_PROMPT` embeds the exact volume constants exported from `src/lib/supermarket/conversion.ts`.
+- [x] `convertRecipeToBaseUnits` normalizes `כוס` and `כוסות` to `236.588 ml` per cup while continuing to reject unknown, compound, and package units.
 
 **Verification:**
-- [ ] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/gemini.test.ts scripts/recipe-conversion.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Inspect prompt string and unit fixtures to verify `236.588`, `14.7868`, and `4.92892` come from one shared source of truth.
+- [x] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/gemini.test.ts scripts/recipe-conversion.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Inspect prompt string and unit fixtures to verify `236.588`, `14.7868`, and `4.92892` come from one shared source of truth.
 
 **Dependencies:** None
 
