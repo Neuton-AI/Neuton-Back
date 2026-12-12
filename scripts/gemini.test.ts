@@ -1,7 +1,16 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { asNumber } from '../src/lib/gemini.js';
+import test, { type TestContext } from 'node:test';
+import { VOLUME_UNIT_ML } from '../src/lib/supermarket/conversion.js';
+
+process.env.GEMINI_MODELS = 'gemini-primary-test,gemini-fallback-test';
+const {
+  asNumber,
+  EXTRACT_RECIPE_PROMPT,
+  extractRecipe,
+  parseRecipeExtraction,
+  RECIPE_SCHEMA,
+} = await import('../src/lib/gemini.js');
 
 // Regression cover for N-101: the vision model frequently answers numerics as
 // strings despite `responseSchema`, and the old `typeof === 'number'` check
@@ -37,4 +46,202 @@ test('asNumber: the unknowable stays null', async () => {
   assert.equal(asNumber('n/a'), null);
   assert.equal(asNumber({}), null);
   assert.equal(asNumber(true), null);
+});
+
+test('EXTRACT_RECIPE_PROMPT embeds shared volume conversion ratios', () => {
+  assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 cup\\s*=\\s*${VOLUME_UNIT_ML.cup}\\s*ml`));
+  assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 tbsp\\s*=\\s*${VOLUME_UNIT_ML.tbsp}\\s*ml`));
+  assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 tsp\\s*=\\s*${VOLUME_UNIT_ML.tsp}\\s*ml`));
+});
+
+test('RECIPE_SCHEMA declares optional conversion fields without expanding required fields', () => {
+  const schema = JSON.parse(RECIPE_SCHEMA) as {
+    properties: {
+      ingredients: {
+        items: {
+          properties: Record<string, unknown>;
+          required: string[];
+        };
+      };
+    };
+  };
+  const ingredientItems = schema.properties.ingredients.items;
+
+  assert.deepEqual(ingredientItems.required, [
+    'extractedName',
+    'rawMaterialName',
+    'quantity',
+    'rawSrcUnit',
+  ]);
+  assert.ok(ingredientItems.properties.canonicalIngredient);
+  assert.ok(ingredientItems.properties.preparation);
+  assert.ok(ingredientItems.properties.pieceDescriptor);
+  assert.ok(ingredientItems.properties.estimateAssumedIngredient);
+  assert.ok(ingredientItems.properties.estimateAssumedPreparation);
+  assert.ok(ingredientItems.properties.estimatedEquivalents);
+});
+
+test('parseRecipeExtraction sanitizes optional conversion fields and preserves local names', () => {
+  const parsed = parseRecipeExtraction({
+    name: 'עוגה',
+    ingredients: [
+      {
+        extractedName: '2 כוסות קמח רב תכליתי מנופה',
+        rawMaterialName: 'קמח רב תכליתי',
+        quantity: '2',
+        rawSrcUnit: 'כוסות',
+        canonicalIngredient: ' <b>all_purpose_flour</b> ',
+        preparation: ' <i>sifted</i> ',
+        pieceDescriptor: '  medium  ',
+        estimateAssumedIngredient: '<span>all_purpose_flour</span>',
+        estimateAssumedPreparation: 'sifted',
+        estimatedEquivalents: {
+          g: '240',
+          ml: 473.176,
+          each: 0,
+          kg: 0.24,
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(parsed.ingredients[0], {
+    extractedName: '2 כוסות קמח רב תכליתי מנופה',
+    rawMaterialName: 'קמח רב תכליתי',
+    quantity: 2,
+    rawSrcUnit: 'כוסות',
+    baseUnit: null,
+    baseUnitAmount: null,
+    canonicalIngredient: 'all_purpose_flour',
+    preparation: 'sifted',
+    pieceDescriptor: 'medium',
+    estimateAssumedIngredient: 'all_purpose_flour',
+    estimateAssumedPreparation: 'sifted',
+    estimatedEquivalents: { g: 240, ml: 473.176 },
+  });
+});
+
+test('parseRecipeExtraction omits missing or malformed optional conversion fields cleanly', () => {
+  const parsed = parseRecipeExtraction({
+    name: 'Bread',
+    ingredients: [
+      {
+        extractedName: '2 cups flour',
+        rawMaterialName: 'flour',
+        quantity: 2,
+        rawSrcUnit: 'cups',
+        canonicalIngredient: '   ',
+        preparation: 42,
+        pieceDescriptor: null,
+        estimateAssumedIngredient: '<b></b>',
+        estimateAssumedPreparation: '',
+        estimatedEquivalents: { g: 0, ml: -10, each: 'n/a' },
+      },
+      {
+        extractedName: '1 egg',
+        rawMaterialName: 'egg',
+        quantity: 1,
+        rawSrcUnit: 'each',
+        estimatedEquivalents: '50g',
+      },
+      {
+        extractedName: '1 onion',
+        rawMaterialName: 'onion',
+        quantity: 1,
+        rawSrcUnit: 'each',
+        estimatedEquivalents: [110],
+      },
+    ],
+  });
+
+  assert.deepEqual(parsed.ingredients[0], {
+    extractedName: '2 cups flour',
+    rawMaterialName: 'flour',
+    quantity: 2,
+    rawSrcUnit: 'cups',
+    baseUnit: null,
+    baseUnitAmount: null,
+  });
+  assert.deepEqual(parsed.ingredients[1], {
+    extractedName: '1 egg',
+    rawMaterialName: 'egg',
+    quantity: 1,
+    rawSrcUnit: 'each',
+    baseUnit: null,
+    baseUnitAmount: null,
+  });
+  assert.deepEqual(parsed.ingredients[2], {
+    extractedName: '1 onion',
+    rawMaterialName: 'onion',
+    quantity: 1,
+    rawSrcUnit: 'each',
+    baseUnit: null,
+    baseUnitAmount: null,
+  });
+});
+
+function mockGeminiResponses(t: TestContext, payloads: unknown[]) {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    assert.ok(calls < payloads.length, 'unexpected model attempt');
+    const text = JSON.stringify(payloads[calls++]);
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
+      { headers: { 'content-type': 'application/json' } },
+    );
+  });
+  return () => calls;
+}
+
+test('extractRecipe surfaces the winning modelVersion on primary success', async (t) => {
+  const calls = mockGeminiResponses(t, [
+    {
+      name: 'Bread',
+      ingredients: [
+        {
+          extractedName: '2 cups flour',
+          rawMaterialName: 'flour',
+          quantity: 2,
+          rawSrcUnit: 'cups',
+          canonicalIngredient: 'all_purpose_flour',
+          preparation: 'standard',
+          estimatedEquivalents: { g: 240 },
+        },
+      ],
+    },
+  ]);
+
+  const recipe = await extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' });
+
+  assert.equal(calls(), 1);
+  assert.equal(recipe?.modelVersion, 'gemini-primary-test');
+  assert.equal(recipe?.ingredients[0]?.canonicalIngredient, 'all_purpose_flour');
+  assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { g: 240 });
+});
+
+test('extractRecipe surfaces the fallback winning modelVersion after a primary failure', async (t) => {
+  const calls = mockGeminiResponses(t, [
+    { ingredients: 'not-an-array' },
+    {
+      name: 'Fallback Bread',
+      ingredients: [
+        {
+          extractedName: '1 onion',
+          rawMaterialName: 'onion',
+          quantity: 1,
+          rawSrcUnit: 'each',
+          canonicalIngredient: 'yellow_onion',
+          preparation: 'standard',
+          estimatedEquivalents: { g: 110, each: 1 },
+        },
+      ],
+    },
+  ]);
+
+  const recipe = await extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' });
+
+  assert.equal(calls(), 2);
+  assert.equal(recipe?.modelVersion, 'gemini-fallback-test');
+  assert.equal(recipe?.name, 'Fallback Bread');
+  assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { g: 110, each: 1 });
 });
