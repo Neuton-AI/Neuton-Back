@@ -20,6 +20,12 @@ const emptyToUndefined = (schema: z.ZodString) =>
     schema.optional(),
   );
 
+/** Percentage tolerance for passive ingredient conversion discrepancy tracking (default 15%). */
+export const recipeConversionDiscrepancyPctSchema = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.coerce.number().finite().positive().default(15),
+);
+
 const paddlePriceId = emptyToUndefined(z.string().regex(/^pri_[a-z0-9]{26}$/, 'Expected a Paddle price ID'));
 const paddlePriceKeys = [
   'PADDLE_SANDBOX_SOLO_PRICE_ID',
@@ -139,6 +145,8 @@ const envSchema = z.object({
     ),
   /** BullMQ concurrency for the receipt vision pipeline. */
   RECEIPT_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
+  /** Percentage discrepancy threshold above which fresh Gemini estimates are logged against cached factors. */
+  RECIPE_CONVERSION_DISCREPANCY_PCT: recipeConversionDiscrepancyPctSchema,
   /** Max time (ms) a single Gemini API call may take before aborting. */
   GEMINI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
   /** Max time (ms) a BullMQ job may hold a worker slot (lockDuration). 2.5 min per attempt. */
