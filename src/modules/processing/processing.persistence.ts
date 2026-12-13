@@ -21,10 +21,8 @@ import { findOrCreateInventoryItem as findOrCreateInventoryItemOn } from '../../
 
 import { workerLogger } from '../../lib/logger/index.js';
 
-import {
-  prepareRecipeFallbackPrices,
-  persistRecipeFallbackPrices,
-} from '../../lib/recipePriceFallback.js';
+import type { PreparedRecipePrices } from '../../lib/recipePriceFallback.js';
+import { resolveRecipeLines } from './processing.recipe-lines.js';
 import { resolveRecipeInventoryLinks } from '../../lib/recipeInventory.js';
 import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
 
@@ -261,10 +259,9 @@ export function recipeLinks(
 export async function saveRecipe(
   deps: WorkerDeps,
   data: ProcessingDocument,
-  extraction: RecipeExtraction,
-  convertedRecipe: ReturnType<typeof convertRecipeToBaseUnits>,
+  recipe: RecipeExtraction,
   linkedIngredientIds: (string | null)[],
-  fallbackPrices: Awaited<ReturnType<typeof prepareRecipeFallbackPrices>>,
+  fallbackPrices: PreparedRecipePrices,
   shop: NonNullable<Awaited<ReturnType<typeof recipeShop>>>,
   jobLogger: Logger,
 ) {
@@ -276,9 +273,9 @@ export async function saveRecipe(
     yieldUnit,
     allergens,
     steps,
-  } = extraction;
+  } = recipe;
   if (!name) throw new Error('Recipe extraction has no name');
-  await deps.db.transaction(async (tx) => {
+  const conversionEvents = await deps.db.transaction(async (tx) => {
     // Re-extraction may yield a name another recipe already holds, so suffix
     // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
     const uniqueName = await resolveUniqueRecipeName(
@@ -310,35 +307,16 @@ export async function saveRecipe(
       .delete(recipeIngredients)
       .where(eq(recipeIngredients.recipeId, data.documentId));
 
-    const bill = convertedRecipe.ingredients.map((ingredient, index) => {
-      const inventoryItemId = linkedIngredientIds[index] ?? null;
-      return {
-        shopId: data.shopId,
-        recipeId: data.documentId,
-        inventoryItemId,
-        extractedName: ingredient.extractedName,
-        rawMaterialName: ingredient.rawMaterialName,
-        quantity: qty(
-          ingredient.quantity && ingredient.quantity > 0
-            ? ingredient.quantity
-            : 1,
-        ),
-        rawSrcUnit: ingredient.rawSrcUnit ?? 'unit',
-        baseUnit: ingredient.baseUnit,
-        baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
-      };
-    });
-
-    if (bill.length) await tx.insert(recipeIngredients).values(bill);
-    await persistRecipeFallbackPrices(
-      tx,
-      data.shopId,
-      shop.countryCode,
-      data.documentId,
-      fallbackPrices,
+    const { bill, events } = await resolveRecipeLines(
+      tx, data, recipe, linkedIngredientIds, fallbackPrices, shop.countryCode,
     );
+    if (bill.length) await tx.insert(recipeIngredients).values(bill);
+    return events;
   });
 
+  for (const event of conversionEvents) {
+    committedLog(deps, workerLogger, { event: 'recipe_conversion', ...event }, 'recipe ingredient conversion');
+  }
   committedLog(
     deps,
     jobLogger,

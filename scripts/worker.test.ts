@@ -509,10 +509,11 @@ function recipeHarness(options: Parameters<typeof harness>[0] = {}) {
 }
 
 test('recipe: stores the recipe and links only the ingredients it could price', async () => {
+  const flour = { id: 'inv-flour', rawMaterialName: 'Flour', name: 'Flour', baseUnit: 'g', cost: '0.01' };
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
       'select:shops': [[{ hourlyLaborCost: '12.00', targetProfitMargin: '30.00' }]],
-      'select:inventoryItems': [[], [], [{ id: 'inv-salt' }]],
+      'select:inventoryItems': [[flour], [flour]],
       'insert:inventoryItems': [[{ id: 'inv-flour' }]],
       'insert:recipeIngredients': [[]],
     },
@@ -532,7 +533,7 @@ test('recipe: stores the recipe and links only the ingredients it could price', 
     {
       shopId: SHOP_ID,
       recipeId: 'rec-1',
-      inventoryItemId: null,
+      inventoryItemId: flour.id,
       extractedName: 'Flour',
       rawMaterialName: 'Flour',
       quantity: '2.000',
@@ -581,7 +582,6 @@ test('recipe: extraction search the full ingredient phrase before committing', a
   const rawMaterialName = 'Unsweetened oat milk';
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
-      'select:recipeIngredients': [[{ id: 'line-1', extractedName: rawMaterialName, rawMaterialName, inventoryItemId: null, generalPriceId: null }]],
       'insert:generalPrices': [[{ id: 'price-1' }]],
     },
     extractions: { recipe: { ...RECIPE, ingredients: [{ ...RECIPE.ingredients[0]!, rawMaterialName }] } },
@@ -602,9 +602,11 @@ test('recipe: extraction search the full ingredient phrase before committing', a
   assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
     { country: 'ES', queryType: 'name', q: rawMaterialName },
   ]);
-  assert.equal(db.onlyCallTo('update', 'recipeIngredients').set?.generalPriceId, 'price-1');
+  const insert = db.onlyCallTo('insert', 'recipeIngredients');
+  const [ingredient] = insert.values as { generalPriceId: string }[];
+  assert.equal(ingredient?.generalPriceId, 'price-1');
   assert.equal((db.onlyCallTo('insert', 'generalPrices').values as { countryCode: string }).countryCode, 'ES');
-  assert.equal(db.onlyCallTo('update', 'recipeIngredients').inTransaction, true);
+  assert.equal(insert.inTransaction, true);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
 });
 
@@ -620,15 +622,48 @@ test('recipe: queue redelivery preserves completed extractions and verified reci
   }
 });
 
+test('recipe: missing inventory cost and contradictory top search results leave lines unresolved', async () => {
+  const flour = { id: 'inv-flour', name: 'Flour', baseUnit: 'g', cost: null };
+  const { db, deps, job, jobData } = recipeHarness({
+    responses: { 'select:inventoryItems': [[flour], [flour]] },
+    extractions: { recipe: { ...RECIPE, ingredients: [
+      RECIPE.ingredients[0]!,
+      { ...RECIPE.ingredients[0]!, extractedName: 'Almond flour', rawMaterialName: 'Almond flour',
+        canonicalIngredient: 'almond_flour' },
+    ] } },
+  });
+  const queries: string[] = [];
+  deps.searchProductForCountry = () => async (query) => {
+    queries.push(query);
+    return [
+      priceResult({ itemName: 'Wheat flour', itemPrice: '10', quantity: '1', unitQty: 'kg', score: 9 }),
+      priceResult({ itemName: 'Almond flour', itemPrice: '10', quantity: '1', unitQty: 'kg', score: 8 }),
+    ];
+  };
+  await processRecipe(deps, jobData, job);
+  const bill = db.onlyCallTo('insert', 'recipeIngredients').values as Array<Record<string, unknown>>;
+  assert.deepEqual(queries, ['Almond flour']);
+  assert.deepEqual(bill.map(row => [row.inventoryItemId, row.baseUnit, row.baseUnitAmount]), [
+    [flour.id, null, null], [null, null, null],
+  ]);
+  assert.equal(db.callsTo('insert', 'generalPrices').length, 0);
+});
+
 test('recipe: saves persist converted amounts without using package quantities', async () => {
   const ingredients = [
     { ...RECIPE.ingredients[0]!, quantity: 0.2, rawSrcUnit: 'kg' },
-    { ...RECIPE.ingredients[0]!, quantity: 0.5, rawSrcUnit: 'l' },
-    { ...RECIPE.ingredients[0]!, quantity: 2, rawSrcUnit: 'pieces' },
+    { ...RECIPE.ingredients[0]!, extractedName: 'Milk', rawMaterialName: 'Milk', quantity: 0.5, rawSrcUnit: 'l' },
+    { ...RECIPE.ingredients[0]!, extractedName: 'Egg', rawMaterialName: 'Egg', quantity: 2, rawSrcUnit: 'pieces' },
     { ...RECIPE.ingredients[0]!, quantity: null, rawSrcUnit: 'bag' },
+  ];
+  const inventory = [
+    { id: 'inv-flour', name: 'Flour', baseUnit: 'g', cost: '0.01' },
+    { id: 'inv-milk', name: 'Milk', baseUnit: 'ml', cost: '0.01' },
+    { id: 'inv-egg', name: 'Egg', baseUnit: 'each', cost: '0.01' },
   ];
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
+      'select:inventoryItems': [inventory, inventory],
     },
     extractions: { recipe: { ...RECIPE, ingredients: ingredients.map(line => ({ ...line, baseUnit: null, baseUnitAmount: null })) } },
   });
@@ -952,9 +987,7 @@ test('recipe: preserves repeated linked lines before verification and skips supe
       'select:inventoryItems': [[
         { id: 'inv-1', name: 'Brand flour', rawMaterialName: 'flour' },
         { id: 'inv-2', name: 'Raw flour', rawMaterialName: 'other' },
-      ]],
-      // Even if a stale read returns linked lines, fallback must skip them.
-      'select:recipeIngredients': [ingredients.map((line) => ({ ...line, inventoryItemId: 'inv-1' }))],
+      ], [{ id: 'inv-1', name: 'Brand flour', rawMaterialName: 'flour', baseUnit: 'g', cost: '0.01' }]],
     },
     extractions: { recipe: { ...RECIPE, ingredients: ingredients.map(line => ({ ...line, baseUnit: null, baseUnitAmount: null })) } },
   });
@@ -970,6 +1003,7 @@ test('recipe: preserves repeated linked lines before verification and skips supe
   assert.equal(searches, 0);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
   assert.equal(db.callsTo('update', 'inventoryItems').length, 0);
+  assert.equal(db.callsTo('select', 'ingredientConversions').length, 0);
   const recipeWrite = db.callsTo('update', 'recipes').at(-1)?.set;
   assert.equal(recipeWrite?.status, 'unverified');
 });

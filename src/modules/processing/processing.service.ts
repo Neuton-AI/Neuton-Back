@@ -212,7 +212,6 @@ async function prepareRecipe(deps: WorkerDeps, data: ProcessingDocument, job: Pr
   return (transactionDeps: WorkerDeps) => saveRecipe(
     transactionDeps,
     data,
-    extraction,
     convertedRecipe,
     linkedIngredientIds,
     fallbackPrices,

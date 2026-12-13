@@ -90,13 +90,10 @@ test('manual prices belong to their shop and the same SKU retains separate price
   }
 });
 
-async function linkRecipeFallbackPrices(db: Database, shopId: string, recipeId: string, search: ProductSearch) {
-  // Read fixtures before preparing searches, then exercise the atomic persistence API.
-  const fake = db as unknown as FakeDb;
+async function saveFallbackPrices(db: Database, search: ProductSearch) {
   const ingredients = await db.select().from(recipeIngredients);
-  fake.push('select', 'recipeIngredients', ingredients);
   const prepared = await prepareRecipeFallbackPrices(ingredients, search);
-  await db.transaction(tx => persistRecipeFallbackPrices(tx, shopId, 'IL', recipeId, prepared));
+  return db.transaction(tx => persistRecipeFallbackPrices(tx, 'IL', prepared));
 }
 
 test('fallback selects the highest score without name or price ranking filters', async () => {
@@ -105,7 +102,7 @@ test('fallback selects the highest score without name or price ranking filters',
     'insert:generalPrices': [[{ id: 'price-1' }]],
   });
   const queries: string[] = [];
-  await linkRecipeFallbackPrices(asDatabase(db), 'shop-1', 'recipe-1', async (query) => {
+  const savedIds = await saveFallbackPrices(asDatabase(db), async (query) => {
     queries.push(query);
     return [{ ...product, itemPrice: '7' }, product, { ...product, itemName: 'Chocolate milk', score: 9000, itemPrice: '2' }];
   });
@@ -117,7 +114,7 @@ test('fallback selects the highest score without name or price ranking filters',
   assert.equal(saved.sku, '123');
   assert.equal(saved.countryCode, 'IL');
   assert.equal(saved.rawMaterialName, 'milk');
-  assert.deepEqual(db.onlyCallTo('update', 'recipeIngredients').set, { generalPriceId: 'price-1' });
+  assert.equal(savedIds.get('milk'), 'price-1');
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
 });
 
@@ -127,7 +124,7 @@ test('fallback skips both existing link types and empty names on a retry', async
     { ...line, generalPriceId: 'price-1' },
     { ...line, extractedName: ' ', rawMaterialName: ' ' },
   ]] });
-  await linkRecipeFallbackPrices(asDatabase(db), 'shop-1', 'recipe-1', async () => {
+  await saveFallbackPrices(asDatabase(db), async () => {
     assert.fail('linked ingredients must not be searched');
   });
   assert.equal(db.callsTo('insert', 'generalPrices').length, 0);
@@ -141,8 +138,8 @@ test('missing, invalid and failed catalog searches leave lines unlinked', async 
     async () => { throw new Error('catalog unavailable'); },
   ]) {
     const db = new FakeDb({ 'select:recipeIngredients': [[line]] });
-    await linkRecipeFallbackPrices(asDatabase(db), 'shop-1', 'recipe-1', search);
-    assert.equal(db.callsTo('update', 'recipeIngredients').length, 0);
+    const savedIds = await saveFallbackPrices(asDatabase(db), search);
+    assert.equal(savedIds.size, 0);
     assert.equal(db.callsTo('insert', 'generalPrices').length, 0);
   }
 });
@@ -207,16 +204,14 @@ test('repeated material names share one search, upsert and saved ID in a short t
     'insert:generalPrices': [[{ id: 'price-1' }]],
   });
   let searches = 0;
-  await linkRecipeFallbackPrices(asDatabase(db), 'shop-1', 'recipe-1', async () => {
+  const savedIds = await saveFallbackPrices(asDatabase(db), async () => {
     assert.equal(db.transactionCount, 0);
     searches++;
     return [product];
   });
   assert.equal(searches, 1);
   assert.equal(db.onlyCallTo('insert', 'generalPrices').inTransaction, true);
-  assert.deepEqual(db.callsTo('update', 'recipeIngredients').map(call => call.set), [
-    { generalPriceId: 'price-1' }, { generalPriceId: 'price-1' },
-  ]);
+  assert.deepEqual([...savedIds], [['milk', 'price-1']]);
 });
 
 test('catalog search keeps invalid-price winners available for explicit unresolved handling', async () => {

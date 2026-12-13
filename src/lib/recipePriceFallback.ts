@@ -1,6 +1,5 @@
-import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
-import { generalPrices, recipeIngredients } from '../db/schema/index.js';
+import { generalPrices } from '../db/schema/index.js';
 import type { PriceResult } from './supermarket/product-search.js';
 import type { ProductSearch } from './supermarket/scrapy-api.js';
 import { normalizeProductPrice } from './supermarket/productConversion.js';
@@ -30,14 +29,14 @@ type FallbackIngredient = {
   inventoryItemId?: string | null;
   generalPriceId?: string | null;
 };
-type PreparedPrices = Map<string, ReturnType<typeof normalizeProductPrice>>;
+export type PreparedRecipePrices = ReadonlyMap<string, ReturnType<typeof normalizeProductPrice>>;
 
 /** Call before opening a transaction; cache successes and failures per extraction. */
 export async function prepareRecipeFallbackPrices(
   ingredients: readonly FallbackIngredient[],
   search: ProductSearch,
-): Promise<PreparedPrices> {
-  const matches: PreparedPrices = new Map();
+): Promise<PreparedRecipePrices> {
+  const matches = new Map<string, ReturnType<typeof normalizeProductPrice>>();
   for (const ingredient of ingredients) {
     if (ingredient.inventoryItemId || ingredient.generalPriceId) continue;
     const query = ingredient.rawMaterialName.trim();
@@ -55,33 +54,16 @@ export async function prepareRecipeFallbackPrices(
 
 /** Persist prepared results in the caller's short recipe transaction. No feed I/O. */
 export async function persistRecipeFallbackPrices(
-  database: Pick<Database, 'select' | 'insert' | 'update'>,
-  shopId: string,
+  database: Pick<Database, 'insert'>,
   countryCode: string,
-  recipeId: string,
-  matches: PreparedPrices,
-): Promise<void> {
-  const ingredients = await database.select().from(recipeIngredients).where(and(
-    eq(recipeIngredients.shopId, shopId), eq(recipeIngredients.recipeId, recipeId),
-    isNull(recipeIngredients.inventoryItemId), isNull(recipeIngredients.generalPriceId),
-  ));
+  matches: PreparedRecipePrices,
+): Promise<Map<string, string>> {
   const savedIds = new Map<string, string>();
-  for (const ingredient of ingredients) {
-    if (ingredient.inventoryItemId || ingredient.generalPriceId) continue;
-    const query = normalizePriceName(ingredient.rawMaterialName);
+  for (const query of [...matches.keys()].sort()) {
     const price = matches.get(query);
-    if (!price) continue;
-    let id = savedIds.get(query);
-    if (!id) {
-      id = await saveScrapyPrice(database, countryCode, price);
-      savedIds.set(query, id);
-    }
-    await database.update(recipeIngredients).set({ generalPriceId: id }).where(and(
-      eq(recipeIngredients.id, ingredient.id), eq(recipeIngredients.shopId, shopId),
-      eq(recipeIngredients.recipeId, recipeId),
-      isNull(recipeIngredients.inventoryItemId), isNull(recipeIngredients.generalPriceId),
-    ));
+    if (price) savedIds.set(query, await saveScrapyPrice(database, countryCode, price));
   }
+  return savedIds;
 }
 
 export async function saveScrapyPrice(

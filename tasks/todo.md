@@ -119,14 +119,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Integrate the 8-step resolution flow into `processRecipe` and `saveRecipe` (`src/modules/processing/`). Keep Gemini extraction and supermarket fallback HTTP calls outside the DB transaction; load matched shop inventory metadata/base units so strict inventory precedence, single top-ranked supermarket matching, product clarification, and contradiction rejection run uniformly; resolve incompatible units via `recipeConversionCache` inside the `saveRecipe` transaction; persist resolved `baseUnit`, `baseUnitAmount`, and provenance on `recipe_ingredients`; and emit post-commit structured logs (`hit`, `miss`, `discrepancy`, `unresolved`) via `committedLog`.
 
 **Acceptance criteria:**
-- [ ] Compatible units use deterministic math and bypass the conversion cache; incompatible units with a valid price resolve via cache hit or fresh Gemini estimate, persist `baseUnit` / `baseUnitAmount` in the pricing unit plus line provenance, and preserve original `quantity` and `rawSrcUnit`.
-- [ ] Inventory matches with missing cost or failed conversion never fall back to supermarket prices; failed or contradictory top-ranked supermarket matches never cascade to lower-ranked products; unresolved lines keep `baseUnit = null`, `baseUnitAmount = null`, and `lineCost = null` without blocking valid sibling lines.
-- [ ] Failed recipe saves roll back all factor inserts, counter increments, and discrepancy rows and emit no committed discrepancy logs; committed scans emit structured conversion outcome logs without leaking shop data in discrepancy events.
+- [x] Compatible units use deterministic math and bypass the conversion cache; incompatible units with a valid price resolve via cache hit or fresh Gemini estimate, persist `baseUnit` / `baseUnitAmount` in the pricing unit plus line provenance, and preserve original `quantity` and `rawSrcUnit`.
+- [x] Inventory matches with missing cost or failed conversion never fall back to supermarket prices; failed or contradictory top-ranked supermarket matches never cascade to lower-ranked products; unresolved lines keep `baseUnit = null`, `baseUnitAmount = null`, and `lineCost = null` without blocking valid sibling lines.
+- [x] Failed recipe saves roll back all factor inserts, counter increments, and discrepancy rows and emit no committed discrepancy logs; committed scans emit structured conversion outcome logs without leaking shop data in discrepancy events.
 
 **Verification:**
-- [ ] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/processing-commit.test.ts scripts/worker.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Trace `processRecipe` end-to-end on a 2-cup flour fixture to verify `240.000 g` is persisted and `costRecipe` returns `₪2.40` and `linked = true`.
+- [x] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/processing-commit.test.ts scripts/worker.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Trace `processRecipe` end-to-end on a 2-cup flour fixture to verify `240.000 g` is persisted and `costRecipe` returns `₪2.40` and `linked = true`.
 
 **Dependencies:** Task 4
 
@@ -141,9 +141,9 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 ---
 
 ## Checkpoint: After Tasks 4-5
-- [ ] All unit and worker tests pass (`npm test`)
-- [ ] Application builds without errors (`npm run build`)
-- [ ] End-to-end worker scan-to-save flow populates cache, reuses factors, and logs discrepancies post-commit
+- [x] All unit and worker tests pass (`npm test`)
+- [x] Application builds without errors (`npm run build`)
+- [x] End-to-end worker scan-to-save flow populates cache, reuses factors, and logs discrepancies post-commit
 - [ ] Review with human if any worker transaction or logging details need adjustment
 
 ---
