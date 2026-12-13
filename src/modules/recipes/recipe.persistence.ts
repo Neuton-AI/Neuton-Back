@@ -306,6 +306,9 @@ export async function readRecipeCostIngredients(
       quantity: recipeIngredients.quantity,
       retrievedName: sql<string | null>`coalesce(${inventoryItems.name}, ${generalPrices.rawName})`,
       currentQuantity: inventoryItems.currentQuantity,
+      inventoryUnit: inventoryItems.unit,
+      inventoryBaseUnit: inventoryItems.baseUnit,
+      inventoryBaseUnitAmount: inventoryItems.baseUnitAmount,
       averageUnitCost: recipeIngredientUnitCost,
     })
     .from(recipeIngredients)

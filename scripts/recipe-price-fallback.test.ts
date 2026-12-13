@@ -150,7 +150,7 @@ test('name normalization handles Hebrew quotes and repeated spaces', () => {
 
 test('mixed inventory and fallback prices count as fully costed without claiming fallback stock', async () => {
   const db = new FakeDb({ 'select:recipeIngredients': [[
-    { inventoryItemId: 'inv-1', generalPriceId: null, extractedName: 'Flour', quantity: '2', baseUnitAmount: '2', rawSrcUnit: 'kg', averageUnitCost: '4', currentQuantity: '10' },
+    { inventoryItemId: 'inv-1', generalPriceId: null, extractedName: 'Flour', quantity: '2', baseUnitAmount: '2', baseUnit: 'g', rawSrcUnit: 'g', averageUnitCost: '4', currentQuantity: '10', inventoryUnit: 'g', inventoryBaseUnit: 'g' },
     { inventoryItemId: null, generalPriceId: 'price-1', extractedName: 'Milk', quantity: '3', baseUnitAmount: '3', rawSrcUnit: 'unit', averageUnitCost: '6', currentQuantity: null },
   ]] });
   const recipe = { id: 'recipe-1', prepTimeMinutes: 0, yieldQuantity: '2', targetMarginPct: '30' } as typeof recipes.$inferSelect;
@@ -161,9 +161,30 @@ test('mixed inventory and fallback prices count as fully costed without claiming
   assert.equal(costing.ingredients[1]?.linked, true);
   assert.equal(costing.ingredients[1]?.generalPriceId, 'price-1');
   assert.equal(costing.ingredients[1]?.lineCost, 18);
-  assert.equal(costing.inStock, false);
+  assert.equal(costing.inStock, true);
   assert.notEqual(costing.retailPrice, '0.0000');
   assert.deepEqual(db.onlyCallTo('select', 'recipeIngredients').joins, ['innerJoin', 'leftJoin', 'leftJoin']);
+});
+
+test('stock checks sum resolved amounts per inventory item and normalize inventory units', async () => {
+  const flour = {
+    inventoryItemId: 'inv-flour', extractedName: 'Flour', quantity: '2', baseUnitAmount: '240.000',
+    baseUnit: 'g', rawSrcUnit: 'cups', averageUnitCost: '0.01', inventoryBaseUnit: 'g',
+  };
+  const recipe = { id: 'recipe-1', prepTimeMinutes: 0, yieldQuantity: '1', targetMarginPct: null };
+  for (const [lines, inventoryUnit, currentQuantity, inStock] of [
+    [1, 'g', '200', false], [1, 'g', '500', true],
+    [1, 'kg', '0.200', false], [1, 'kg', '0.500', true],
+    [2, 'g', '300', false], [2, 'g', '500', true],
+  ] as const) {
+    const db = new FakeDb({ 'select:recipeIngredients': [[
+      ...Array.from({ length: lines }, () => ({ ...flour, inventoryUnit, currentQuantity })),
+    ]] });
+    const costing = await costRecipe('shop-1', recipe, '30', '0', asDatabase(db));
+    assert.equal(costing.inStock, inStock, `${lines} flour line(s) with ${currentQuantity} ${inventoryUnit}`);
+    assert.equal(costing.ingredients[0]?.quantity, 2);
+    assert.equal(costing.ingredients[0]?.rawSrcUnit, 'cups');
+  }
 });
 
 test('preserved links with unresolved base conversion cannot count as valid zero-cost matches', async () => {
@@ -178,7 +199,7 @@ test('preserved links with unresolved base conversion cannot count as valid zero
   assert.equal(costing.retailPrice, null);
   assert.equal(costing.unitCost, null);
   assert.equal(costing.ingredients[0]?.lineCost, null);
-  assert.equal(costing.inStock, false);
+  assert.equal(costing.inStock, true);
 });
 
 test('ties are stable across result order and low scores remain eligible', async () => {
