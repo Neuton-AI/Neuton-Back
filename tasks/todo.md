@@ -179,14 +179,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Update `readRecipeCostIngredients` and `costRecipe` (`src/modules/recipes/recipe.costing.ts`) so stock availability checks compare the resolved `baseUnitAmount` against the matched shop inventory item's stock normalized to `baseUnit` (never raw recipe `quantity`) and exclude supermarket-only lines (`inventoryItemId === null`) from stock checks. Implement transactional batch inventory deduction when an order is marked delivered (`OrdersService.verify` / `OrdersPersistence`), locking matched `inventory_items` rows in ascending ID order and deducting `baseUnitAmount * (orderItem.quantity / recipe.yieldQuantity)` in the inventory item's units while skipping supermarket-only lines.
 
 **Acceptance criteria:**
-- [ ] For a recipe line of `2 cups` resolved to `240 g`, `costRecipe` reports `inStock = false` when matched shop inventory holds `200 g` (rather than comparing raw `2 <= 200`) and `inStock = true` when matched inventory holds `500 g`; supermarket-only lines do not participate in stock checks or deductions.
-- [ ] Delivering an order (`POST /api/v1/orders/:id/verify`) for two batches of that recipe deducts `480 g` from the matched `500 g` inventory item and leaves `20 g`, while the recipe still displays `2 cups` per batch and previously completed orders remain immutable.
-- [ ] Order verification concurrency guarantees (`409 CONFLICT` on competing cancel/deliver/delete) continue to pass without regression.
+- [x] For a recipe line of `2 cups` resolved to `240 g`, `costRecipe` reports `inStock = false` when matched shop inventory holds `200 g` (rather than comparing raw `2 <= 200`) and `inStock = true` when matched inventory holds `500 g`; supermarket-only lines do not participate in stock checks or deductions.
+- [x] Delivering an order (`POST /api/v1/orders/:id/verify`) for two batches of that recipe deducts `480 g` from the matched `500 g` inventory item and leaves `20 g`, while the recipe still displays `2 cups` per batch and previously completed orders remain immutable.
+- [x] Order verification concurrency guarantees (`409 CONFLICT` on competing cancel/deliver/delete) continue to pass without regression.
 
 **Verification:**
-- [ ] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/pricing.test.ts scripts/recipe-price-fallback.test.ts scripts/orders.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Run `npm run test:postgres -- scripts/order-transition.integration.test.ts scripts/nest-order-transition.integration.test.ts` to confirm order lifecycle compatibility.
+- [x] Tests pass: `npx tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/pricing.test.ts scripts/recipe-price-fallback.test.ts scripts/orders.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Run `npm run test:postgres -- scripts/order-transition.integration.test.ts scripts/nest-order-transition.integration.test.ts` to confirm order lifecycle compatibility.
 
 **Dependencies:** Task 1
 

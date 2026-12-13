@@ -1,11 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import { orders, orderItems, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
 import type { Order } from '../../db/schema/orders.js';
 import { priceAvailableToShop } from '../../lib/catalogLinks.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
-import { money, quantity as qty } from '../../lib/money.js';
+import { lockInventoryRows } from '../../lib/inventory.js';
+import { baseUnitsPerStockUnit } from '../../lib/inventoryBaseUnits.js';
+import { money, quantity as qty, toNumber } from '../../lib/money.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import { conflict, notFound } from '../../lib/errors.js';
 import type { CreateOrderInput, ListOrdersInput, OrderDto, PricedOrderItem, OrderTotals, UpdateOrderInput } from './contracts.js';
@@ -231,15 +233,47 @@ export class OrdersPersistence {
     }
   }
   async verify(shopId: string, id: string) {
-    const [updated] = await this.database.update(orders)
-      .set({ status: 'delivered' })
+    return this.database.transaction(async tx => {
+      const [updated] = await tx.update(orders)
+        .set({ status: 'delivered' })
+        .where(and(eq(orders.id, id), eq(orders.shopId, shopId), eq(orders.status, 'processing')))
+        .returning();
+      if (updated) await this.deductRecipeInventory(tx, shopId, id);
+      return updated;
+    });
+  }
+  private async deductRecipeInventory(tx: OrdersTransaction, shopId: string, orderId: string) {
+    const requirements = await tx.select({
+      itemId: recipeIngredients.inventoryItemId,
+      baseUnit: recipeIngredients.baseUnit,
+      amount: sql<string>`sum(${recipeIngredients.baseUnitAmount} * ${orderItems.quantity} / ${recipes.yieldQuantity})`,
+    }).from(orderItems)
+      .innerJoin(recipes, and(eq(recipes.id, orderItems.recipeId), eq(recipes.shopId, shopId)))
+      .innerJoin(recipeIngredients, and(eq(recipeIngredients.recipeId, recipes.id), eq(recipeIngredients.shopId, shopId)))
       .where(and(
-        eq(orders.id, id),
-        eq(orders.shopId, shopId),
-        eq(orders.status, 'processing'),
+        eq(orderItems.orderId, orderId), eq(orderItems.shopId, shopId),
+        isNotNull(recipeIngredients.inventoryItemId), isNotNull(recipeIngredients.baseUnit),
+        gt(recipeIngredients.baseUnitAmount, '0'), lt(recipeIngredients.baseUnitAmount, 'NaN'),
+        gt(orderItems.quantity, '0'), lt(orderItems.quantity, 'NaN'),
+        gt(recipes.yieldQuantity, '0'), lt(recipes.yieldQuantity, 'NaN'),
       ))
-      .returning();
-    return updated;
+      .groupBy(recipeIngredients.inventoryItemId, recipeIngredients.baseUnit);
+    const stock = await lockInventoryRows(tx, requirements.map(row => row.itemId).filter(id => id !== null), shopId);
+    for (const { itemId, baseUnit, amount } of requirements) {
+      if (!itemId) continue;
+      const item = stock.get(itemId);
+      if (!item || baseUnit !== item.baseUnit) continue;
+      const current = toNumber(item.currentQuantity);
+      if (current <= 0) continue;
+      const ratio = baseUnitsPerStockUnit(item.unit, item.baseUnit, current, toNumber(item.baseUnitAmount));
+      if (ratio === null) continue;
+      const remaining = Math.max(current * ratio - toNumber(amount), 0);
+      await tx.update(inventoryItems).set({
+        currentQuantity: qty(remaining / ratio),
+        baseUnitAmount: qty(remaining),
+        updatedAt: new Date(),
+      }).where(and(eq(inventoryItems.id, itemId), eq(inventoryItems.shopId, shopId)));
+    }
   }
   async undoDelivery(shopId: string, id: string) {
     const [updated] = await this.database.update(orders)

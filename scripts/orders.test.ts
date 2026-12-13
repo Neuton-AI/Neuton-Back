@@ -189,6 +189,8 @@ test('POST /orders/:id/verify reports a concurrent transition as 409', async () 
     const { status, body } = await h.verify(queueVersionedMutation(h.db, ORDER_ID));
     assert.equal(status, 409);
     assert.equal(body.error.code, 'CONFLICT');
+    assert.equal(h.db.callsTo('select', 'orderItems').length, 0);
+    assert.equal(h.db.callsTo('update', 'inventoryItems').length, 0);
   } finally {
     await h.close();
   }

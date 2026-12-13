@@ -17,6 +17,7 @@ import { applyWeightedAverage, type InventoryCostUpdate } from './pricing.js';
 export interface InventorySnapshot {
   currentQuantity: string;
   averageUnitCost: string;
+  unit: InventoryUnit;
   baseUnit: string;
   baseUnitAmount: string;
 }
@@ -114,6 +115,7 @@ export async function findOrCreateInventoryItem(
 export async function lockInventoryRows(
   db: InventoryDb,
   inventoryItemIds: string[],
+  shopId?: string,
 ): Promise<Map<string, InventorySnapshot>> {
   const locked = new Map<string, InventorySnapshot>();
   if (inventoryItemIds.length === 0) return locked;
@@ -125,11 +127,12 @@ export async function lockInventoryRows(
       id: inventoryItems.id,
       currentQuantity: inventoryItems.currentQuantity,
       averageUnitCost: inventoryItems.averageUnitCost,
+      unit: inventoryItems.unit,
       baseUnit: inventoryItems.baseUnit,
       baseUnitAmount: inventoryItems.baseUnitAmount,
     })
     .from(inventoryItems)
-    .where(inArray(inventoryItems.id, ordered))
+    .where(and(inArray(inventoryItems.id, ordered), shopId ? eq(inventoryItems.shopId, shopId) : undefined))
     .orderBy(asc(inventoryItems.id))
     .for('update');
 
@@ -137,6 +140,7 @@ export async function lockInventoryRows(
     locked.set(row.id, {
       currentQuantity: row.currentQuantity,
       averageUnitCost: row.averageUnitCost,
+      unit: row.unit,
       baseUnit: row.baseUnit,
       baseUnitAmount: row.baseUnitAmount,
     });
