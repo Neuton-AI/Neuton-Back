@@ -171,6 +171,19 @@ if (quantity === null || !Number.isFinite(quantity) || quantity <= 0 || !rawSrcU
 
 ## Testing strategy
 
+The disposable PostgreSQL suite in [recipe-conversion.integration.test.ts](../scripts/recipe-conversion.integration.test.ts) maps the worked example to six end-to-end scenarios.
+
+| Scenario | Success criteria exercised |
+|---|---|
+| Fresh inventory and supermarket scans | First scan, subsequent cup and spoon measures, Hebrew and English reuse, independent IL and US factors, brand independence, retail pricing, order profit, and stock consumption |
+| Concurrent scans in two IL shops | One active factor, isolation of shop data, one observation for the losing estimate, redelivery, and soft invalidation |
+| Boundary comparison and worker failures | Inclusive 15% tolerance, model upgrades, reuse of an aged factor, invalid estimates, rollback of new factors and observations, sanitized logs, and terminal failure |
+| Product clarification and preparation | Generic versus specific estimates and products, same-unit contradictions, distinct flour types, and sifting or chopping before and after measurement |
+| Piece sizes and compatible units | Onion sizes, garlic portions, unknown packages, reverse weight-to-volume estimates, deterministic compatible units, and invalid lines alongside priced siblings |
+| Price refresh and recipe edits | Sync revision after a compatible price refresh, recosting without extraction, clearing stale provenance on edits, and strict inventory and supermarket matching |
+
+The schema, pricing sync, pricing dependency, and order-transition suites also verify the behavior at their respective boundaries. The conversion unit suite verifies the exact pre-rounding volume ratios, and the worker suite verifies that compatible units bypass cache reads.
+
 Use the Node test runner via `tsx` in `scripts/*.test.ts`. Cover every success-criteria row. Unit tests exercise parsing, unit math, multilingual identities, exact matching, product clarification, conflicting products, estimate eligibility after clarification, preparation order, average and explicit piece sizes, ambiguous portions, prompt and server ratio consistency, cross-measure comparisons, tolerance boundaries, precision and invalid inputs. Use deterministic Gemini and supermarket fixtures. PostgreSQL integration tests exercise scan through save and read, same-country reuse, brand-independent reuse, country isolation, shop data privacy, concurrent writes, discrepancy history across model versions without TTL expiry, retry deduplication, rollback, price changes, retail pricing, order profitability, stock checks and actual deductions for fresh and cached estimates. Use fresh fixtures. Verify that a new scan with compatible units uses deterministic arithmetic and bypasses the conversion cache. Run the full verification command and the PostgreSQL suites covering these paths before merging.
 
 ## Boundaries

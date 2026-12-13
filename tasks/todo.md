@@ -206,14 +206,14 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 **Description:** Build `scripts/recipe-conversion.integration.test.ts` against a disposable PostgreSQL database to exercise every row of the spec's success criteria table end-to-end across scan processing, multi-shop same-country cache reuse (`IL`), cross-country isolation (`US`), shop data privacy, brand/SKU independence, concurrent scan race deduplication, retry idempotency, transaction rollback, passive 15% discrepancy history across Gemini model upgrades without TTL expiry, soft-invalidation, compatible price sync updates, retail pricing, order profitability, stock checks, and 2-batch (`480 g`) inventory deductions.
 
 **Acceptance criteria:**
-- [ ] `scripts/recipe-conversion.integration.test.ts` covers every success-criteria row in `docs/recipe-conversion-spec.md` using deterministic English and Hebrew fixtures against real PostgreSQL transactions and constraints.
-- [ ] Concurrent scans for the same country/ingredient/preparation key across two shops in `IL` produce exactly one active factor, preserve shop data isolation, and record at most one observation per committed scan line.
-- [ ] Full repository verification (`npm run verify`) and the PostgreSQL integration suites (`recipe-conversion`, `recipe-pricing-sync`, `recipe-pricing-dependencies`, `nest-order-transition`) pass with zero errors.
+- [x] `scripts/recipe-conversion.integration.test.ts` covers every success-criteria row in `docs/recipe-conversion-spec.md` using deterministic English and Hebrew fixtures against real PostgreSQL transactions and constraints.
+- [x] Concurrent scans for the same country/ingredient/preparation key across two shops in `IL` produce exactly one active factor, preserve shop data isolation, and record at most one observation per committed scan line.
+- [x] Full repository verification (`npm run verify`) and the PostgreSQL integration suites (`recipe-conversion`, `recipe-pricing-sync`, `recipe-pricing-dependencies`, `nest-order-transition`) pass with zero errors.
 
 **Verification:**
-- [ ] Tests pass: `npm run verify` and `npm run test:postgres -- scripts/recipe-conversion-schema.integration.test.ts scripts/recipe-conversion.integration.test.ts scripts/recipe-pricing-sync.integration.test.ts scripts/recipe-pricing-dependencies.integration.test.ts scripts/nest-order-transition.integration.test.ts`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Cross-check each row of the "Worked example and success criteria" table in `docs/recipe-conversion-spec.md` against passing test assertions.
+- [x] Tests pass: `npm run verify` and `npm run test:postgres -- scripts/recipe-conversion-schema.integration.test.ts scripts/recipe-conversion.integration.test.ts scripts/recipe-pricing-sync.integration.test.ts scripts/recipe-pricing-dependencies.integration.test.ts scripts/nest-order-transition.integration.test.ts`
+- [x] Build succeeds: `npm run build`
+- [x] Manual check: Cross-check each row of the "Worked example and success criteria" table in `docs/recipe-conversion-spec.md` against passing test assertions.
 
 **Dependencies:** Task 5, Task 6, Task 7
 
@@ -226,7 +226,7 @@ Plan: [tasks/plan.md](plan.md) · Spec: [docs/recipe-conversion-spec.md](../docs
 ---
 
 ## Checkpoint: Complete
-- [ ] All unit tests, type checks, migration checks, and PostgreSQL integration suites pass
-- [ ] Application builds without errors (`npm run verify`)
-- [ ] Every acceptance criterion in `docs/recipe-conversion-spec.md` is verified end-to-end
+- [x] All unit tests, type checks, migration checks, and PostgreSQL integration suites pass
+- [x] Application builds without errors (`npm run verify`)
+- [x] Every acceptance criterion in `docs/recipe-conversion-spec.md` is verified end-to-end
 - [ ] Review completed implementation with human before merging
