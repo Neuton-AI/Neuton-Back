@@ -213,7 +213,7 @@ test('Google linking consumes proof in the initiating session and never replaces
   const linked = race.find(({ status }) => status === 200)!;
   const winningSubject = race[0].status === 200 ? firstSubject : competingSubject;
   const losingSubject = race[0].status === 200 ? competingSubject : firstSubject;
-  assert.deepEqual(linked.body, { outcome: 'linked', destination: '/profile' });
+  assert.deepEqual(linked.body, { outcome: 'linked', destination: '/settings/security' });
   assert.equal(linked.headers['set-cookie'], undefined);
   const after = await read(first);
   assert.equal(after.body.hasPassword, true);

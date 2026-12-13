@@ -26,6 +26,22 @@ export const recipeConversionDiscrepancyPctSchema = z.preprocess(
   z.coerce.number().finite().positive().default(15),
 );
 
+/** Relative frontend path for Google account-link redirects (default `/settings/security`). */
+export const googleLinkRedirectPathSchema = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z
+    .string()
+    .refine(
+      (value) =>
+        value.startsWith('/') &&
+        !value.startsWith('//') &&
+        !value.includes('\\') &&
+        !/[?#\s\u0000-\u001f\u007f]/.test(value),
+      'Expected a relative path starting with / (not protocol-relative or absolute)',
+    )
+    .default('/settings/security'),
+);
+
 const paddlePriceId = emptyToUndefined(z.string().regex(/^pri_[a-z0-9]{26}$/, 'Expected a Paddle price ID'));
 const paddlePriceKeys = [
   'PADDLE_SANDBOX_SOLO_PRICE_ID',
@@ -68,6 +84,7 @@ const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: emptyToUndefined(z.string()),
   GOOGLE_REDIRECT_URI: emptyToUndefined(z.string()),
   GOOGLE_OAUTH_FLOW_KEY: emptyToUndefined(z.string()),
+  GOOGLE_LINK_REDIRECT_PATH: googleLinkRedirectPathSchema,
   UPSTASH_REDIS_URL: z.string().min(1, 'UPSTASH_REDIS_URL is required'),
   AUTH_RATE_LIMIT_KEY_SECRET: emptyToUndefined(z.string().min(32)),
 

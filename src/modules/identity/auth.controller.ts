@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import { AuthService } from './auth.service.js';
+import { env } from '../../env.js';
 import type { HttpRequest } from '../../http/request-context.js';
 import { AppError, forbidden, unauthorized } from '../../lib/errors.js';
 import { SessionService, sessionMetadata } from './session.service.js';
@@ -93,7 +94,7 @@ export class AuthController {
         const context = contextSecret(request);
         let binding: GoogleAttemptBinding | undefined;
         if (session) {
-          page = '/profile';
+          page = env.GOOGLE_LINK_REDIRECT_PATH;
           binding = { purpose: 'link', session };
         } else if (context) {
           binding = { purpose: 'sign_in', contextSecret: context };
@@ -142,7 +143,7 @@ export class AuthController {
       const { session } = await this.current(request);
       const outcome = await this.google.completeLink({ purpose, session }, completionId);
       request.log.info({ event: 'google_link_completed', userId: session.userId }, 'Google link completed');
-      return { outcome, destination: '/profile' };
+      return { outcome, destination: env.GOOGLE_LINK_REDIRECT_PATH };
     }
     const { outcome, secret, session } = await this.google.completeSignIn(
       await this.googleSignInBinding(request), completionId, platformFromUserAgent(request.headers['user-agent']),
