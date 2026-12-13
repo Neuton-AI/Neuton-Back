@@ -817,6 +817,7 @@ function groupedHarness(options: Parameters<typeof harness>[0] = {}): Harness {
   for (let read = 0; read < 4; read++) h.db.prepend('select', 'mediaUploads', [upload]);
   const documentTable = isReceipt ? 'receipts' : 'recipes';
   h.db.prepend('select', documentTable, [{ id: documentId }]);
+  if (!isReceipt) h.db.push('select', documentTable, [{ id: documentId }]);
   const hold = { id, leaseToken: h.jobData.quotaLeaseToken, leaseUntil: new Date(Date.now() + 60_000) };
   h.db.prepend('select', 'documentUsage', [hold]).prepend('select', 'documentUsage', [hold]);
   h.db.prepend('update', 'documentUsage', [{ id }]);
@@ -841,6 +842,11 @@ test('runJob: routes supported media kinds to their handlers', async () => {
     data: { kind: 'recipe' },
     extractions: { recipe: { ...RECIPE, ingredients: [] } },
   });
+  const recipeExtractor = recipeRun.deps.extractRecipe;
+  recipeRun.deps.extractRecipe = (...args) => {
+    assert.equal(recipeRun.db.inTransaction, false, 'Gemini runs outside the save transaction');
+    return recipeExtractor(...args);
+  };
   await runJob(recipeRun.jobData, recipeRun.job, recipeRun.deps);
   assert.equal(recipeRun.db.callsTo('update', 'recipes').at(-1)?.inTransaction, true);
 

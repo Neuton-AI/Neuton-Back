@@ -229,7 +229,11 @@ export async function claimRecipe(
   await deps.db
     .update(recipes)
     .set({ status: 'processing', errorMessage: null, updatedAt: new Date() })
-    .where(eq(recipes.id, data.documentId));
+    .where(and(
+      eq(recipes.id, data.documentId),
+      eq(recipes.shopId, data.shopId),
+      inArray(recipes.status, ['pending', 'processing', 'failed']),
+    ));
 
   return existingRecipe;
 }
@@ -484,48 +488,74 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
   return { upload, documentId };
 }
 
+async function lockQueuedGroup(tx: DatabaseTransaction, data: MediaJobData) {
+  const group = await lockGroupedUpload(tx, data);
+  if (!group || !(await matchesUploadHold(tx, group.upload, data.quotaLeaseToken))) return;
+  if (!group.upload.queuedAt) throw badRequest('Document has not completed uploading');
+  validateSourceLimits(group.upload.sources);
+  return group;
+}
+
+export async function claimRecipeGroup(deps: WorkerDeps, data: MediaJobData) {
+  return deps.db.transaction(async (tx) => {
+    const group = await lockQueuedGroup(tx, data);
+    if (!group) return;
+    const current = { ...data, documentId: group.documentId, sources: group.upload.sources };
+    const recipe = await claimRecipe({ ...deps, db: tx as unknown as Database }, current);
+    return { current, recipe };
+  });
+}
+
+export function captureGroupSources(deps: WorkerDeps, current: ProcessingDocument) {
+  const sourceBytes = new Map<string, Uint8Array>();
+  const createPreview = deps.createSourcePreview;
+  return {
+    getObjectBytes: async (path: string) => {
+      const bytes = await deps.getObjectBytes(path);
+      sourceBytes.set(path, bytes);
+      return bytes;
+    },
+    previews: () => {
+      if (!createPreview) return current.sources;
+      return prepareSourcePreviews(current.sources, async (source) => {
+        const bytes = sourceBytes.get(source.storagePath);
+        if (!bytes) throw new Error('Source bytes unavailable');
+        return createPreview(source, bytes);
+      }, (source) => {
+        workerLogger.warn({
+          event: 'document_preview_failed', shopId: current.shopId, uploadId: current.uploadId,
+          sourceId: source.sourceId, contentType: source.contentType,
+        }, 'preview unavailable; original retained');
+      });
+    },
+  };
+}
+
 export async function processGroup(
   deps: WorkerDeps,
   data: MediaJobData,
   operation: (deps: WorkerDeps, data: ProcessingDocument) => Promise<void>,
+  prepared?: { current: ProcessingDocument; sources: ProcessingDocument['sources'] },
 ) {
   await deps.db.transaction(async (tx) => {
-    const group = await lockGroupedUpload(tx, data);
-    if (!group || !(await matchesUploadHold(tx, group.upload, data.quotaLeaseToken))) return;
+    const group = await lockQueuedGroup(tx, data);
+    if (!group) return;
     const { upload, documentId } = group;
-    if (!upload.queuedAt) throw badRequest('Document has not completed uploading');
-    validateSourceLimits(upload.sources);
-    const sourceBytes = new Map<string, Uint8Array>();
-    await operation(
-      {
-        ...deps,
-        db: tx as unknown as Database,
-        afterCommit: deps.afterCommit,
-        getObjectBytes: async (path) => {
-          const bytes = await deps.getObjectBytes(path);
-          sourceBytes.set(path, bytes);
-          return bytes;
-        },
-      },
-      { ...data, documentId, sources: upload.sources },
-    );
-    const createPreview = deps.createSourcePreview;
-    const sources = createPreview
-      ? await prepareSourcePreviews(
-          upload.sources,
-          async (source) => {
-            const bytes = sourceBytes.get(source.storagePath);
-            if (!bytes) throw new Error('Source bytes unavailable');
-            return createPreview(source, bytes);
-          },
-          (source) => {
-            workerLogger.warn({
-              event: 'document_preview_failed', shopId: data.shopId, uploadId: upload.id,
-              sourceId: source.sourceId, contentType: source.contentType,
-            }, 'preview unavailable; original retained');
-          },
-        )
-      : upload.sources;
+    const current = { ...data, documentId, sources: upload.sources };
+    const transactionDeps = { ...deps, db: tx as unknown as Database };
+    let sources;
+    if (prepared) {
+      if (prepared.current.documentId !== documentId ||
+          JSON.stringify(prepared.current.sources) !== JSON.stringify(upload.sources)) {
+        throw new Error('Recipe sources changed during processing');
+      }
+      await operation(transactionDeps, current);
+      sources = prepared.sources;
+    } else {
+      const captured = captureGroupSources(deps, current);
+      await operation({ ...transactionDeps, getObjectBytes: captured.getObjectBytes }, current);
+      sources = await captured.previews();
+    }
     const processedAt = new Date();
     await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
     await tx
