@@ -162,15 +162,16 @@ export const RECIPE_SCHEMA = `{
           "estimateAssumedPreparation": { "type": "string", "description": "Optional normalized English preparation assumed for estimatedEquivalents" },
           "estimatedEquivalents": {
             "type": "object",
-            "description": "Optional positive estimated equivalents for the entire ingredient line, keyed by g, ml, or each",
+            "description": "At least one positive whole-line equivalent in another base unit. Prefer printed equivalents, otherwise give the best estimate for the ingredient and its measured form. Omit inapplicable units.",
+            "minProperties": "1",
             "properties": {
-              "g": { "type": "number", "description": "Estimated total grams for the entire ingredient line" },
-              "ml": { "type": "number", "description": "Estimated total milliliters for the entire ingredient line" },
-              "each": { "type": "number", "description": "Estimated total count for the entire ingredient line" }
+              "g": { "type": "number", "description": "Total grams for a line measured by volume or by count" },
+              "ml": { "type": "number", "description": "Total milliliters for a line measured by weight or by count" },
+              "each": { "type": "number", "description": "Total pieces for a line measured by weight or volume, when the piece is identifiable" }
             }
           }
         },
-        "required": ["extractedName", "rawMaterialName", "quantity", "rawSrcUnit"]
+        "required": ["extractedName", "rawMaterialName", "quantity", "rawSrcUnit", "estimatedEquivalents"]
       }
     }
   },
@@ -188,13 +189,14 @@ For each ingredient we extract we need to clear it for search in supermaket apis
 the rawMaterialName is the raw material the item is made of without any additional words, no ambiguity no units no weigths or any additional information.
 for example: "Butter unsalted sweet" becomes "Butter", "Ribeye 15% fat seasoned" becomes "Ribeye", "chocolate chips 28% unsweetened or chopped chocolate" becomes "chocolate chips". 
 Keep extractedName and rawMaterialName in the recipe's original language for display and product search.
-Also provide optional normalized English conversion fields for each ingredient when identifiable:
+When the recipe gives a primary measurement and an alternative in parentheses, keep the primary quantity and rawSrcUnit (e.g., 1 cup). Put the alternative in estimatedEquivalents.
+Provide normalized English conversion fields for each identifiable ingredient:
 - canonicalIngredient: normalized English canonical ingredient name in snake_case, normalizing clear synonyms (e.g., plain flour / all-purpose flour -> all_purpose_flour) while keeping distinct ingredients separate (e.g., almond_flour, whole_wheat_flour).
 - preparation: normalized English form at the time of measurement (e.g., sifted for "1 cup sifted flour", standard for "1 cup flour, then sift", chopped for "1 cup chopped almonds", standard for "1 cup almonds, then chop", packed for "1 cup packed brown sugar", cooked for "1 cup cooked rice"). Use standard when no special preparation applies at measurement time.
 - pieceDescriptor: explicit normalized English size or portion descriptor for counted pieces (e.g., medium, large, clove, head), omitted or null when unspecified or not a counted piece.
-- estimatedEquivalents: positive estimated equivalents for the ENTIRE ingredient line keyed by g, ml, and/or each, using these exact volume ratios: 1 cup = ${VOLUME_UNIT_ML.cup} ml, 1 tbsp = ${VOLUME_UNIT_ML.tbsp} ml, 1 tsp = ${VOLUME_UNIT_ML.tsp} ml.
+- estimatedEquivalents: provide at least one positive numeric equivalent for the ENTIRE ingredient line. Copy a printed equivalent exactly (e.g., "1 cup (200 g) white sugar" gives {"g":200}). Otherwise use typical density for the ingredient in its measured form to estimate grams for a volume line or milliliters for a weight line. For counted ingredients, estimate the total grams or milliliters from a typical piece. Include each only for an identifiable piece when converting from weight or volume. Omit the source base unit and inapplicable units. Never return an empty object, null, or zero as a substitute for an estimate. Use these exact volume ratios: 1 cup = ${VOLUME_UNIT_ML.cup} ml, 1 tbsp = ${VOLUME_UNIT_ML.tbsp} ml, 1 tsp = ${VOLUME_UNIT_ML.tsp} ml.
 - estimateAssumedIngredient and estimateAssumedPreparation: the exact normalized English ingredient and preparation assumed for estimatedEquivalents.
-Use null for anything you cannot read or are uncertain about. Never invent values.
+Do not invent source measurements or other recipe details. The equivalents above are estimates unless printed in the recipe.
 `;
 
 const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
@@ -391,9 +393,10 @@ async function runStructured<T>(
       if (!text) throw new UnusableResponseError(model, 'returned no text');
       try {
         return normalize(parseJson(text), model);
-      } catch {
+      } catch (error) {
         // A successful HTTP response is not a successful extraction until its
         // structure and normalized values have crossed our local boundary.
+        if (error instanceof UnusableResponseError) throw error;
         throw new UnusableResponseError(model, 'returned invalid extraction JSON');
       }
     },
@@ -482,7 +485,13 @@ export async function extractRecipe(
   return runStructured(
     'recipe',
     documentParts(inlineData),
-    (value, modelVersion) => ({ ...parseRecipeExtraction(value), modelVersion }),
+    (value, modelVersion) => {
+      const recipe = parseRecipeExtraction(value);
+      if (recipe.ingredients.some((ingredient) => !ingredient.estimatedEquivalents)) {
+        throw new UnusableResponseError(modelVersion, 'returned a recipe ingredient without a positive equivalent');
+      }
+      return { ...recipe, modelVersion };
+    },
     context,
   );
 }

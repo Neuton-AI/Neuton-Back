@@ -10,7 +10,11 @@ import { getTableConfig } from 'drizzle-orm/pg-core';
 test('recipe extraction schema is valid JSON and preserves ordered steps and renamed fields', () => {
   const schema = JSON.parse(RECIPE_SCHEMA);
   assert.ok(schema.properties.steps);
-  assert.deepEqual(schema.properties.ingredients.items.required, ['extractedName', 'rawMaterialName', 'quantity', 'rawSrcUnit']);
+  const fields = schema.properties.ingredients.items.properties;
+  for (const field of ['extractedName', 'rawMaterialName', 'quantity', 'rawSrcUnit']) {
+    assert.ok(fields[field]);
+  }
+  assert.equal(fields.rawName, undefined);
   assert.equal(schema.properties.instructions, undefined);
   const recipe = parseRecipeExtraction({
     name: 'Bread', steps: [{ stepNumber: 1, instruction: 'Mix 1.5 kg flour.' }, { stepNumber: 2, instruction: '<b>Bake</b>' }],

@@ -54,7 +54,7 @@ test('EXTRACT_RECIPE_PROMPT embeds shared volume conversion ratios', () => {
   assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 tsp\\s*=\\s*${VOLUME_UNIT_ML.tsp}\\s*ml`));
 });
 
-test('RECIPE_SCHEMA declares optional conversion fields without expanding required fields', () => {
+test('RECIPE_SCHEMA requires at least one non-null numeric equivalent for each ingredient', () => {
   const schema = JSON.parse(RECIPE_SCHEMA) as {
     properties: {
       ingredients: {
@@ -72,13 +72,27 @@ test('RECIPE_SCHEMA declares optional conversion fields without expanding requir
     'rawMaterialName',
     'quantity',
     'rawSrcUnit',
+    'estimatedEquivalents',
   ]);
   assert.ok(ingredientItems.properties.canonicalIngredient);
   assert.ok(ingredientItems.properties.preparation);
   assert.ok(ingredientItems.properties.pieceDescriptor);
   assert.ok(ingredientItems.properties.estimateAssumedIngredient);
   assert.ok(ingredientItems.properties.estimateAssumedPreparation);
-  assert.ok(ingredientItems.properties.estimatedEquivalents);
+  const equivalents = ingredientItems.properties.estimatedEquivalents as {
+    type: string;
+    nullable?: boolean;
+    minProperties: string;
+    properties: Record<string, { type: string; nullable?: boolean }>;
+  };
+  assert.equal(equivalents.type, 'object');
+  assert.notEqual(equivalents.nullable, true);
+  assert.equal(equivalents.minProperties, '1');
+  assert.deepEqual(Object.keys(equivalents.properties), ['g', 'ml', 'each']);
+  for (const unit of Object.keys(equivalents.properties)) {
+    assert.equal(equivalents.properties[unit]?.type, 'number');
+    assert.notEqual(equivalents.properties[unit]?.nullable, true);
+  }
 });
 
 test('parseRecipeExtraction sanitizes optional conversion fields and preserves local names', () => {
@@ -98,7 +112,7 @@ test('parseRecipeExtraction sanitizes optional conversion fields and preserves l
         estimatedEquivalents: {
           g: '240',
           ml: 473.176,
-          each: 0,
+          each: null,
           kg: 0.24,
         },
       },
@@ -244,4 +258,36 @@ test('extractRecipe surfaces the fallback winning modelVersion after a primary f
   assert.equal(recipe?.modelVersion, 'gemini-fallback-test');
   assert.equal(recipe?.name, 'Fallback Bread');
   assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { g: 110, each: 1 });
+});
+
+const oilIngredient = {
+  extractedName: '90 g olive oil',
+  rawMaterialName: 'olive oil',
+  quantity: 90,
+  rawSrcUnit: 'g',
+};
+
+for (const invalid of [undefined, null, {}, { g: null, ml: null, each: null }, { ml: 0 }]) {
+  test(`extractRecipe falls back when an ingredient lacks a usable estimate (${JSON.stringify(invalid)})`, async (t) => {
+    const calls = mockGeminiResponses(t, [
+      { ingredients: [{ ...oilIngredient, estimatedEquivalents: invalid }] },
+      { ingredients: [{ ...oilIngredient, estimatedEquivalents: { ml: 100 } }] },
+    ]);
+
+    const recipe = await extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' });
+
+    assert.equal(calls(), 2);
+    assert.equal(recipe?.modelVersion, 'gemini-fallback-test');
+    assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { ml: 100 });
+  });
+}
+
+test('extractRecipe rejects when all models leave a line without an estimate', async (t) => {
+  const calls = mockGeminiResponses(t, [
+    { ingredients: [oilIngredient] },
+    { ingredients: [{ ...oilIngredient, estimatedEquivalents: { ml: null } }] },
+  ]);
+
+  await assert.rejects(extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' }));
+  assert.equal(calls(), 2);
 });
