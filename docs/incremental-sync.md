@@ -12,4 +12,6 @@ The shop SSE stream sends reconcile hints on reconnect and after committed docum
 
 Set `DATABASE_URL` for API and worker queries and set `DIRECT_DATABASE_URL` to a direct connection to the same database for migrations, Drizzle, and PostgreSQL `LISTEN`. For Neon, turn connection pooling off when copying the direct URL. Run `npm run db:migrate` from the backend directory to initialize an empty database. The runner skips an applied baseline with the same checksum and fails on a mismatch. [Example database settings](../.env.database.example)
 
+A database that predates `0000_baseline.sql` needs a separate schema upgrade before it can use the baseline migration chain. The runner stops if the baseline entry is missing and the public schema or migration ledger already contains application state.
+
 Versioned mutations to existing documents require `X-Sync-Id`, `X-Sync-Version`, and `X-Sync-Base-Version` headers; versioned creation omits `X-Sync-Base-Version`, and reviewed `POST /api/v1/orders` executes directly.
