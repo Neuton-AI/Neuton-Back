@@ -3,9 +3,17 @@ import { type PriceResult } from "./product-search.js"
 
 export type BaseUnits = keyof typeof CONVERSION
 
+export const VOLUME_UNIT_ML = {
+    ml: 1,
+    l: 1000,
+    tsp: 4.92892,
+    tbsp: 14.7868,
+    cup: 236.588,
+} as const;
+
 const CONVERSION = {
     g: { mg: 0.001, g: 1, kg: 1000, oz: 28.3495, lb: 453.592 },
-    ml: { ml: 1, l: 1000, tsp: 4.92892, tbsp: 14.7868, cup: 236.588 },
+    ml: VOLUME_UNIT_ML,
     each: { each: 1, dozen: 12 },
 }
 
@@ -21,6 +29,7 @@ const HEBREW_VOLUME_REGEX = {
     l: /(?:^|\s)(?:ליטר(?:ים)?|ל),?(?!\p{L})/u,
     tsp: /(?:^|\s)(?:כפית|כפיות),?(?!\p{L})/u,
     tbsp: /(?:^|\s)(?:כף|כפות),?(?!\p{L})/u,
+    cup: /(?:^|\s)(?:כוס|כוסות),?(?!\p{L})/u,
 }
 
 const HEBREW_EACH_REGEX = {

@@ -60,11 +60,15 @@ test('exhausted structurally invalid model responses reject the extraction', asy
 });
 
 test('recipe preserves tolerant scalar normalization and optional collections', async (t) => {
-  provider(t, [{ name: '<b>Bread</b>', prepTimeMinutes: '30', ingredients: [{ quantity: '2' }] }, {}]);
+  provider(t, [
+    { name: '<b>Bread</b>', prepTimeMinutes: '30', ingredients: [{ quantity: '2', estimatedEquivalents: { g: '200' } }] },
+    {},
+  ]);
   const recipe = await extractRecipe(document);
   assert.equal(recipe?.name, 'Bread');
   assert.equal(recipe?.prepTimeMinutes, 30);
   assert.equal(recipe?.ingredients[0]?.extractedName, 'Unknown ingredient');
+  assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { g: 200 });
   assert.deepEqual(recipe?.steps, []);
   assert.deepEqual((await extractRecipe(document))?.ingredients, []);
 });

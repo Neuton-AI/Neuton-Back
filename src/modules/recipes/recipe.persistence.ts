@@ -12,17 +12,72 @@ import type { CreateRecipeInput, RecipeDto, RecipeQuery, RecipeSourceDto, Recipe
 import type { prepareManualProduct } from '../../lib/manualProduct.js';
 import type { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
 import { saveScrapyPrice } from '../../lib/recipePriceFallback.js';
+import { resolveEditedIngredients, type SavedRecipeIngredientConversion } from '../../lib/recipeEdits.js';
 import { assertRecipeCapacity } from '../billing/quota.persistence.js';
 export const RECIPE_DATABASE = Symbol('RECIPE_DATABASE');
 
-function ingredientValues(shopId: string, recipeId: string, ingredients: readonly PreparedRecipeIngredient[]) {
-  return ingredients.map(ingredient => ({
-    shopId, recipeId, inventoryItemId: ingredient.inventoryItemId ?? null,
-    generalPriceId: ingredient.generalPriceId ?? null, extractedName: ingredient.extractedName,
-    rawMaterialName: ingredient.rawMaterialName,
-    quantity: quantity(ingredient.quantity), rawSrcUnit: ingredient.rawSrcUnit,
-    baseUnit: ingredient.baseUnit ?? null, baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
-  }));
+function ingredientValues(
+  shopId: string,
+  recipeId: string,
+  ingredients: readonly (Omit<PreparedRecipeIngredient, 'baseUnitAmount'> & {
+    baseUnitAmount?: number | string | null;
+  })[],
+) {
+  return ingredients.map((ingredient) => {
+    const row: typeof recipeIngredients.$inferInsert = {
+      shopId,
+      recipeId,
+      inventoryItemId: ingredient.inventoryItemId ?? null,
+      generalPriceId: ingredient.generalPriceId ?? null,
+      extractedName: ingredient.extractedName,
+      rawMaterialName: ingredient.rawMaterialName,
+      quantity: quantity(ingredient.quantity),
+      rawSrcUnit: ingredient.rawSrcUnit,
+      baseUnit: ingredient.baseUnit ?? null,
+      baseUnitAmount: typeof ingredient.baseUnitAmount === 'string'
+        ? ingredient.baseUnitAmount
+        : (ingredient.baseUnitAmount?.toFixed(3) ?? null),
+    };
+    if (ingredient.conversionFactorId != null) {
+      row.conversionFactorId = ingredient.conversionFactorId;
+    }
+    if (ingredient.conversionSource != null) {
+      row.conversionSource = ingredient.conversionSource;
+    }
+    if (ingredient.conversionMode != null) {
+      row.conversionMode = ingredient.conversionMode;
+    }
+    if (ingredient.appliedConversionFactor != null) {
+      row.appliedConversionFactor = ingredient.appliedConversionFactor;
+    }
+    return row;
+  });
+}
+
+async function readLockedRecipeIngredients(
+  tx: ReadDatabase,
+  shopId: string,
+  recipeId: string,
+): Promise<SavedRecipeIngredientConversion[]> {
+  return tx
+    .select({
+      inventoryItemId: recipeIngredients.inventoryItemId,
+      generalPriceId: recipeIngredients.generalPriceId,
+      extractedName: recipeIngredients.extractedName,
+      rawMaterialName: recipeIngredients.rawMaterialName,
+      quantity: recipeIngredients.quantity,
+      rawSrcUnit: recipeIngredients.rawSrcUnit,
+      baseUnit: recipeIngredients.baseUnit,
+      baseUnitAmount: recipeIngredients.baseUnitAmount,
+      conversionFactorId: recipeIngredients.conversionFactorId,
+      conversionSource: recipeIngredients.conversionSource,
+      conversionMode: recipeIngredients.conversionMode,
+      appliedConversionFactor: recipeIngredients.appliedConversionFactor,
+    })
+    .from(recipeIngredients)
+    .where(and(eq(recipeIngredients.recipeId, recipeId), eq(recipeIngredients.shopId, shopId)))
+    .orderBy(asc(recipeIngredients.id))
+    .for('update');
 }
 
 function mapRecipe(recipe: Recipe): RecipeDto {
@@ -84,18 +139,20 @@ export class RecipePersistence {
         .for('update').limit(1);
       if (!existing[0]) throw notFound('Recipe not found');
 
-      await assertCatalogLinks(tx, shopId, { categoryId: input.categoryId, ingredients });
+      const linkUnits = await assertCatalogLinks(tx, shopId, { categoryId: input.categoryId, ingredients });
 
       const rows = await tx.update(recipes).set(patch)
         .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId))).returning();
       if (!rows[0]) throw notFound('Recipe not found');
 
       if (ingredients !== undefined) {
+        const savedIngredients = await readLockedRecipeIngredients(tx, shopId, id);
+        const resolvedIngredients = resolveEditedIngredients(ingredients, savedIngredients, linkUnits);
         await tx
           .delete(recipeIngredients)
           .where(and(eq(recipeIngredients.recipeId, id), eq(recipeIngredients.shopId, shopId)));
-        if (ingredients.length) {
-          await tx.insert(recipeIngredients).values(ingredientValues(shopId, id, ingredients));
+        if (resolvedIngredients.length) {
+          await tx.insert(recipeIngredients).values(ingredientValues(shopId, id, resolvedIngredients));
         }
       }
       return rows[0];
@@ -126,7 +183,7 @@ export class RecipePersistence {
       if (existing.hasUpload && existing.status !== 'unverified') {
         throw conflict('Recipe must finish extraction before verification');
       }
-      await assertCatalogLinks(tx, shopId, input);
+      const linkUnits = await assertCatalogLinks(tx, shopId, input);
 
       const patch: Partial<typeof recipes.$inferInsert> = {
         status: 'verified',
@@ -142,9 +199,11 @@ export class RecipePersistence {
       if (!updated[0]) throw notFound('Recipe not found');
 
       if (input.ingredients) {
+        const savedIngredients = await readLockedRecipeIngredients(tx, shopId, id);
+        const resolvedIngredients = resolveEditedIngredients(input.ingredients, savedIngredients, linkUnits);
         await tx.delete(recipeIngredients).where(and(eq(recipeIngredients.recipeId, id), eq(recipeIngredients.shopId, shopId)));
-        if (input.ingredients.length) {
-          await tx.insert(recipeIngredients).values(ingredientValues(shopId, id, input.ingredients));
+        if (resolvedIngredients.length) {
+          await tx.insert(recipeIngredients).values(ingredientValues(shopId, id, resolvedIngredients));
         }
       }
 
@@ -247,6 +306,9 @@ export async function readRecipeCostIngredients(
       quantity: recipeIngredients.quantity,
       retrievedName: sql<string | null>`coalesce(${inventoryItems.name}, ${generalPrices.rawName})`,
       currentQuantity: inventoryItems.currentQuantity,
+      inventoryUnit: inventoryItems.unit,
+      inventoryBaseUnit: inventoryItems.baseUnit,
+      inventoryBaseUnitAmount: inventoryItems.baseUnitAmount,
       averageUnitCost: recipeIngredientUnitCost,
     })
     .from(recipeIngredients)

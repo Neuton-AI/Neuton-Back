@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { RecipeExtraction } from '../src/lib/gemini.js';
 import { convertRecipeToBaseUnits } from '../src/lib/recipeConversion.js';
-import { convertSrcAmountToBase, getBaseAndCurrentUnit, setUnitsData } from '../src/lib/supermarket/conversion.js';
+import { convertSrcAmountToBase, getBaseAndCurrentUnit, setUnitsData, VOLUME_UNIT_ML } from '../src/lib/supermarket/conversion.js';
 import type { ExtractedLineItem } from '../src/lib/gemini.js';
 import { priceResult } from './support/priceResult.js';
 
@@ -26,6 +26,7 @@ const fixtures: [string, number, string, number][] = [
   ['tsp', 1, 'ml', 4.92892], ['teaspoons', 2, 'ml', 9.85784],
   ['כף', 1, 'ml', 14.7868], ['כפות', 2, 'ml', 29.5736],
   ['כפית', 1, 'ml', 4.92892], ['כפיות', 2, 'ml', 9.85784],
+  ['כוס', 1, 'ml', 236.588], ['כוס', 0.5, 'ml', 118.294], ['כוסות', 2, 'ml', 473.176],
   ['oz', 1, 'g', 28.3495], ['ounces', 2, 'g', 56.699],
   ['lb', 1, 'g', 453.592], ['pounds', 2, 'g', 907.184],
   ['piece', 2, 'each', 2], ['pcs', 2, 'each', 2], ['יחידות', 2, 'each', 2],
@@ -50,6 +51,7 @@ test('missing, invalid, package, compound and unsupported inputs remain unresolv
     [null, 'kg'], [0, 'kg'], [-1, 'kg'], [NaN, 'kg'], [Infinity, 'kg'], [Number.MAX_VALUE, 'kg'],
     [1, null], [1, ''], [1, 'pinch'], [1, 'bag'], [1, 'מארז'],
     [1, 'kg/ml'], [1, 'kg-ml'], [1, 'מארז,'], [1, 'kg or l'], [1, 'heaped tbsp'], [1, '2 cups'], [1, 'cupboard'],
+    [1, 'כוסברה'], [1, '2 כוסות'], [1, 'כוס גדושה'],
   ];
   for (const [quantity, unit] of inputs) {
     const input = recipe(quantity, unit);
@@ -73,4 +75,10 @@ test('receipt package conversion still uses package amount, recipe uses its own 
   assert.equal(receipt.baseUnit, 'g');
   assert.equal(receipt.baseUnitAmount, 2000);
   assert.equal(convertRecipeToBaseUnits(recipe(0.2, 'kg')).ingredients[0]!.baseUnitAmount, 200);
+});
+
+test('exported volume unit ratios match exact server conversion constants', () => {
+  assert.equal(VOLUME_UNIT_ML.cup, 236.588);
+  assert.equal(VOLUME_UNIT_ML.tbsp, 14.7868);
+  assert.equal(VOLUME_UNIT_ML.tsp, 4.92892);
 });

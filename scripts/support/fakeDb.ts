@@ -173,6 +173,10 @@ export class FakeDb {
   private readonly failures = new Map<string, Error>();
   private depth = 0;
 
+  get inTransaction(): boolean {
+    return this.depth > 0;
+  }
+
   constructor(responses: FakeResponses = {}) {
     for (const [key, rows] of Object.entries(responses)) {
       this.queues.set(key, [...rows]);

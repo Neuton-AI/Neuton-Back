@@ -13,7 +13,14 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-import { INVENTORY_UNITS, RECIPE_STATUSES } from './enums.js';
+import {
+  INGREDIENT_CONVERSION_SOURCES,
+  INGREDIENT_CONVERSION_STATUSES,
+  INGREDIENT_CONVERSION_UNITS,
+  INVENTORY_UNITS,
+  RECIPE_CONVERSION_MODES,
+  RECIPE_STATUSES,
+} from './enums.js';
 import { shops } from './identity.js';
 
 export const categories = pgTable('categories', {
@@ -109,6 +116,90 @@ export const generalPrices = pgTable('general_prices', {
   skuIdx: index('general_prices_sku_idx').on(t.sku),
 }));
 
+/** Country-scoped shared ingredient conversion factors (no tenant RLS or shop data). */
+export const ingredientConversions = pgTable('ingredient_conversions', {
+  id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+  countryCode: varchar('country_code', { length: 2 }).notNull(),
+  canonicalIngredient: text('canonical_ingredient').notNull(),
+  preparation: text('preparation').notNull(),
+  fromUnit: text('from_unit', { enum: INGREDIENT_CONVERSION_UNITS }).notNull(),
+  toUnit: text('to_unit', { enum: INGREDIENT_CONVERSION_UNITS }).notNull(),
+  measurementConvention: text('measurement_convention').notNull(),
+  factor: numeric('factor', { precision: 24, scale: 12 }).notNull(),
+  source: text('source', { enum: INGREDIENT_CONVERSION_SOURCES }).notNull(),
+  modelVersion: text('model_version'),
+  status: text('status', { enum: INGREDIENT_CONVERSION_STATUSES }).notNull().default('active'),
+  confirmationCount: integer('confirmation_count').notNull().default(0),
+  discrepancyCount: integer('discrepancy_count').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  activeKeyUnique: uniqueIndex('ingredient_conversions_active_key_unique')
+    .on(
+      t.countryCode,
+      t.canonicalIngredient,
+      t.preparation,
+      t.fromUnit,
+      t.toUnit,
+      t.measurementConvention,
+    )
+    .where(sql`${t.status} = 'active'`),
+  canonicalCountryCode: check(
+    'ingredient_conversions_country_code_canonical',
+    sql`${t.countryCode} ~ '^[A-Z]{2}$'`,
+  ),
+  identityNonEmpty: check(
+    'ingredient_conversions_identity_non_empty',
+    sql`length(btrim(${t.canonicalIngredient})) > 0 AND length(btrim(${t.preparation})) > 0 AND length(btrim(${t.measurementConvention})) > 0 AND length(btrim(${t.source})) > 0`,
+  ),
+  unitsCheck: check(
+    'ingredient_conversions_units_check',
+    sql`${t.fromUnit} IN ('g', 'ml', 'each') AND ${t.toUnit} IN ('g', 'ml', 'each') AND ${t.fromUnit} <> ${t.toUnit}`,
+  ),
+  factorPositive: check(
+    'ingredient_conversions_factor_positive',
+    sql`${t.factor} > 0 AND ${t.factor} <> 'NaN'::numeric AND ${t.factor} <> 'Infinity'::numeric`,
+  ),
+  statusCheck: check(
+    'ingredient_conversions_status_check',
+    sql`${t.status} IN ('active', 'invalidated')`,
+  ),
+  countsNonNegative: check(
+    'ingredient_conversions_counts_non_negative',
+    sql`${t.confirmationCount} >= 0 AND ${t.discrepancyCount} >= 0`,
+  ),
+}));
+
+/** Country-scoped passive discrepancy history for shared conversion factors (no tenant RLS or shop data). */
+export const ingredientConversionDiscrepancies = pgTable('ingredient_conversion_discrepancies', {
+  id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+  factorId: uuid('factor_id')
+    .notNull()
+    .references(() => ingredientConversions.id, { onDelete: 'cascade' }),
+  cachedFactor: numeric('cached_factor', { precision: 24, scale: 12 }).notNull(),
+  freshFactor: numeric('fresh_factor', { precision: 24, scale: 12 }).notNull(),
+  fromUnit: text('from_unit', { enum: INGREDIENT_CONVERSION_UNITS }).notNull(),
+  toUnit: text('to_unit', { enum: INGREDIENT_CONVERSION_UNITS }).notNull(),
+  differencePct: numeric('difference_pct', { precision: 18, scale: 4 }).notNull(),
+  tolerancePct: numeric('tolerance_pct', { precision: 10, scale: 4 }).notNull(),
+  freshModelVersion: text('fresh_model_version'),
+  observedAt: timestamp('observed_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  factorIdx: index('ingredient_conversion_discrepancies_factor_id_idx').on(t.factorId),
+  factorsPositive: check(
+    'ingredient_conversion_discrepancies_factors_positive',
+    sql`${t.cachedFactor} > 0 AND ${t.cachedFactor} <> 'NaN'::numeric AND ${t.cachedFactor} <> 'Infinity'::numeric AND ${t.freshFactor} > 0 AND ${t.freshFactor} <> 'NaN'::numeric AND ${t.freshFactor} <> 'Infinity'::numeric`,
+  ),
+  unitsCheck: check(
+    'ingredient_conversion_discrepancies_units_check',
+    sql`${t.fromUnit} IN ('g', 'ml', 'each') AND ${t.toUnit} IN ('g', 'ml', 'each') AND ${t.fromUnit} <> ${t.toUnit}`,
+  ),
+  percentagesValid: check(
+    'ingredient_conversion_discrepancies_percentages_valid',
+    sql`${t.differencePct} >= 0 AND ${t.differencePct} <> 'NaN'::numeric AND ${t.differencePct} <> 'Infinity'::numeric AND ${t.tolerancePct} > 0 AND ${t.tolerancePct} <> 'NaN'::numeric AND ${t.tolerancePct} <> 'Infinity'::numeric`,
+  ),
+}));
+
 export const recipeIngredients = pgTable('recipe_ingredients', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   shopId: uuid('shop_id')
@@ -129,6 +220,12 @@ export const recipeIngredients = pgTable('recipe_ingredients', {
   rawSrcUnit: text('raw_src_unit').notNull(),
   baseUnit: text('base_unit'),
   baseUnitAmount: numeric('base_unit_amount', { precision: 24, scale: 3 }),
+  conversionFactorId: uuid('conversion_factor_id').references(() => ingredientConversions.id, {
+    onDelete: 'set null',
+  }),
+  conversionSource: text('conversion_source', { enum: INGREDIENT_CONVERSION_SOURCES }),
+  conversionMode: text('conversion_mode', { enum: RECIPE_CONVERSION_MODES }),
+  appliedConversionFactor: numeric('applied_conversion_factor', { precision: 24, scale: 12 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   // A recipe can use the same material in several steps or different units.
@@ -139,6 +236,14 @@ export const recipeIngredients = pgTable('recipe_ingredients', {
     'recipe_ingredients_price_link_check',
     sql`num_nonnulls(${t.inventoryItemId}, ${t.generalPriceId}) <= 1`,
   ),
+  conversionModeCheck: check(
+    'recipe_ingredients_conversion_mode_check',
+    sql`${t.conversionMode} IS NULL OR ${t.conversionMode} IN ('fresh_estimate', 'cache_hit')`,
+  ),
+  appliedConversionFactorPositive: check(
+    'recipe_ingredients_applied_conversion_factor_positive',
+    sql`${t.appliedConversionFactor} IS NULL OR (${t.appliedConversionFactor} > 0 AND ${t.appliedConversionFactor} <> 'NaN'::numeric AND ${t.appliedConversionFactor} <> 'Infinity'::numeric)`,
+  ),
 })).enableRLS();
 
 export type Category = typeof categories.$inferSelect;
@@ -146,6 +251,10 @@ export type InventoryItem = typeof inventoryItems.$inferSelect;
 export type NewInventoryItem = typeof inventoryItems.$inferInsert;
 export type GeneralPrice = typeof generalPrices.$inferSelect;
 export type NewGeneralPrice = typeof generalPrices.$inferInsert;
+export type IngredientConversion = typeof ingredientConversions.$inferSelect;
+export type NewIngredientConversion = typeof ingredientConversions.$inferInsert;
+export type IngredientConversionDiscrepancy = typeof ingredientConversionDiscrepancies.$inferSelect;
+export type NewIngredientConversionDiscrepancy = typeof ingredientConversionDiscrepancies.$inferInsert;
 export type Recipe = typeof recipes.$inferSelect;
 export type NewRecipe = typeof recipes.$inferInsert;
 export type RecipeIngredient = typeof recipeIngredients.$inferSelect;

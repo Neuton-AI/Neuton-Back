@@ -11,9 +11,99 @@ import type { Database } from '../src/db/client.js';
 import { buildNestOrdersApp, actorFor, SHOP_ID } from './support/nestOrdersApp.js';
 import request from 'supertest';
 import { OrdersService } from '../src/modules/orders/orders.service.js';
+import { OrdersPersistence } from '../src/modules/orders/orders.persistence.js';
 import { buildSyncApplication } from './support/syncApp.js';
 const databaseUrl = testDatabaseUrl;
 const ORDER_ID = '44444444-4444-4444-4444-444444444444';
+
+test('delivery consumes two batches of converted flour exactly once', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
+  const connection = postgres(databaseUrl!);
+  const database = drizzle(connection, { schema });
+  const shopId = randomUUID();
+  const userId = randomUUID();
+  const recipeId = randomUUID();
+  const orderId = randomUUID();
+  const saltSku = randomUUID();
+  const shop = { ...actorFor().shop, id: shopId, slug: shopId };
+  const owner = await buildSyncApplication(database, shop, userId);
+  const headers = { cookie: '__Host-neuton-session=test-session', 'x-shop-id': shopId };
+  try {
+    await database.insert(users).values({ id: userId, email: `${userId}@example.test` });
+    await database.insert(shops).values(shop);
+    await database.insert(schema.recipes).values({ id: recipeId, shopId, name: 'Bread', status: 'verified', yieldQuantity: '3' });
+    const [flour] = await database.insert(schema.inventoryItems).values({
+      shopId, name: 'Flour', rawMaterialName: 'Flour', unit: 'g', baseUnit: 'g', currentQuantity: '200',
+      baseUnitAmount: '200', baseUnitCost: '0.01', baseUnitAverageCost: '0.01',
+    }).returning();
+    const [salt] = await database.insert(schema.generalPrices).values({
+      countryCode: shop.countryCode, sku: saltSku, rawName: 'Salt', rawMaterialName: 'Salt',
+      baseUnit: 'g', baseUnitAmount: '500', baseUnitCost: '0.01',
+    }).returning();
+    assert.ok(flour && salt);
+    await database.insert(schema.recipeIngredients).values([
+      { shopId, recipeId, inventoryItemId: flour.id, extractedName: 'Flour', rawMaterialName: 'Flour',
+        quantity: '2', rawSrcUnit: 'cups', baseUnit: 'g', baseUnitAmount: '240', conversionMode: 'cache_hit' },
+      { shopId, recipeId, generalPriceId: salt.id, extractedName: 'Salt', rawMaterialName: 'Salt',
+        quantity: '10', rawSrcUnit: 'g', baseUnit: 'g', baseUnitAmount: '10' },
+    ]);
+    await database.insert(orders).values({ id: orderId, shopId, orderNumber: 1, profitSnapshot: '5.00' });
+    await database.insert(schema.orderItems).values({
+      shopId, orderId, recipeId, recipeName: 'Bread', quantity: '6', costComplete: true, unitCost: '1.00', unitPrice: '2.00',
+    });
+
+    const recipeCosting = async () => {
+      const response = await owner.inject({ method: 'GET', url: `/api/v1/recipes/${recipeId}`, headers });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().recipe.costing;
+    };
+    const inventoryQuantity = async () => {
+      const [row] = await database.select().from(schema.inventoryItems).where(eq(schema.inventoryItems.id, flour.id));
+      return row?.currentQuantity;
+    };
+    assert.equal((await recipeCosting()).inStock, false);
+    await database.update(schema.inventoryItems).set({ currentQuantity: '500', baseUnitAmount: '500' })
+      .where(eq(schema.inventoryItems.id, flour.id));
+    assert.equal((await recipeCosting()).inStock, true);
+    await assert.rejects(database.transaction(async tx => {
+      await new OrdersPersistence(tx).verify(shopId, orderId);
+      const [pending] = await tx.select().from(schema.inventoryItems).where(eq(schema.inventoryItems.id, flour.id));
+      assert.equal(pending?.currentQuantity, '20.000');
+      tx.rollback();
+    }), /Rollback/);
+    assert.equal(await inventoryQuantity(), '500.000');
+    const [before] = await database.select().from(orders).where(eq(orders.id, orderId));
+    assert.equal(before?.status, 'processing');
+
+    const [document] = await database.execute(sql`SELECT updated_at FROM document_versions WHERE id = ${orderId}`);
+    const base = Number(document?.updated_at);
+    const command = {
+      method: 'POST' as const, url: `/api/v1/orders/${orderId}/verify`,
+      headers: { ...headers, 'x-sync-id': randomUUID(), 'x-sync-version': String(base + 100), 'x-sync-base-version': String(base) },
+    };
+    const delivered = await owner.inject(command);
+    assert.equal(delivered.statusCode, 200, delivered.body);
+    assert.equal(delivered.json().order.status, 'delivered');
+    assert.equal(await inventoryQuantity(), '20.000');
+    assert.deepEqual((await owner.inject(command)).json(), delivered.json());
+    assert.equal(await inventoryQuantity(), '20.000');
+    const [after] = await database.select().from(orders).where(eq(orders.id, orderId));
+    assert.deepEqual(after, { ...before, status: 'delivered' });
+    const costing = await recipeCosting();
+    const saved = costing.ingredients.find((line: { inventoryItemId: string | null }) => line.inventoryItemId === flour.id);
+    assert.equal(saved.quantity, 2);
+    assert.equal(saved.rawSrcUnit, 'cups');
+    assert.equal(saved.baseUnitAmount, '240.000');
+    assert.equal(costing.inStock, false);
+  } finally {
+    await owner.close();
+    await database.delete(shops).where(eq(shops.id, shopId));
+    await database.delete(schema.generalPrices).where(eq(schema.generalPrices.sku, saltSku));
+    await database.delete(users).where(eq(users.id, userId));
+    await connection.end();
+  }
+});
 
 test('Member can create and edit an order while fulfillment requires a separate grant', {
   skip: skipWithoutDisposableDatabase,
@@ -206,7 +296,7 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
       const resume = deferred();
       app.use({ db: {
           select: (...args: Parameters<typeof database.select>) => pauseAfterSelect(database.select(...args), selected, resume),
-          update: database.update.bind(database),
+          transaction: database.transaction.bind(database),
         } as unknown as Database });
       const result = service.verify(actor, ORDER_ID);
       await Promise.race([

@@ -59,7 +59,7 @@ test('order verification cannot overwrite a concurrent cancellation, verificatio
       const persistence = new OrdersPersistence({
         select: (...args: Parameters<typeof database.select>) =>
           pauseAfterSelect(database.select(...args), selected, resume),
-        update: database.update.bind(database),
+        transaction: database.transaction.bind(database),
       } as unknown as Database);
       const service = new OrdersService(persistence, new OrdersAudit());
 

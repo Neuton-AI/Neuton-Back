@@ -5,7 +5,7 @@ import type { LogContext } from './logger/types.js';
 import { isPermanentError, isUnknownModelError } from './jobErrors.js';
 import { stripHtml } from './safeText.js';
 import type { MediaKind } from '../db/schema/enums.js';
-import type { BaseUnits } from './supermarket/conversion.js';
+import { VOLUME_UNIT_ML, type BaseUnits } from './supermarket/conversion.js';
 
 /**
  * Creates an AbortController that fires after the configured Gemini request timeout.
@@ -63,6 +63,12 @@ export interface ReceiptExtraction {
   items: ExtractedLineItem[];
 }
 
+export interface RecipeEstimatedEquivalents {
+  g?: number;
+  ml?: number;
+  each?: number;
+}
+
 export interface RecipeIngredient {
   extractedName: string;
   rawMaterialName: string;
@@ -70,6 +76,12 @@ export interface RecipeIngredient {
   rawSrcUnit: string | null;
   baseUnit: string | null;
   baseUnitAmount: number | null;
+  canonicalIngredient?: string | null;
+  preparation?: string | null;
+  pieceDescriptor?: string | null;
+  estimateAssumedIngredient?: string | null;
+  estimateAssumedPreparation?: string | null;
+  estimatedEquivalents?: RecipeEstimatedEquivalents | null;
 }
 
 export interface RecipeExtraction {
@@ -81,6 +93,7 @@ export interface RecipeExtraction {
   allergens: string[];
   steps: { stepNumber: number; instruction: string }[];
   ingredients: RecipeIngredient[];
+  modelVersion?: string | null;
 }
 
 const RECEIPT_SCHEMA = `{
@@ -141,9 +154,24 @@ export const RECIPE_SCHEMA = `{
           "extractedName": { "type": "string", "description": "The name of the ingredient as it appears on the recipe" },
           "rawMaterialName": { "type": "string", "description": "The name of the raw material the ingredient is made of" },
           "quantity": { "type": "number" },
-          "rawSrcUnit": { "type": "string", "description": "The unit of measure of the ingredient(g, kg, lb, oz, piece, etc)" }
+          "rawSrcUnit": { "type": "string", "description": "The unit of measure of the ingredient(g, kg, lb, oz, piece, etc)" },
+          "canonicalIngredient": { "type": "string", "description": "Optional normalized English canonical ingredient identity (e.g. all_purpose_flour, almond_flour, yellow_onion)" },
+          "preparation": { "type": "string", "description": "Optional normalized English form at time of measurement (e.g. standard, sifted, packed, chopped, cooked)" },
+          "pieceDescriptor": { "type": "string", "description": "Optional normalized English piece or portion descriptor for counted items (e.g. medium, large, clove, head)" },
+          "estimateAssumedIngredient": { "type": "string", "description": "Optional normalized English canonical ingredient identity assumed for estimatedEquivalents" },
+          "estimateAssumedPreparation": { "type": "string", "description": "Optional normalized English preparation assumed for estimatedEquivalents" },
+          "estimatedEquivalents": {
+            "type": "object",
+            "description": "At least one positive whole-line equivalent in another base unit. Prefer printed equivalents, otherwise give the best estimate for the ingredient and its measured form. Omit inapplicable units.",
+            "minProperties": "1",
+            "properties": {
+              "g": { "type": "number", "description": "Total grams for a line measured by volume or by count" },
+              "ml": { "type": "number", "description": "Total milliliters for a line measured by weight or by count" },
+              "each": { "type": "number", "description": "Total pieces for a line measured by weight or volume, when the piece is identifiable" }
+            }
+          }
         },
-        "required": ["extractedName", "rawMaterialName", "quantity", "rawSrcUnit"]
+        "required": ["extractedName", "rawMaterialName", "quantity", "rawSrcUnit", "estimatedEquivalents"]
       }
     }
   },
@@ -156,11 +184,19 @@ the rawMaterialName is the raw material the item is made of without any addition
 for example: "Butter unsalted sweet" becomes "Butter", "Ribeye 15% fat seasoned" becomes "Ribeye". 
 Use null for anything you cannot read. Never invent values.`;
 
-const EXTRACT_RECIPE_PROMPT = `Extract the recipe data from the provided document, all the ingredients, amounts and steps to make. 
+export const EXTRACT_RECIPE_PROMPT = `Extract the recipe data from the provided document, all the ingredients, amounts and steps to make.
 For each ingredient we extract we need to clear it for search in supermaket apis, we need to standartize the ingredient name - this will be our rawMaterialName.
 the rawMaterialName is the raw material the item is made of without any additional words, no ambiguity no units no weigths or any additional information.
 for example: "Butter unsalted sweet" becomes "Butter", "Ribeye 15% fat seasoned" becomes "Ribeye", "chocolate chips 28% unsweetened or chopped chocolate" becomes "chocolate chips". 
-Use null for anything you cannot read. Never invent values.
+Keep extractedName and rawMaterialName in the recipe's original language for display and product search.
+When the recipe gives a primary measurement and an alternative in parentheses, keep the primary quantity and rawSrcUnit (e.g., 1 cup). Put the alternative in estimatedEquivalents.
+Provide normalized English conversion fields for each identifiable ingredient:
+- canonicalIngredient: normalized English canonical ingredient name in snake_case, normalizing clear synonyms (e.g., plain flour / all-purpose flour -> all_purpose_flour) while keeping distinct ingredients separate (e.g., almond_flour, whole_wheat_flour).
+- preparation: normalized English form at the time of measurement (e.g., sifted for "1 cup sifted flour", standard for "1 cup flour, then sift", chopped for "1 cup chopped almonds", standard for "1 cup almonds, then chop", packed for "1 cup packed brown sugar", cooked for "1 cup cooked rice"). Use standard when no special preparation applies at measurement time.
+- pieceDescriptor: explicit normalized English size or portion descriptor for counted pieces (e.g., medium, large, clove, head), omitted or null when unspecified or not a counted piece.
+- estimatedEquivalents: provide at least one positive numeric equivalent for the ENTIRE ingredient line. Copy a printed equivalent exactly (e.g., "1 cup (200 g) white sugar" gives {"g":200}). Otherwise use typical density for the ingredient in its measured form to estimate grams for a volume line or milliliters for a weight line. For counted ingredients, estimate the total grams or milliliters from a typical piece. Include each only for an identifiable piece when converting from weight or volume. Omit the source base unit and inapplicable units. Never return an empty object, null, or zero as a substitute for an estimate. Use these exact volume ratios: 1 cup = ${VOLUME_UNIT_ML.cup} ml, 1 tbsp = ${VOLUME_UNIT_ML.tbsp} ml, 1 tsp = ${VOLUME_UNIT_ML.tsp} ml.
+- estimateAssumedIngredient and estimateAssumedPreparation: the exact normalized English ingredient and preparation assumed for estimatedEquivalents.
+Do not invent source measurements or other recipe details. The equivalents above are estimates unless printed in the recipe.
 `;
 
 const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
@@ -228,6 +264,31 @@ function extractionItems(value: unknown, optional = false): Record<string, unkno
 
 function asBaseUnit(value: unknown): BaseUnits | null {
   return value === 'g' || value === 'ml' || value === 'each' ? value : null;
+}
+
+function asPositiveNumber(value: unknown): number | null {
+  const parsed = asNumber(value);
+  if (parsed === null || !Number.isFinite(parsed) || parsed <= 0) {
+    return null;
+  }
+  return parsed;
+}
+
+function parseEstimatedEquivalents(value: unknown): RecipeEstimatedEquivalents | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const raw = value as Record<string, unknown>;
+  const equivalents: RecipeEstimatedEquivalents = {};
+  const grams = asPositiveNumber(raw.g);
+  const milliliters = asPositiveNumber(raw.ml);
+  const each = asPositiveNumber(raw.each);
+
+  if (grams !== null) equivalents.g = grams;
+  if (milliliters !== null) equivalents.ml = milliliters;
+  if (each !== null) equivalents.each = each;
+
+  return Object.keys(equivalents).length > 0 ? equivalents : null;
 }
 
 /**
@@ -308,7 +369,7 @@ export async function walkModels<T>(
 async function runStructured<T>(
   kind: MediaKind,
   parts: Part[],
-  normalize: (value: unknown) => T,
+  normalize: (value: unknown, modelVersion: string) => T,
   context?: LogContext,
 ): Promise<T> {
   const { instruction, schema } = PROMPTS[kind];
@@ -331,10 +392,11 @@ async function runStructured<T>(
       const text = response.text;
       if (!text) throw new UnusableResponseError(model, 'returned no text');
       try {
-        return normalize(parseJson(text));
-      } catch {
+        return normalize(parseJson(text), model);
+      } catch (error) {
         // A successful HTTP response is not a successful extraction until its
         // structure and normalized values have crossed our local boundary.
+        if (error instanceof UnusableResponseError) throw error;
         throw new UnusableResponseError(model, 'returned invalid extraction JSON');
       }
     },
@@ -420,7 +482,18 @@ export async function extractRecipe(
   inlineData: DocumentInput,
   context?: LogContext,
 ): Promise<RecipeExtraction | null> {
-  return runStructured('recipe', documentParts(inlineData), parseRecipeExtraction, context);
+  return runStructured(
+    'recipe',
+    documentParts(inlineData),
+    (value, modelVersion) => {
+      const recipe = parseRecipeExtraction(value);
+      if (recipe.ingredients.some((ingredient) => !ingredient.estimatedEquivalents)) {
+        throw new UnusableResponseError(modelVersion, 'returned a recipe ingredient without a positive equivalent');
+      }
+      return { ...recipe, modelVersion };
+    },
+    context,
+  );
 }
 
 export function parseRecipeExtraction(value: unknown): RecipeExtraction {
@@ -441,7 +514,7 @@ export function parseRecipeExtraction(value: unknown): RecipeExtraction {
       : [],
     steps: parseRecipeSteps(raw.steps),
     ingredients: ingredients.map((item) => {
-      return {
+      const ingredient: RecipeIngredient = {
         extractedName: asString(item.extractedName) ?? 'Unknown ingredient',
         rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown material',
         quantity: asNumber(item.quantity),
@@ -449,6 +522,25 @@ export function parseRecipeExtraction(value: unknown): RecipeExtraction {
         baseUnit: null,
         baseUnitAmount: null,
       };
+      const canonicalIngredient = asString(item.canonicalIngredient);
+      const preparation = asString(item.preparation);
+      const pieceDescriptor = asString(item.pieceDescriptor);
+      const estimateAssumedIngredient = asString(item.estimateAssumedIngredient);
+      const estimateAssumedPreparation = asString(item.estimateAssumedPreparation);
+      const estimatedEquivalents = parseEstimatedEquivalents(item.estimatedEquivalents);
+
+      if (canonicalIngredient !== null) ingredient.canonicalIngredient = canonicalIngredient;
+      if (preparation !== null) ingredient.preparation = preparation;
+      if (pieceDescriptor !== null) ingredient.pieceDescriptor = pieceDescriptor;
+      if (estimateAssumedIngredient !== null) {
+        ingredient.estimateAssumedIngredient = estimateAssumedIngredient;
+      }
+      if (estimateAssumedPreparation !== null) {
+        ingredient.estimateAssumedPreparation = estimateAssumedPreparation;
+      }
+      if (estimatedEquivalents !== null) ingredient.estimatedEquivalents = estimatedEquivalents;
+
+      return ingredient;
     }),
   };
 }

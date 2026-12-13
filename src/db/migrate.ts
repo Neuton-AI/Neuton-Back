@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { directSql as sql } from './direct-client.js';
 
 const migrationsDir = join(process.cwd(), 'drizzle');
+const BASELINE_FILE = '0000_baseline.sql';
 
 const LEDGER_DDL = `
   CREATE TABLE IF NOT EXISTS public.__neuton_migrations (
@@ -59,6 +60,26 @@ async function main() {
     const statements = splitStatements(raw);
 
     await sql.begin(async (tx) => {
+      if (file === BASELINE_FILE) {
+        const [state] = await tx<{ populated: boolean }[]>`
+          select exists (
+            select 1 from public.__neuton_migrations
+            union all
+            select 1 from pg_catalog.pg_class as relation
+            join pg_catalog.pg_namespace as schema on schema.oid = relation.relnamespace
+            where schema.nspname = 'public'
+              and relation.relkind in ('r', 'p', 'f', 'v', 'm', 'S')
+              and relation.relname <> '__neuton_migrations'
+          ) as populated
+        `;
+        if (state?.populated) {
+          throw new Error(
+            `Fresh baseline ${file} requires an empty public schema and migration history. ` +
+            'An existing legacy database needs a separate upgrade before using the baseline migration chain.',
+          );
+        }
+      }
+
       for (const statement of statements) {
         await tx.unsafe(statement);
       }

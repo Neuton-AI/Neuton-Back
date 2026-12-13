@@ -115,3 +115,49 @@ test(
     }
   },
 );
+
+
+test('migrator refuses to install a missing baseline on a populated schema', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 30000,
+}, async () => {
+  const admin = postgres(testDatabaseUrl!, { max: 1, onnotice: () => {} });
+  const dbName = 'neuton_migrate_legacy_verify';
+  const verifyUrl = new URL(`/${dbName}`, testDatabaseUrl!).href;
+  await admin.unsafe(`CREATE DATABASE ${dbName}`);
+
+  const legacySql = postgres(verifyUrl, { max: 1 });
+  try {
+    await legacySql`create table public.audit_logs (id integer primary key)`;
+    await legacySql`insert into public.audit_logs values (1)`;
+    await legacySql`create table public.__neuton_migrations (
+      name text primary key, checksum text not null, applied_at timestamptz not null default now()
+    )`;
+    await legacySql`insert into public.__neuton_migrations (name, checksum)
+      values ('0060_require_order_financial_snapshots.sql', 'legacy')`;
+
+    const result = spawnSync(process.execPath, ['--import', 'tsx', 'src/db/migrate.ts'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        NEUTON_SKIP_ENV_FILES: '1',
+        NODE_ENV: 'test',
+        DATABASE_URL: verifyUrl,
+        DIRECT_DATABASE_URL: verifyUrl,
+      },
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Fresh baseline 0000_baseline\.sql requires an empty public schema/);
+    assert.match(result.stderr, /legacy database needs a separate upgrade/);
+    assert.deepEqual([...await legacySql`select id from public.audit_logs`], [{ id: 1 }]);
+    assert.deepEqual([...await legacySql`select name, checksum from public.__neuton_migrations`], [
+      { name: '0060_require_order_financial_snapshots.sql', checksum: 'legacy' },
+    ]);
+  } finally {
+    await legacySql.end();
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+    await admin.end();
+  }
+});

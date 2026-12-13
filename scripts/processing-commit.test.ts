@@ -8,6 +8,14 @@ import {
 import { workerLogger, LoggerImpl } from '../src/lib/logger/index.js';
 import { FakeDb } from './support/fakeDb.js';
 import type { MediaJobData } from '../src/lib/queue.js';
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { db as database } from '../src/db/client.js';
+import * as schema from '../src/db/schema/index.js';
+import type { RecipeIngredient } from '../src/lib/gemini.js';
+import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
+import { priceResult } from './support/priceResult.js';
+import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 const shopId = '11111111-1111-1111-1111-111111111111',
   id = '22222222-2222-2222-2222-222222222222',
   quotaLeaseToken = '33333333-3333-4333-8333-333333333333',
@@ -97,5 +105,111 @@ test('processing success waits for the durable processed marker to commit', asyn
     );
   } finally {
     workerLogger.child = original;
+  }
+});
+
+test('recipe scan saves converted flour, rolls back observations on failure, and logs once after retry', {
+  skip: skipWithoutDisposableDatabase,
+}, async (t) => {
+  const marker = randomUUID();
+  const flourKey = `all_purpose_flour_${marker.replaceAll('-', '_')}`;
+  const sugarKey = `granulated_sugar_${marker.replaceAll('-', '_')}`;
+  const [shop] = await database.insert(schema.shops)
+    .values({ name: 'Recipe scan fixture', slug: marker, countryCode: 'IL' }).returning();
+  assert.ok(shop);
+  const scanData = async (name: string) => {
+    const [recipe] = await database.insert(schema.recipes).values({ shopId: shop.id, name }).returning();
+    assert.ok(recipe);
+    const [upload] = await database.insert(schema.mediaUploads).values({
+      shopId: shop.id, kind: 'recipe', recipeId: recipe.id, queuedAt: new Date(),
+      sources: [{
+        sourceId: randomUUID(), storagePath: `${shop.id}/recipes/${name}.jpg`,
+        contentType: 'image/jpeg', originalFilename: null, byteSize: 1,
+      }],
+    }).returning();
+    assert.ok(upload);
+    const [reservation] = await database.insert(schema.documentUsage).values({
+      shopId: shop.id, kind: 'recipe', documentId: upload.id, leaseUntil: new Date(Date.now() + 60_000),
+    }).returning();
+    assert.ok(reservation);
+    return { recipe, payload: {
+      uploadId: upload.id, kind: 'recipe', shopId: shop.id,
+      uploadedBy: null, quotaLeaseToken: reservation.leaseToken,
+    } satisfies MediaJobData };
+  };
+  const flour = (grams: number): RecipeIngredient => ({
+    extractedName: '2 cups all-purpose flour', rawMaterialName: 'All-purpose flour',
+    quantity: 2, rawSrcUnit: 'cups', baseUnit: null, baseUnitAmount: null,
+    canonicalIngredient: flourKey, estimatedEquivalents: { g: grams },
+  });
+  const sugar: RecipeIngredient = {
+    ...flour(400), extractedName: '2 cups white sugar', rawMaterialName: 'White sugar', canonicalIngredient: sugarKey,
+  };
+  const events: Record<string, unknown>[] = [];
+  t.mock.method(workerLogger, 'info', (meta: Record<string, unknown>) => { events.push(meta); });
+  const run = async (payload: MediaJobData, ingredients: RecipeIngredient[], modelVersion: string) => {
+    const deps: WorkerDeps = {
+      db: database,
+      getObjectBytes: async () => new Uint8Array([1]),
+      extractReceipt: async () => assert.fail('expected a recipe scan'),
+      extractRecipe: async () => ({
+        name: modelVersion, description: null, yieldQuantity: 1, yieldUnit: 'batch',
+        prepTimeMinutes: 0, allergens: [], steps: [], ingredients, modelVersion,
+      }),
+      searchProductForCountry: () => async (name) => [
+        priceResult({ itemName: name, itemCode: `${marker}-${name}`, unitQty: 'kg', quantity: '1', itemPrice: '10' }),
+      ],
+    };
+    await new DocumentProcessingService(deps).run(payload, { id: 'job', updateProgress: async () => {} });
+  };
+  const readFlourFactor = async () => {
+    const [factor] = await database.select().from(schema.ingredientConversions)
+      .where(eq(schema.ingredientConversions.canonicalIngredient, flourKey));
+    assert.ok(factor);
+    return factor;
+  };
+  try {
+    const first = await scanData('First scan');
+    await run(first.payload, [flour(240)], 'original-model');
+    const cost = await costRecipe(shop.id, first.recipe, '0', '0', database);
+    const [line] = cost.ingredients;
+    assert.equal(line?.baseUnitAmount, '240.000');
+    assert.equal(line.baseUnit, 'g');
+    assert.equal(line.quantity, 2);
+    assert.equal(line.rawSrcUnit, 'cups');
+    assert.equal(line.lineCost, 2.4);
+    assert.equal(line.linked, true);
+    assert.deepEqual(events.map(({ outcome }) => outcome), ['miss']);
+
+    const second = await scanData('Second scan');
+    events.length = 0;
+    const overflow = { ...sugar, quantity: 1e24 };
+    await assert.rejects(run(second.payload, [flour(400), sugar, overflow], 'later-model'), { code: '22003' });
+    const factor = await readFlourFactor();
+    assert.equal(factor.discrepancyCount, 0);
+    const sugarFactors = await database.select().from(schema.ingredientConversions)
+      .where(eq(schema.ingredientConversions.canonicalIngredient, sugarKey));
+    assert.equal(sugarFactors.length, 0);
+    const readHistory = () => database.select().from(schema.ingredientConversionDiscrepancies)
+      .where(eq(schema.ingredientConversionDiscrepancies.factorId, factor.id));
+    assert.equal((await readHistory()).length, 0);
+    assert.equal(events.length, 0);
+
+    await run(second.payload, [flour(400), sugar], 'later-model');
+    await run(second.payload, [flour(400), sugar], 'later-model');
+    assert.deepEqual(events.map(({ outcome }) => outcome), ['hit', 'discrepancy', 'miss']);
+    const discrepancy = events.find(({ outcome }) => outcome === 'discrepancy');
+    assert.ok(discrepancy);
+    assert.deepEqual(Object.keys(discrepancy).sort(), [
+      'cachedFactor', 'differencePct', 'event', 'factorId', 'freshFactor',
+      'freshModelVersion', 'fromUnit', 'outcome', 'toUnit', 'tolerancePct',
+    ]);
+    assert.equal(discrepancy.freshModelVersion, 'later-model');
+    assert.equal((await readFlourFactor()).discrepancyCount, 1);
+    assert.equal((await readHistory()).length, 1);
+    const secondCost = await costRecipe(shop.id, second.recipe, '0', '0', database);
+    assert.equal(secondCost.ingredients.find(item => item.rawMaterialName === 'All-purpose flour')?.lineCost, 2.4);
+  } finally {
+    await database.delete(schema.shops).where(eq(schema.shops.id, shop.id));
   }
 });

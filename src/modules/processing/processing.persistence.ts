@@ -21,10 +21,8 @@ import { findOrCreateInventoryItem as findOrCreateInventoryItemOn } from '../../
 
 import { workerLogger } from '../../lib/logger/index.js';
 
-import {
-  prepareRecipeFallbackPrices,
-  persistRecipeFallbackPrices,
-} from '../../lib/recipePriceFallback.js';
+import type { PreparedRecipePrices } from '../../lib/recipePriceFallback.js';
+import { resolveRecipeLines } from './processing.recipe-lines.js';
 import { resolveRecipeInventoryLinks } from '../../lib/recipeInventory.js';
 import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
 
@@ -229,7 +227,11 @@ export async function claimRecipe(
   await deps.db
     .update(recipes)
     .set({ status: 'processing', errorMessage: null, updatedAt: new Date() })
-    .where(eq(recipes.id, data.documentId));
+    .where(and(
+      eq(recipes.id, data.documentId),
+      eq(recipes.shopId, data.shopId),
+      inArray(recipes.status, ['pending', 'processing', 'failed']),
+    ));
 
   return existingRecipe;
 }
@@ -257,10 +259,9 @@ export function recipeLinks(
 export async function saveRecipe(
   deps: WorkerDeps,
   data: ProcessingDocument,
-  extraction: RecipeExtraction,
-  convertedRecipe: ReturnType<typeof convertRecipeToBaseUnits>,
+  recipe: RecipeExtraction,
   linkedIngredientIds: (string | null)[],
-  fallbackPrices: Awaited<ReturnType<typeof prepareRecipeFallbackPrices>>,
+  fallbackPrices: PreparedRecipePrices,
   shop: NonNullable<Awaited<ReturnType<typeof recipeShop>>>,
   jobLogger: Logger,
 ) {
@@ -272,9 +273,9 @@ export async function saveRecipe(
     yieldUnit,
     allergens,
     steps,
-  } = extraction;
+  } = recipe;
   if (!name) throw new Error('Recipe extraction has no name');
-  await deps.db.transaction(async (tx) => {
+  const conversionEvents = await deps.db.transaction(async (tx) => {
     // Re-extraction may yield a name another recipe already holds, so suffix
     // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
     const uniqueName = await resolveUniqueRecipeName(
@@ -306,35 +307,16 @@ export async function saveRecipe(
       .delete(recipeIngredients)
       .where(eq(recipeIngredients.recipeId, data.documentId));
 
-    const bill = convertedRecipe.ingredients.map((ingredient, index) => {
-      const inventoryItemId = linkedIngredientIds[index] ?? null;
-      return {
-        shopId: data.shopId,
-        recipeId: data.documentId,
-        inventoryItemId,
-        extractedName: ingredient.extractedName,
-        rawMaterialName: ingredient.rawMaterialName,
-        quantity: qty(
-          ingredient.quantity && ingredient.quantity > 0
-            ? ingredient.quantity
-            : 1,
-        ),
-        rawSrcUnit: ingredient.rawSrcUnit ?? 'unit',
-        baseUnit: ingredient.baseUnit,
-        baseUnitAmount: ingredient.baseUnitAmount?.toFixed(3) ?? null,
-      };
-    });
-
-    if (bill.length) await tx.insert(recipeIngredients).values(bill);
-    await persistRecipeFallbackPrices(
-      tx,
-      data.shopId,
-      shop.countryCode,
-      data.documentId,
-      fallbackPrices,
+    const { bill, events } = await resolveRecipeLines(
+      tx, data, recipe, linkedIngredientIds, fallbackPrices, shop.countryCode,
     );
+    if (bill.length) await tx.insert(recipeIngredients).values(bill);
+    return events;
   });
 
+  for (const event of conversionEvents) {
+    committedLog(deps, workerLogger, { event: 'recipe_conversion', ...event }, 'recipe ingredient conversion');
+  }
   committedLog(
     deps,
     jobLogger,
@@ -484,48 +466,74 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
   return { upload, documentId };
 }
 
+async function lockQueuedGroup(tx: DatabaseTransaction, data: MediaJobData) {
+  const group = await lockGroupedUpload(tx, data);
+  if (!group || !(await matchesUploadHold(tx, group.upload, data.quotaLeaseToken))) return;
+  if (!group.upload.queuedAt) throw badRequest('Document has not completed uploading');
+  validateSourceLimits(group.upload.sources);
+  return group;
+}
+
+export async function claimRecipeGroup(deps: WorkerDeps, data: MediaJobData) {
+  return deps.db.transaction(async (tx) => {
+    const group = await lockQueuedGroup(tx, data);
+    if (!group) return;
+    const current = { ...data, documentId: group.documentId, sources: group.upload.sources };
+    const recipe = await claimRecipe({ ...deps, db: tx as unknown as Database }, current);
+    return { current, recipe };
+  });
+}
+
+export function captureGroupSources(deps: WorkerDeps, current: ProcessingDocument) {
+  const sourceBytes = new Map<string, Uint8Array>();
+  const createPreview = deps.createSourcePreview;
+  return {
+    getObjectBytes: async (path: string) => {
+      const bytes = await deps.getObjectBytes(path);
+      sourceBytes.set(path, bytes);
+      return bytes;
+    },
+    previews: () => {
+      if (!createPreview) return current.sources;
+      return prepareSourcePreviews(current.sources, async (source) => {
+        const bytes = sourceBytes.get(source.storagePath);
+        if (!bytes) throw new Error('Source bytes unavailable');
+        return createPreview(source, bytes);
+      }, (source) => {
+        workerLogger.warn({
+          event: 'document_preview_failed', shopId: current.shopId, uploadId: current.uploadId,
+          sourceId: source.sourceId, contentType: source.contentType,
+        }, 'preview unavailable; original retained');
+      });
+    },
+  };
+}
+
 export async function processGroup(
   deps: WorkerDeps,
   data: MediaJobData,
   operation: (deps: WorkerDeps, data: ProcessingDocument) => Promise<void>,
+  prepared?: { current: ProcessingDocument; sources: ProcessingDocument['sources'] },
 ) {
   await deps.db.transaction(async (tx) => {
-    const group = await lockGroupedUpload(tx, data);
-    if (!group || !(await matchesUploadHold(tx, group.upload, data.quotaLeaseToken))) return;
+    const group = await lockQueuedGroup(tx, data);
+    if (!group) return;
     const { upload, documentId } = group;
-    if (!upload.queuedAt) throw badRequest('Document has not completed uploading');
-    validateSourceLimits(upload.sources);
-    const sourceBytes = new Map<string, Uint8Array>();
-    await operation(
-      {
-        ...deps,
-        db: tx as unknown as Database,
-        afterCommit: deps.afterCommit,
-        getObjectBytes: async (path) => {
-          const bytes = await deps.getObjectBytes(path);
-          sourceBytes.set(path, bytes);
-          return bytes;
-        },
-      },
-      { ...data, documentId, sources: upload.sources },
-    );
-    const createPreview = deps.createSourcePreview;
-    const sources = createPreview
-      ? await prepareSourcePreviews(
-          upload.sources,
-          async (source) => {
-            const bytes = sourceBytes.get(source.storagePath);
-            if (!bytes) throw new Error('Source bytes unavailable');
-            return createPreview(source, bytes);
-          },
-          (source) => {
-            workerLogger.warn({
-              event: 'document_preview_failed', shopId: data.shopId, uploadId: upload.id,
-              sourceId: source.sourceId, contentType: source.contentType,
-            }, 'preview unavailable; original retained');
-          },
-        )
-      : upload.sources;
+    const current = { ...data, documentId, sources: upload.sources };
+    const transactionDeps = { ...deps, db: tx as unknown as Database };
+    let sources;
+    if (prepared) {
+      if (prepared.current.documentId !== documentId ||
+          JSON.stringify(prepared.current.sources) !== JSON.stringify(upload.sources)) {
+        throw new Error('Recipe sources changed during processing');
+      }
+      await operation(transactionDeps, current);
+      sources = prepared.sources;
+    } else {
+      const captured = captureGroupSources(deps, current);
+      await operation({ ...transactionDeps, getObjectBytes: captured.getObjectBytes }, current);
+      sources = await captured.previews();
+    }
     const processedAt = new Date();
     await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
     await tx

@@ -9,15 +9,34 @@ const UNITS: Record<string, { dimension: string; factor: number }> = {
   unit: { dimension: 'count', factor: 1 },
 };
 
-/** Retain existing stock when a reviewer changes between compatible base units. */
-export function convertInventoryAmount(amount: number, from: string, to: string): number {
-  if (from === to || amount === 0) return amount;
+function unitRatio(from: string, to: string): number | null {
+  if (from === to) return 1;
   const source = UNITS[from];
   const target = UNITS[to];
-  if (!source || !target || source.dimension !== target.dimension) {
+  if (!source || !target || source.dimension !== target.dimension) return null;
+  return source.factor / target.factor;
+}
+
+/** Retain existing stock when a reviewer changes between compatible base units. */
+export function convertInventoryAmount(amount: number, from: string, to: string): number {
+  if (amount === 0) return amount;
+  const ratio = unitRatio(from, to);
+  if (ratio === null) {
     throw badRequest(`Cannot convert inventory from ${from} to ${to}`);
   }
-  return amount * source.factor / target.factor;
+  return amount * ratio;
+}
+
+export function baseUnitsPerStockUnit(
+  unit: string, baseUnit: string, currentQuantity: number, totalBaseAmount: number,
+): number | null {
+  const ratio = unitRatio(unit, baseUnit);
+  if (ratio !== null) return ratio;
+  // Receipts accumulate the measured contents of packaged stock as a total.
+  if ((unit === 'unit' || unit === 'pack') && currentQuantity > 0 && totalBaseAmount > 0) {
+    return totalBaseAmount / currentQuantity;
+  }
+  return null;
 }
 
 /** Unweighted SMA; keep purchase samples so the oldest can leave the window. */

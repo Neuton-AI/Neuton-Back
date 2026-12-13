@@ -24,6 +24,8 @@ import {
   updateReceiptProgress,
   saveReceipt,
   claimRecipe,
+  claimRecipeGroup,
+  captureGroupSources,
   recipeShop,
   recipeLinks,
   saveRecipe,
@@ -172,10 +174,14 @@ export async function processRecipe(
   job: ProcessingJob,
 ) {
   if (!(await recipeShop(deps, data.shopId))) return;
-  const jobLogger = workerLogger.child(jobLogContext(data, job));
-
   const existingRecipe = await claimRecipe(deps, data);
   if (existingRecipe.status === 'unverified' || existingRecipe.status === 'verified') return;
+  const save = await prepareRecipe(deps, data, job);
+  await save?.(deps);
+}
+
+async function prepareRecipe(deps: WorkerDeps, data: ProcessingDocument, job: ProcessingJob) {
+  const jobLogger = workerLogger.child(jobLogContext(data, job));
   const document = await loadDocumentInput(deps, data);
   const extraction = await deps.extractRecipe(
     document,
@@ -203,10 +209,9 @@ export async function processRecipe(
     deps.searchProductForCountry(shop.countryCode),
   );
 
-  await saveRecipe(
-    deps,
+  return (transactionDeps: WorkerDeps) => saveRecipe(
+    transactionDeps,
     data,
-    extraction,
     convertedRecipe,
     linkedIngredientIds,
     fallbackPrices,
@@ -228,27 +233,21 @@ export class DocumentProcessingService {
   constructor(private readonly deps: WorkerDeps = defaultWorkerDeps) {}
   async run(data: MediaJobData, job: ProcessingJob) {
     const effects: Array<() => Promise<void>> = [];
-    await processGroup(
-      {
-        ...this.deps,
-        afterCommit: (effect) => {
-          effects.push(effect);
-        },
-      },
-      data,
-      async (deps, current) =>
-        new DocumentProcessingService(deps).process(current, job),
-    );
-    for (const effect of effects) await effect();
-  }
-  private async process(data: ProcessingDocument, job: ProcessingJob) {
-    switch (data.kind) {
-      case 'receipt':
-        return processReceipt(this.deps, data, job);
-      case 'recipe':
-        return processRecipe(this.deps, data, job);
-      default:
-        throw new Error('Unsupported document kind');
+    const deps: WorkerDeps = { ...this.deps, afterCommit: (effect) => { effects.push(effect); } };
+    if (data.kind === 'recipe') {
+      const claim = await claimRecipeGroup(deps, data);
+      if (!claim) return;
+      const { current, recipe } = claim;
+      const captured = captureGroupSources(deps, current);
+      const completed = recipe.status === 'verified' || recipe.status === 'unverified';
+      const save = completed ? undefined : await prepareRecipe({ ...deps, getObjectBytes: captured.getObjectBytes }, current, job);
+      const sources = save ? await captured.previews() : current.sources;
+      await processGroup(deps, data, async (transactionDeps) => { await save?.(transactionDeps); }, { current, sources });
+    } else if (data.kind === 'receipt') {
+      await processGroup(deps, data, (transactionDeps, current) => processReceipt(transactionDeps, current, job));
+    } else {
+      throw new Error('Unsupported document kind');
     }
+    for (const effect of effects) await effect();
   }
 }

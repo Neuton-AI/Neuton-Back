@@ -48,6 +48,18 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const INVENTORY_UNITS = ['kg', 'g', 'l', 'ml', 'unit', 'pack'] as const;
 export type InventoryUnit = (typeof INVENTORY_UNITS)[number];
 
+export const INGREDIENT_CONVERSION_UNITS = ['g', 'ml', 'each'] as const;
+export type IngredientConversionUnit = (typeof INGREDIENT_CONVERSION_UNITS)[number];
+
+export const INGREDIENT_CONVERSION_SOURCES = ['gemini'] as const;
+export type IngredientConversionSource = (typeof INGREDIENT_CONVERSION_SOURCES)[number];
+
+export const INGREDIENT_CONVERSION_STATUSES = ['active', 'invalidated'] as const;
+export type IngredientConversionStatus = (typeof INGREDIENT_CONVERSION_STATUSES)[number];
+
+export const RECIPE_CONVERSION_MODES = ['fresh_estimate', 'cache_hit'] as const;
+export type RecipeConversionMode = (typeof RECIPE_CONVERSION_MODES)[number];
+
 export const MEDIA_KINDS = ['receipt', 'recipe'] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 

@@ -4,6 +4,30 @@ import type { OrderPricingResult } from '../../lib/pricing.js';
 import { readRecipeCostIngredients } from './recipe.persistence.js';
 import type { ReadDatabase } from '../../db/types.js';
 import type { RecipeCostingInput, RecipeCostingDto } from './contracts.js';
+import { baseUnitsPerStockUnit } from '../../lib/inventoryBaseUnits.js';
+
+function hasBatchStock(ingredients: Awaited<ReturnType<typeof readRecipeCostIngredients>>): boolean {
+  if (!ingredients.length) return false;
+  const stockByItem = new Map<string, { requiredQuantity: number; currentQuantity: number }>();
+  for (const ingredient of ingredients) {
+    const { inventoryItemId, inventoryUnit, inventoryBaseUnit, baseUnit } = ingredient;
+    if (inventoryItemId === null) continue;
+    const required = toNumber(ingredient.baseUnitAmount);
+    if (!inventoryUnit || !inventoryBaseUnit || baseUnit !== inventoryBaseUnit || required <= 0) {
+      return false;
+    }
+    const stock = stockByItem.get(inventoryItemId);
+    if (stock) {
+      stock.requiredQuantity += required;
+      continue;
+    }
+    const current = toNumber(ingredient.currentQuantity);
+    const ratio = baseUnitsPerStockUnit(inventoryUnit, inventoryBaseUnit, current, toNumber(ingredient.inventoryBaseUnitAmount));
+    if (ratio === null) return false;
+    stockByItem.set(inventoryItemId, { requiredQuantity: required, currentQuantity: current * ratio });
+  }
+  return [...stockByItem.values()].every(stock => checkBatchStock(stock).inStock);
+}
 
 /** One costing implementation shared by recipe transports and application use cases. */
 export async function costRecipe(
@@ -17,9 +41,8 @@ export async function costRecipe(
   const lineCosts = ingredientRows.map((i) => ingredientLineCost({
     quantity: i.baseUnitAmount, averageUnitCost: i.averageUnitCost,
   }));
-  const linkedIngredients = ingredientRows.filter((_, index) => lineCosts[index] !== null);
   const totalCount = ingredientRows.length;
-  const linkedCount = linkedIngredients.length;
+  const linkedCount = lineCosts.filter(cost => cost !== null).length;
 
   const breakdown = calculateUnitCost({
     ingredients: ingredientRows.map((i) => ({
@@ -41,16 +64,6 @@ export async function costRecipe(
     appliedMarginPercent = retail.appliedMarginPercent;
   }
 
-  const batchAvailable =
-    fullyLinked &&
-    linkedIngredients.every((ingredient) => {
-      const stock = checkBatchStock({
-        requiredQuantity: toNumber(ingredient.quantity),
-        currentQuantity: toNumber(ingredient.currentQuantity ?? '0'),
-      });
-      return stock.inStock;
-    });
-
   return {
     ...calculateOrderPricing(breakdown, shopMargin, recipe.targetMarginPct),
     costComplete: fullyLinked,
@@ -62,7 +75,7 @@ export async function costRecipe(
     retailPrice: finalRetailPrice,
     appliedMarginPercent,
     yieldQuantity: toNumber(recipe.yieldQuantity),
-    inStock: batchAvailable,
+    inStock: hasBatchStock(ingredientRows),
     linkedCount,
     totalCount,
     ingredients: ingredientRows.map((ingredient, index) => ({
