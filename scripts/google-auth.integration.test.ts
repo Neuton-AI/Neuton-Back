@@ -113,7 +113,7 @@ test('Google start and callback bind to the initiating browser, use safe redirec
     await start({ ...linkHeaders, 'X-CSRF-Token': 'invalid' }, 'link').expect(403);
     const linkState = stateFrom(await start(linkHeaders, 'link').expect(200));
     await callback({ state: linkState, code: providerCode }, { ...linkHeaders, Cookie: `${sessionCookie}=${different.secret}` })
-      .expect(303).expect('Location', '/profile?google=retry');
+      .expect(303).expect('Location', '/settings/security?google=retry');
     assert.equal(exchanges, 2);
     await callback({ state: linkState, code: providerCode }, linkHeaders).expect(303);
     assert.equal(exchanges, 3);
