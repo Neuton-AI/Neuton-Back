@@ -1,6 +1,5 @@
 import type { LogLevel, LoggerService } from '../types.js';
 import { LokiTransport } from './loki.js';
-import { NoopTransport } from './noop.js';
 import { PrettyTransport } from './pretty.js';
 
 /** Static facts every transport stamps onto the lines it owns. */
@@ -20,7 +19,7 @@ export interface Transport {
   flush?(): Promise<void>;
 }
 
-export type TransportKind = 'loki' | 'pretty' | 'noop';
+export type TransportKind = 'loki' | 'pretty';
 
 /**
  * Registry mapping the selected kind to its implementation. Kept as a switch
@@ -32,8 +31,5 @@ export function createTransport(kind: TransportKind, context: TransportContext):
       return new LokiTransport(context);
     case 'pretty':
       return new PrettyTransport(context);
-    case 'noop':
-    default:
-      return new NoopTransport();
   }
 }

@@ -193,13 +193,11 @@ class LazyTransport implements Transport {
 }
 
 /**
- * Prod ships to Loki (GRAFANA_LOKI_TOKEN required — without it a warning is
- * printed and stdout pretty logs keep the process debuggable rather than
- * silently losing data); dev renders pretty lines; tests discard them.
+ * Development defaults to stdout. All other configurations use Loki when a
+ * write token is configured.
  */
 function resolveTransportKind(): TransportKind {
-  if (env.NODE_ENV === 'test') return 'noop';
-  if (env.NODE_ENV !== 'production') return 'pretty';
+  if (env.NODE_ENV === 'development' && !env.SEND_LOCAL_LOGS) return 'pretty';
   if (env.GRAFANA_LOKI_TOKEN) return 'loki';
   // eslint-disable-next-line no-console
   console.error(
