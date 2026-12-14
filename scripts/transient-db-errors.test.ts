@@ -2,7 +2,11 @@ import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { probeApplication } from './support/probeApp.js';
+import { FakeDb } from './support/fakeDb.js';
+import { httpClient, testApplication } from './support/httpClient.js';
+import { AppModule } from '../src/app.js';
 import { LoggerImpl } from '../src/lib/logger/index.js';
+import { SessionService } from '../src/modules/identity/session.service.js';
 import {
   isTransientDatabaseError,
   RETRY_AFTER_SECONDS,
@@ -241,5 +245,44 @@ test('logs the SQLSTATE of a failed query without exposing database details', as
     assert.doesNotMatch(response.body, /42703|private-column/);
   } finally {
     await probe.close();
+  }
+});
+
+test('session store failures log safe database diagnostics with the response trace ID', async () => {
+  const lines: Record<string, unknown>[] = [];
+  const logger = new LoggerImpl({ write: (_level, _message, meta) => { lines.push(meta); } }, {}, 'debug');
+  const db = new FakeDb();
+  const sessions = new SessionService(db as unknown as ConstructorParameters<typeof SessionService>[0]);
+  const api = httpClient(await testApplication(AppModule, [[SessionService, sessions]], { logger }));
+  try {
+    for (const [driverCode, expectedCode, expectedSqlState] of [
+      ['CONNECT_TIMEOUT', 'CONNECT_TIMEOUT', undefined],
+      ['53300', '53300', '53300'],
+      ['PRIVATE_DRIVER_FIELD', undefined, undefined],
+    ] as const) {
+      const secret = 'a'.repeat(43);
+      const driverError = Object.assign(new Error('private driver message'), { code: driverCode });
+      db.failOn('select', 'userSessions', new Error('private SQL and parameters', { cause: driverError }));
+      const traceId = `session-store-${lines.length}`;
+      const response = await api.inject({
+        method: 'GET',
+        url: '/api/v1/session',
+        headers: { cookie: `__Host-neuton-session=${secret}`, 'x-trace-id': traceId },
+      });
+
+      assert.equal(response.statusCode, 503);
+      assert.equal(response.headers['x-trace-id'], traceId);
+      assert.deepEqual(response.json(), { error: { code: 'SERVICE_UNAVAILABLE', message: 'Session store unavailable', traceId } });
+      const failures = lines.filter(line => line.event === 'http_request_failed' && line.traceId === traceId);
+      assert.equal(failures.length, 1);
+      const [failure] = failures;
+      assert.ok(failure);
+      assert.equal(failure.databaseErrorCode, expectedCode);
+      assert.equal(failure.sqlState, expectedSqlState);
+      assert.ok(typeof failure.sessionStoreDurationMs === 'number' && failure.sessionStoreDurationMs >= 0);
+      assert.doesNotMatch(JSON.stringify(failure), /private driver message|private SQL|PRIVATE_DRIVER_FIELD|a{43}/);
+    }
+  } finally {
+    await api.close();
   }
 });

@@ -3,7 +3,7 @@ import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
 import type { Response } from 'express';
 import { ZodError } from 'zod';
 import { AppError } from '../lib/errors.js';
-import { getDatabaseErrorCode, isTransientDatabaseError, RETRY_AFTER_SECONDS, SERVICE_UNAVAILABLE_CODE, SERVICE_UNAVAILABLE_MESSAGE } from '../lib/dbErrors.js';
+import { getDatabaseErrorCode, isSqlState, isTransientDatabaseError, RETRY_AFTER_SECONDS, SERVICE_UNAVAILABLE_CODE, SERVICE_UNAVAILABLE_MESSAGE, SessionStoreUnavailableError } from '../lib/dbErrors.js';
 import type { HttpRequest } from './request-context.js';
 
 @Catch()
@@ -34,12 +34,16 @@ export class ApiExceptionFilter implements ExceptionFilter {
       if (error.status === 415) { status = 415; code = 'UNSUPPORTED_MEDIA_TYPE'; message = 'Unsupported request encoding'; }
     }
     if (status >= 500) {
-      const databaseCode = getDatabaseErrorCode(error);
-      const sqlState = databaseCode && /^(?=.*[0-9])[A-Z0-9]{5}$/.test(databaseCode) ? databaseCode : undefined;
+      const sessionStoreFailure = error instanceof SessionStoreUnavailableError ? error : undefined;
+      const databaseCode = sessionStoreFailure ? sessionStoreFailure.databaseErrorCode : getDatabaseErrorCode(error);
       request.log?.error({
         event: 'http_request_failed', statusCode: status, errorCode: code,
         errorType: error instanceof Error ? error.constructor.name : typeof error,
-        sqlState,
+        sqlState: isSqlState(databaseCode) ? databaseCode : undefined,
+        ...(sessionStoreFailure && {
+          databaseErrorCode: sessionStoreFailure.databaseErrorCode,
+          sessionStoreDurationMs: sessionStoreFailure.sessionStoreDurationMs,
+        }),
         // Messages, SQL parameters and arbitrary error properties can contain PII.
         // Retain call sites, excluding the message and chained-cause text.
         stackFrames: error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 20) : undefined,

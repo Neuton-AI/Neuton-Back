@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { and, desc, eq, gt, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
 import { googleAttempts, preAuthContexts, userSessions, users } from '../../db/schema/index.js';
+import { SessionStoreUnavailableError } from '../../lib/dbErrors.js';
 import { AppError, notFound, unauthorized } from '../../lib/errors.js';
 import { apiLogger } from '../../lib/logger/index.js';
 
@@ -243,12 +244,12 @@ export class SessionService {
   }
 
   async withStore<T>(operation: () => PromiseLike<T>): Promise<T> {
+    const started = performance.now();
     try {
       return await operation();
     } catch (error) {
       if (error instanceof AppError) throw error;
-      // Driver errors can include query parameters. Keep them out of the public error and request logs.
-      throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Session store unavailable');
+      throw new SessionStoreUnavailableError(error, Math.round(performance.now() - started));
     }
   }
 }

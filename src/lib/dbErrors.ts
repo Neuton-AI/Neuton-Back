@@ -1,3 +1,5 @@
+import { AppError } from './errors.js';
+
 /**
  * Transient database failures (issue N-110).
  *
@@ -75,6 +77,10 @@ export function getDatabaseErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+export function isSqlState(code: string | undefined): code is string {
+  return code !== undefined && /^(?=.*[0-9])[A-Z0-9]{5}$/.test(code);
+}
+
 function messageOf(value: unknown): string | undefined {
   if (value instanceof Error) return value.message;
   if (typeof value === 'string') return value;
@@ -118,3 +124,16 @@ export const SERVICE_UNAVAILABLE_CODE = 'SERVICE_UNAVAILABLE';
 /** Copy safe to show a client; it neither leaks nor blames the caller. */
 export const SERVICE_UNAVAILABLE_MESSAGE =
   'Service temporarily unavailable, please retry shortly';
+
+export class SessionStoreUnavailableError extends AppError {
+  readonly databaseErrorCode: string | undefined;
+
+  constructor(error: unknown, readonly sessionStoreDurationMs: number) {
+    super(503, SERVICE_UNAVAILABLE_CODE, 'Session store unavailable');
+    // Preserve only the code. Driver errors can contain SQL and bound values.
+    const code = getDatabaseErrorCode(error);
+    this.databaseErrorCode = code && (SOCKET_ERROR_CODES.has(code) || POSTGRES_CONNECTION_CODES.has(code) || isSqlState(code))
+      ? code
+      : undefined;
+  }
+}
