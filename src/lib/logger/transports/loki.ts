@@ -1,5 +1,5 @@
 import { pino, transport, type Logger as PinoLogger } from 'pino';
-import pinoLoki, { type LokiLogLevel } from 'pino-loki';
+import type { LokiLogLevel } from 'pino-loki';
 import { env } from '../../../env.js';
 import type { LogLevel } from '../types.js';
 import type { Transport, TransportContext } from './index.js';
@@ -31,8 +31,8 @@ interface TransportStream {
 
 /**
  * Production transport: writes JSON lines to `pino-loki`, which batches them
- * (~5s) inside a worker thread and pushes to GRAFANA_LOG_URL with a Bearer
- * token from GRAFANA_LOKI_TOKEN. `service`/`environment` become Loki stream
+ * (~5s) inside a worker thread and pushes to GRAFANA_LOG_URL with Basic Auth
+ * when a Loki user is configured. `service`/`environment` become Loki stream
  * labels; everything else (version, pid, traceId, …) stays in the JSON body.
  */
 export class LokiTransport implements Transport {
@@ -42,15 +42,15 @@ export class LokiTransport implements Transport {
 
   constructor(context: TransportContext) {
     const pushUrl = new URL(env.GRAFANA_LOG_URL);
+    const { GRAFANA_LOKI_USER: username, GRAFANA_LOKI_TOKEN: token } = env;
     const stream: TransportStream = transport({
       target: 'pino-loki',
       options: {
         host: pushUrl.origin,
         endpoint: `${pushUrl.pathname}${pushUrl.search}`,
         labels: { service: context.service, environment: context.environment },
-        ...(env.GRAFANA_LOKI_TOKEN
-          ? { headers: { Authorization: `Bearer ${env.GRAFANA_LOKI_TOKEN}` } }
-          : {}),
+        basicAuth: username && token ? { username, password: token } : undefined,
+        headers: !username && token ? { Authorization: `Bearer ${token}` } : undefined,
         levelMap: STRING_LEVEL_MAP,
         batching: { interval: 5, maxBufferSize: 10_000 },
         // All context rides in the JSON body; Loki structured metadata is

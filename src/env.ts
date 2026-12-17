@@ -97,7 +97,9 @@ const envSchema = z.object({
     .string()
     .url()
     .default('http://localhost:9999/loki/api/v1/push'),
-  /** Bearer token for the Loki push endpoint (Grafana Cloud). Unset/empty disables Loki shipping. */
+  /** Grafana Cloud Loki instance ID. When set, the transport uses Basic Auth. */
+  GRAFANA_LOKI_USER: emptyToUndefined(z.string().trim()),
+  /** Loki push token. Unset/empty disables Loki shipping. */
   GRAFANA_LOKI_TOKEN: emptyToUndefined(z.string()),
   SEND_LOCAL_LOGS: boolish.default(false),
   /** Stream label for the Loki `environment` label. Defaults from NODE_ENV. */
