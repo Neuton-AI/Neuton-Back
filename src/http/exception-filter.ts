@@ -3,7 +3,7 @@ import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
 import type { Response } from 'express';
 import { ZodError } from 'zod';
 import { AppError } from '../lib/errors.js';
-import { getDatabaseErrorCode, isSqlState, isTransientDatabaseError, RETRY_AFTER_SECONDS, SERVICE_UNAVAILABLE_CODE, SERVICE_UNAVAILABLE_MESSAGE, SessionStoreUnavailableError } from '../lib/dbErrors.js';
+import { getDatabaseErrorCode, getSafeErrorDiagnostics, isSqlState, isTransientDatabaseError, RETRY_AFTER_SECONDS, SERVICE_UNAVAILABLE_CODE, SERVICE_UNAVAILABLE_MESSAGE, SessionStoreUnavailableError } from '../lib/dbErrors.js';
 import type { HttpRequest } from './request-context.js';
 
 @Catch()
@@ -36,17 +36,22 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (status >= 500) {
       const sessionStoreFailure = error instanceof SessionStoreUnavailableError ? error : undefined;
       const databaseCode = sessionStoreFailure ? sessionStoreFailure.databaseErrorCode : getDatabaseErrorCode(error);
+      const diagnostics = getSafeErrorDiagnostics(error);
       request.log?.error({
         event: 'http_request_failed', statusCode: status, errorCode: code,
-        errorType: error instanceof Error ? error.constructor.name : typeof error,
+        errorType: diagnostics.errorType,
         sqlState: isSqlState(databaseCode) ? databaseCode : undefined,
+        ...(diagnostics.pgTable && { pgTable: diagnostics.pgTable }),
+        ...(diagnostics.pgColumn && { pgColumn: diagnostics.pgColumn }),
+        ...(diagnostics.pgConstraint && { pgConstraint: diagnostics.pgConstraint }),
+        ...(diagnostics.pgRoutine && { pgRoutine: diagnostics.pgRoutine }),
         ...(sessionStoreFailure && {
           databaseErrorCode: sessionStoreFailure.databaseErrorCode,
           sessionStoreDurationMs: sessionStoreFailure.sessionStoreDurationMs,
         }),
         // Messages, SQL parameters and arbitrary error properties can contain PII.
         // Retain call sites, excluding the message and chained-cause text.
-        stackFrames: error instanceof Error ? error.stack?.split('\n').filter(line => /^\s+at /.test(line)).slice(0, 20) : undefined,
+        stackFrames: diagnostics.stackFrames,
       }, 'request failed');
     }
     response.status(status).json({ error: { code, message, ...(details === undefined ? {} : { details }), traceId: request.traceId } });

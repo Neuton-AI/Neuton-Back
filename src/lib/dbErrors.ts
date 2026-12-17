@@ -81,6 +81,76 @@ export function isSqlState(code: string | undefined): code is string {
   return code !== undefined && /^(?=.*[0-9])[A-Z0-9]{5}$/.test(code);
 }
 
+const SAFE_PG_IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/;
+
+function safeIdentifier(value: unknown): string | undefined {
+  return typeof value === 'string' && SAFE_PG_IDENTIFIER.test(value) ? value : undefined;
+}
+
+export type SafeErrorDiagnostics = {
+  errorType: string;
+  sqlState?: string;
+  databaseErrorCode?: string;
+  pgTable?: string;
+  pgColumn?: string;
+  pgConstraint?: string;
+  pgRoutine?: string;
+  stackFrames?: string[];
+};
+
+/**
+ * Extracts non-PII diagnostic fields from an error and its `cause` chain.
+ * Never includes `error.message` or bound SQL parameters.
+ */
+export function getSafeErrorDiagnostics(error: unknown): SafeErrorDiagnostics {
+  let sqlState: string | undefined;
+  let databaseErrorCode: string | undefined;
+  let pgTable: string | undefined;
+  let pgColumn: string | undefined;
+  let pgConstraint: string | undefined;
+  let pgRoutine: string | undefined;
+
+  let candidate: unknown = error;
+  for (let depth = 0; candidate && depth < 5; depth += 1) {
+    if (typeof candidate === 'object') {
+      const record = candidate as Record<string, unknown>;
+      const code = codeOf(record);
+      if (code) {
+        if (!sqlState && isSqlState(code)) sqlState = code;
+        if (
+          !databaseErrorCode &&
+          (SOCKET_ERROR_CODES.has(code) || POSTGRES_CONNECTION_CODES.has(code) || isSqlState(code))
+        ) {
+          databaseErrorCode = code;
+        }
+      }
+      pgTable ??= safeIdentifier(record.table_name);
+      pgColumn ??= safeIdentifier(record.column_name);
+      pgConstraint ??= safeIdentifier(record.constraint_name);
+      pgRoutine ??= safeIdentifier(record.routine);
+      candidate = record.cause;
+    } else {
+      break;
+    }
+  }
+
+  const stackFrames =
+    error instanceof Error
+      ? error.stack?.split('\n').filter((line) => /^\s+at /.test(line)).slice(0, 20)
+      : undefined;
+
+  return {
+    errorType: error instanceof Error ? error.constructor.name : typeof error,
+    ...(sqlState && { sqlState }),
+    ...(databaseErrorCode && { databaseErrorCode }),
+    ...(pgTable && { pgTable }),
+    ...(pgColumn && { pgColumn }),
+    ...(pgConstraint && { pgConstraint }),
+    ...(pgRoutine && { pgRoutine }),
+    ...(stackFrames?.length ? { stackFrames } : {}),
+  };
+}
+
 function messageOf(value: unknown): string | undefined {
   if (value instanceof Error) return value.message;
   if (typeof value === 'string') return value;

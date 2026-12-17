@@ -15,6 +15,7 @@ import { type MediaJobData } from '../../lib/queue.js';
 
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
 import { publicFailureMessage } from '../../lib/jobErrors.js';
+import { getSafeErrorDiagnostics } from '../../lib/dbErrors.js';
 import { badRequest } from '../../lib/errors.js';
 import { money, quantity as qty, unitCost } from '../../lib/money.js';
 import { findOrCreateInventoryItem as findOrCreateInventoryItemOn } from '../../lib/inventory.js';
@@ -355,12 +356,7 @@ export async function recordTerminalFailure(
         traceId: data.traceId,
       })
       .error(
-        {
-          errorType:
-            updateError instanceof Error
-              ? updateError.constructor.name
-              : typeof updateError,
-        },
+        getSafeErrorDiagnostics(updateError),
         'could not record terminal failure',
       );
   }

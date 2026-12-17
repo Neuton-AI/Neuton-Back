@@ -18,6 +18,7 @@ import {
   CircuitOpenError,
 } from './lib/circuitBreaker.js';
 import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
+import { getSafeErrorDiagnostics } from './lib/dbErrors.js';
 import { AppError } from './lib/errors.js';
 import { reportBillingSignals } from './modules/billing/billingSignals.js';
 import { deferQueuedUploadExpiry, findExpiredQueuedUploads, releaseAbandonedUploads } from './modules/billing/quota.persistence.js';
@@ -193,7 +194,7 @@ function startWorker(): void {
     workerLogger.error(
       {
         jobId: job?.id,
-        errorType: error.constructor.name,
+        ...getSafeErrorDiagnostics(error),
         traceId: job?.data.traceId,
         shopId: job?.data.shopId,
       },
@@ -202,12 +203,13 @@ function startWorker(): void {
     if (!job) return;
     void recordFinalJobFailure(defaultWorkerDeps, job, error).catch((stateError: unknown) => {
       workerLogger.error({
-        jobId: job.id, errorType: stateError instanceof Error ? stateError.name : typeof stateError,
+        jobId: job.id,
+        ...getSafeErrorDiagnostics(stateError),
       }, 'could not check failed job state');
     });
   });
   worker.on('error', (error) =>
-    workerLogger.error({ errorType: error.constructor.name }, 'worker error'),
+    workerLogger.error(getSafeErrorDiagnostics(error), 'worker error'),
   );
 
   workerLogger.info(
@@ -225,7 +227,7 @@ function startWorker(): void {
         return job ? job.getState() : 'unknown';
       });
     }).catch((error: unknown) => {
-      workerLogger.error({ errorType: error instanceof Error ? error.name : typeof error }, 'upload hold cleanup failed');
+      workerLogger.error(getSafeErrorDiagnostics(error), 'upload hold cleanup failed');
     }).finally(() => { sweep = undefined; });
   };
   expireHolds();

@@ -8,6 +8,7 @@ import { AppModule } from '../src/app.js';
 import { LoggerImpl } from '../src/lib/logger/index.js';
 import { SessionService } from '../src/modules/identity/session.service.js';
 import {
+  getSafeErrorDiagnostics,
   isTransientDatabaseError,
   RETRY_AFTER_SECONDS,
   SERVICE_UNAVAILABLE_CODE,
@@ -285,4 +286,36 @@ test('session store failures log safe database diagnostics with the response tra
   } finally {
     await api.close();
   }
+});
+
+test('getSafeErrorDiagnostics extracts Postgres schema metadata and stack frames without leaking messages', () => {
+  const pgError = Object.assign(new Error('insert into recipe_ingredients failed with secret-user-value'), {
+    code: '42703',
+    table_name: 'recipe_ingredients',
+    column_name: 'extracted_name',
+    constraint_name: 'recipe_ingredients_conversion_mode_check',
+    routine: 'errorMissingColumn',
+  });
+  const wrapped = new Error('drizzle wrapper secret-param', { cause: pgError });
+
+  const diagnostics = getSafeErrorDiagnostics(wrapped);
+  assert.equal(diagnostics.errorType, 'Error');
+  assert.equal(diagnostics.sqlState, '42703');
+  assert.equal(diagnostics.databaseErrorCode, '42703');
+  assert.equal(diagnostics.pgTable, 'recipe_ingredients');
+  assert.equal(diagnostics.pgColumn, 'extracted_name');
+  assert.equal(diagnostics.pgConstraint, 'recipe_ingredients_conversion_mode_check');
+  assert.equal(diagnostics.pgRoutine, 'errorMissingColumn');
+  assert.ok(Array.isArray(diagnostics.stackFrames) && diagnostics.stackFrames.length > 0);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /secret-user-value|secret-param/);
+
+  const unsafe = getSafeErrorDiagnostics(
+    Object.assign(new Error('boom'), {
+      code: 'ARBITRARY_SECRET',
+      table_name: 'not a valid identifier; drop table',
+    }),
+  );
+  assert.equal(unsafe.sqlState, undefined);
+  assert.equal(unsafe.databaseErrorCode, undefined);
+  assert.equal(unsafe.pgTable, undefined);
 });
