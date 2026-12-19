@@ -25,7 +25,12 @@ test('production uses APP_ORIGIN as the session origin', () => {
     import { sessionOrigins } from './src/modules/identity/session-http.ts';
     assert.deepEqual(sessionOrigins, [process.env.APP_ORIGIN]);
   `], {
-    env: { ...process.env, NODE_ENV: 'production', APP_ORIGIN: origin },
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      APP_ORIGIN: origin,
+      GRAFANA_LOKI_TOKEN: 'test-write-token',
+    },
     encoding: 'utf8', windowsHide: true,
   });
   assert.equal(result.status, 0, result.stderr);
