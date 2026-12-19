@@ -1,7 +1,9 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 interface CapturedRequest {
@@ -62,12 +64,34 @@ async function startReceiverWorker() {
   };
 }
 
+function runChild(scriptPath: string, env: NodeJS.ProcessEnv) {
+  return new Promise<{ status: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', scriptPath], {
+        env,
+        windowsHide: true,
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr += chunk;
+      });
+      child.on('error', reject);
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    },
+  );
+}
+
 test('ships an API log to Loki with the configured Basic Auth credentials', async () => {
   const receiver = await startReceiverWorker();
   try {
     process.env.GRAFANA_LOG_URL = `http://127.0.0.1:${receiver.port}/loki/api/v1/push`;
     process.env.GRAFANA_LOKI_USER = '123456';
     process.env.GRAFANA_LOKI_TOKEN = 'test-write-token';
+    process.env.SEND_LOCAL_LOGS = 'true';
 
     const { apiLogger, loggerFactory } = await import('../src/lib/logger/index.js');
     apiLogger.info('Loki transport test');
@@ -96,4 +120,43 @@ test('ships an API log to Loki with the configured Basic Auth credentials', asyn
     await receiver.stop().catch(() => {});
     throw error;
   }
+});
+
+test('production always ships to Loki and prints pretty logs to stdout', async () => {
+  const receiver = await startReceiverWorker();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'production',
+    APP_ORIGIN: 'https://app.example.test',
+    GRAFANA_LOG_URL: `http://127.0.0.1:${receiver.port}/loki/api/v1/push`,
+    GRAFANA_LOKI_USER: '123456',
+    GRAFANA_LOKI_TOKEN: 'test-write-token',
+  };
+  delete env.SEND_LOCAL_LOGS;
+
+  let result: { status: number | null; stdout: string; stderr: string };
+  let requests: CapturedRequest[];
+  try {
+    result = await runChild(
+      fileURLToPath(new URL('./support/logger-prod-child.ts', import.meta.url)),
+      env,
+    );
+  } finally {
+    requests = await receiver.stop();
+  }
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /prod fan-out test/);
+  assert.equal(requests.length, 1);
+  const [request] = requests;
+  assert.ok(request);
+  const payload = JSON.parse(request.body) as {
+    streams: Array<{ values: Array<[string, string]> }>;
+  };
+  const [stream] = payload.streams;
+  assert.ok(stream);
+  assert.equal(
+    (JSON.parse(stream.values[0]![1]) as { msg: string }).msg,
+    'prod fan-out test',
+  );
 });
