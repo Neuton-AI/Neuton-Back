@@ -1,6 +1,6 @@
-import { env } from '../../env.js';
+import { env, type Env } from '../../env.js';
 import {
-  createTransport,
+  createTransports,
   type Transport,
   type TransportKind,
 } from './transports/index.js';
@@ -193,17 +193,15 @@ class LazyTransport implements Transport {
 }
 
 /**
- * Development defaults to stdout. All other configurations use Loki when a
- * write token is configured.
+ * Console output is always on. Production always fans out to Loki as well;
+ * development and test add Loki only when `SEND_LOCAL_LOGS` is set.
  */
-function resolveTransportKind(): TransportKind {
-  if (env.NODE_ENV === 'development' && !env.SEND_LOCAL_LOGS) return 'pretty';
-  if (env.GRAFANA_LOKI_TOKEN) return 'loki';
-  // eslint-disable-next-line no-console
-  console.error(
-    '[logger] GRAFANA_LOKI_TOKEN is not set — logs go to stdout instead of Loki and will not be queryable in Grafana.',
-  );
-  return 'pretty';
+export function resolveTransportKinds(
+  config: Pick<Env, 'NODE_ENV' | 'SEND_LOCAL_LOGS'>,
+): TransportKind[] {
+  const shipsToLoki =
+    config.NODE_ENV === 'production' || config.SEND_LOCAL_LOGS;
+  return shipsToLoki ? ['pretty', 'loki'] : ['pretty'];
 }
 
 class LoggerFactoryImpl implements LoggerFactory {
@@ -246,7 +244,7 @@ class LoggerFactoryImpl implements LoggerFactory {
     const existing = this.#transports.get(service);
     if (existing) return existing;
     const transport = new LazyTransport(() =>
-      createTransport(resolveTransportKind(), {
+      createTransports(resolveTransportKinds(env), {
         service,
         environment,
         version,

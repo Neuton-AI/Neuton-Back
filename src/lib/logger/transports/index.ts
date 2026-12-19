@@ -1,5 +1,6 @@
 import type { LogLevel, LoggerService } from '../types.js';
 import { LokiTransport } from './loki.js';
+import { MultiTransport } from './multi.js';
 import { PrettyTransport } from './pretty.js';
 
 /** Static facts every transport stamps onto the lines it owns. */
@@ -32,4 +33,18 @@ export function createTransport(kind: TransportKind, context: TransportContext):
     case 'pretty':
       return new PrettyTransport(context);
   }
+}
+
+/**
+ * Creates one transport per kind. Several kinds fan out through a
+ * `MultiTransport` so a line can reach stdout and Loki at the same time.
+ */
+export function createTransports(
+  kinds: readonly TransportKind[],
+  context: TransportContext,
+): Transport {
+  const transports = kinds.map((kind) => createTransport(kind, context));
+  return transports.length === 1
+    ? transports[0]!
+    : new MultiTransport(transports);
 }
