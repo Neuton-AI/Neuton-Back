@@ -18,6 +18,7 @@ process.env.NEUTON_SKIP_ENV_FILES = '1';
 process.env.NODE_ENV = 'test';
 delete process.env.GRAFANA_LOKI_USER;
 delete process.env.GRAFANA_LOKI_TOKEN;
+delete process.env.SEND_LOCAL_LOGS;
 process.env.DATABASE_URL = testDatabaseUrl ?? 'postgresql://unused@127.0.0.1:1/unused';
 process.env.DIRECT_DATABASE_URL = disposableUrl(process.env.DIRECT_DATABASE_URL) ?? 'postgresql://unused@127.0.0.1:1/unused';
 process.env.SCRAPY_API_BASE_URL = 'https://scrapy.invalid';

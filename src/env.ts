@@ -99,8 +99,9 @@ const envSchema = z.object({
     .default('http://localhost:9999/loki/api/v1/push'),
   /** Grafana Cloud Loki instance ID. When set, the transport uses Basic Auth. */
   GRAFANA_LOKI_USER: emptyToUndefined(z.string().trim()),
-  /** Loki push token. Unset/empty disables Loki shipping. */
+  /** Loki push token. Required in production and whenever SEND_LOCAL_LOGS is true. */
   GRAFANA_LOKI_TOKEN: emptyToUndefined(z.string()),
+  /** In development/test, also ship logs to Loki alongside stdout. Ignored in production (Loki is always on). */
   SEND_LOCAL_LOGS: boolish.default(false),
   /** Stream label for the Loki `environment` label. Defaults from NODE_ENV. */
   LOG_ENV: z.preprocess(
@@ -234,6 +235,13 @@ const parsed = envSchema.superRefine((settings, context) => {
     if (!id) continue;
     if (seenPrices.has(id)) context.addIssue({ code: 'custom', path: [key], message: 'Paddle price IDs must be distinct' });
     seenPrices.add(id);
+  }
+  if ((settings.NODE_ENV === 'production' || settings.SEND_LOCAL_LOGS) && !settings.GRAFANA_LOKI_TOKEN) {
+    context.addIssue({
+      code: 'custom',
+      path: ['GRAFANA_LOKI_TOKEN'],
+      message: 'GRAFANA_LOKI_TOKEN is required in production and whenever SEND_LOCAL_LOGS is true',
+    });
   }
   const origin = settings.APP_ORIGIN;
   if (!origin && settings.NODE_ENV !== 'production') return;
