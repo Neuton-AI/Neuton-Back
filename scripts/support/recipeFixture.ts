@@ -5,7 +5,7 @@ export function recipeRow(overrides: Partial<Recipe> = {}): Recipe {
   return {
     id: '66666666-6666-6666-6666-666666666666',
     shopId: '22222222-2222-2222-2222-222222222222',
-    categoryId: null, name: 'Recipe', description: null, imageUrl: null,
+    categoryId: null, name: 'Recipe', description: null, imageUrl: null, previewPhotoId: null,
     prepTimeMinutes: 0, yieldQuantity: '1.000', yieldUnit: 'portion', targetMarginPct: null,
     allergens: [], steps: [], isActive: true, status: 'unverified',
     errorMessage: null,

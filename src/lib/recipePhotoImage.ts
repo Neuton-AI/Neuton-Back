@@ -35,7 +35,7 @@ export async function normalizeRecipePhoto(bytes: Uint8Array, contentType: strin
 
     let image = source.autoOrient();
     if (format === 'heif') {
-      const { pixels, width, height } = decodeHeic(bytes, MAX_PIXELS);
+      const { pixels, width, height } = await decodeHeic(bytes, MAX_PIXELS);
       image = sharp(pixels, { raw: { width, height, channels: 4 }, limitInputPixels: MAX_PIXELS });
     }
     const { data, info } = await image

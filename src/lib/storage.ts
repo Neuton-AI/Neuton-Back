@@ -24,8 +24,19 @@ const EXTENSION_BY_TYPE: Record<string, string> = {
   'image/png': 'png',
   'image/webp': 'webp',
   'image/heic': 'heic',
+  'image/heif': 'heif',
   'application/pdf': 'pdf',
 };
+
+export const RECIPE_PHOTO_CONTENT_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+] as const;
+
+export type RecipePhotoContentType = (typeof RECIPE_PHOTO_CONTENT_TYPES)[number];
 
 const r2 = new S3Client({
   region: 'auto',
@@ -56,6 +67,25 @@ export function buildStoragePath(input: {
     (input.contentType.split('/')[1] ?? 'bin');
   const unique = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   return `${input.shopId}/${input.kind}/${unique}.${ext}`;
+}
+
+export function buildRecipePhotoStagingPath(input: {
+  shopId: string;
+  recipeId: string;
+  photoId: string;
+  contentType: RecipePhotoContentType;
+}): string {
+  const ext = EXTENSION_BY_TYPE[input.contentType] ?? 'bin';
+  const unique = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${input.shopId}/recipe-photos/${input.recipeId}/${input.photoId}/raw-${unique}.${ext}`;
+}
+
+export function buildRecipePhotoRenditionPath(input: {
+  shopId: string;
+  recipeId: string;
+  photoId: string;
+}): string {
+  return `${input.shopId}/recipe-photos/${input.recipeId}/${input.photoId}/photo.webp`;
 }
 
 export async function createPresignedUploadUrl(key: string, contentType: string) {
@@ -97,13 +127,13 @@ export async function deleteObject(key: string, signal?: AbortSignal): Promise<v
   await r2.send(new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }), { abortSignal: signal });
 }
 
-/** Server-side read used by the vision worker to fetch an uploaded document. */
-export async function getObjectBytes(key: string): Promise<Uint8Array> {
+/** Server-side read used by the vision worker and photo staging to fetch an uploaded document. */
+export async function getObjectBytes(key: string, maxBytes = env.MAX_UPLOAD_BYTES): Promise<Uint8Array> {
   const result = await r2.send(new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }));
   if (!result.Body) throw new Error(`R2 object ${key} has no body`);
   const bytes = await result.Body.transformToByteArray();
-  if (bytes.byteLength > env.MAX_UPLOAD_BYTES) {
-    throw new Error(`R2 object ${key} exceeds MAX_UPLOAD_BYTES`);
+  if (bytes.byteLength > maxBytes) {
+    throw new Error(`R2 object ${key} exceeds upload byte limit`);
   }
   return bytes;
 }

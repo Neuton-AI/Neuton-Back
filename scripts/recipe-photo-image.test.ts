@@ -52,5 +52,5 @@ test('decodes an iPhone 15 Pro HEIC with a container rotation', {
   assert.deepEqual([result.width, result.height], [1200, 1600]);
   assert.equal((await sharp(result.bytes).metadata()).format, 'webp');
   await assert.rejects(normalizeRecipePhoto(input.subarray(0, 512), 'image/heic'), { statusCode: 400 });
-  assert.throws(() => decodeHeic(input, 1_000_000));
+  await assert.rejects(() => decodeHeic(input, 1_000_000), { statusCode: 413 });
 });

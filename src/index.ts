@@ -4,11 +4,15 @@ import { loggerFactory, apiLogger } from './lib/logger/index.js';
 import { db, sql as connection } from './db/client.js';
 import { deleteObject } from './lib/storage.js';
 import { StorageCleanupDispatcher } from './lib/storageCleanup.js';
+import { expireStagedRecipePhotos } from './modules/recipes/recipe-photos.persistence.js';
 const app = await buildApp();
 const cleanup = new StorageCleanupDispatcher({
   db,
   deleteObject,
   log: apiLogger,
+  beforeDrain: async () => {
+    await expireStagedRecipePhotos(db);
+  },
 });
 try {
   await app.listen(env.PORT, '0.0.0.0');
