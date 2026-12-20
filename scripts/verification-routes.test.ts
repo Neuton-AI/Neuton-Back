@@ -31,7 +31,12 @@ test('recipe verification saves corrections and verifies in one transaction', as
       payload: { ingredients: [INGREDIENT] },
     });
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), { recipe: JSON.parse(JSON.stringify(recipeRow({ id: ID, status: 'verified' }))) });
+    assert.deepEqual(response.json(), {
+      recipe: {
+        ...JSON.parse(JSON.stringify(recipeRow({ id: ID, status: 'verified' }))),
+        photos: [],
+      },
+    });
     assert.equal(h.db.onlyCallTo('update', 'recipes').set?.status, 'verified');
     assert.equal(h.db.onlyCallTo('delete', 'recipeIngredients').inTransaction, true);
     const insert = h.db.onlyCallTo('insert', 'recipeIngredients');
