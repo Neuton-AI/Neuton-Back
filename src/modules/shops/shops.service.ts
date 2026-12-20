@@ -19,6 +19,7 @@ import { SyncEvents } from '../sync/sync-events.js';
 import { deleteOwnedShop } from './shop-deletion.persistence.js';
 import { shopNameMatches } from './contracts.js';
 import { sessionMetadata } from '../identity/session.service.js';
+import { uploadPolicy } from '../../lib/uploadPolicy.js';
 export const SHOPS_AUDIT = Symbol('SHOPS_AUDIT');
 @Injectable()
 export class ShopsService {
@@ -47,6 +48,7 @@ export class ShopsService {
     return {
       user: actor.user,
       memberships: sessionMemberships,
+      uploadPolicy,
       session: actor.session && sessionMetadata(actor.session),
       ...methods,
     };

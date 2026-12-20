@@ -146,6 +146,7 @@ test('shop settings require independent read and edit grants while personal prof
         headers: { cookie: headers(account).cookie } });
       assert.equal(response.statusCode, 200, response.body);
       assert.equal(response.headers['cache-control'], 'no-store');
+      assert.deepEqual(response.json().uploadPolicy, { maxFiles: 5, maxFileBytes: 10 * 1024 * 1024 });
       return response.json().memberships as SessionMembershipDto[];
     };
     const memberships = await session(member);

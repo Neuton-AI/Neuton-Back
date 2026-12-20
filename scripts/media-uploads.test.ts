@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Job } from 'bullmq';
 import { availableRecipeQuota, FakeDb } from './support/fakeDb.js';
-import { completeDocument, presignDocument, validateSourceLimits, MAX_SOURCE_BYTES, type MediaUploadDeps } from '../src/lib/mediaUploads.js';
+import { completeDocument, groupedPresignSchema, presignDocument, validateSourceLimits, MAX_SOURCE_BYTES, type MediaUploadDeps } from '../src/lib/mediaUploads.js';
 import { documentParts, MULTI_SOURCE_INSTRUCTION } from '../src/lib/gemini.js';
 import { loadDocumentInput, runJob, type WorkerDeps } from '../src/worker.js';
 import type { MediaJobData } from '../src/lib/queue.js';
@@ -205,9 +205,16 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
   }
 });
 
-test('document limits allow four sources and reject a fifth, invalid type, or oversized file', () => {
-  validateSourceLimits(sources.map((source) => ({ ...source, byteSize: MAX_SOURCE_BYTES })));
-  assert.throws(() => validateSourceLimits([...sources, sources[0]!]), /between 1 and 4/);
+test('recipe and receipt extraction admit five 10 MiB sources but reject a sixth', () => {
+  const largestSource = { ...sources[0]!, byteSize: MAX_SOURCE_BYTES };
+  const fiveSources = [...sources, largestSource].map((source) => ({ ...source, byteSize: MAX_SOURCE_BYTES }));
+  const sixSources = [...fiveSources, largestSource];
+  for (const kind of ['receipt', 'recipe'] as const) {
+    assert.equal(groupedPresignSchema.safeParse({ kind, sources: fiveSources }).success, true);
+    assert.equal(groupedPresignSchema.safeParse({ kind, sources: sixSources }).success, false);
+  }
+  validateSourceLimits(fiveSources);
+  assert.throws(() => validateSourceLimits(sixSources), /between 1 and 5/);
   assert.throws(() => validateSourceLimits([{ ...sources[0]!, byteSize: MAX_SOURCE_BYTES + 1 }]), /10 MB/);
   assert.throws(() => validateSourceLimits([{ ...sources[0]!, contentType: 'text/html' }]), /Unsupported/);
 });

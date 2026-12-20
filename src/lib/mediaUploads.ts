@@ -12,9 +12,10 @@ import { env } from '../env.js';
 import { refreshUploadHold, reserveUploadCapacity } from '../modules/billing/quota.persistence.js';
 import { requireShopPermission, type ShopPermission } from '../modules/identity/authorization.js';
 import type { ShopRole } from '../modules/identity/contracts.js';
+import { uploadPolicy } from './uploadPolicy.js';
 
-export const MAX_DOCUMENT_SOURCES = 4;
-export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+export const MAX_DOCUMENT_SOURCES = uploadPolicy.maxFiles;
+export const MAX_SOURCE_BYTES = uploadPolicy.maxFileBytes;
 export const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
 const kinds = z.enum(MEDIA_KINDS);
 const uploadPermissions = {
@@ -48,7 +49,7 @@ export const mediaUploadServices = { createPresignedUploadUrl, getObjectMetadata
 
 export function validateSourceLimits(sources: z.infer<typeof sourceSchema>[]) {
   if (!Array.isArray(sources) || !sources.length || sources.length > MAX_DOCUMENT_SOURCES) {
-    throw badRequest('Select between 1 and 4 files');
+    throw badRequest(`Select between 1 and ${MAX_DOCUMENT_SOURCES} files`);
   }
   let total = 0;
   for (const source of sources) {
@@ -59,7 +60,9 @@ export function validateSourceLimits(sources: z.infer<typeof sourceSchema>[]) {
     if (source.byteSize > Math.min(MAX_SOURCE_BYTES, env.MAX_UPLOAD_BYTES)) throw tooLarge('Each file must be 10 MB or smaller');
     total += source.byteSize;
   }
-  if (total > MAX_DOCUMENT_BYTES) throw tooLarge('A document must be 40 MB or smaller');
+  if (total > MAX_DOCUMENT_BYTES) {
+    throw tooLarge(`A document must be ${MAX_DOCUMENT_BYTES / (1024 * 1024)} MB or smaller`);
+  }
 }
 
 type Upload = typeof mediaUploads.$inferSelect;
