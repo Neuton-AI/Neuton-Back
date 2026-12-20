@@ -19,9 +19,10 @@ import {
   INGREDIENT_CONVERSION_UNITS,
   INVENTORY_UNITS,
   RECIPE_CONVERSION_MODES,
+  RECIPE_PHOTO_STATUSES,
   RECIPE_STATUSES,
 } from './enums.js';
-import { shops } from './identity.js';
+import { shops, users } from './identity.js';
 
 export const categories = pgTable('categories', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
@@ -72,6 +73,7 @@ export const recipes = pgTable('recipes', {
   name: text('name').notNull(),
   description: text('description'),
   imageUrl: text('image_url'),
+  previewPhotoId: uuid('preview_photo_id'),
   prepTimeMinutes: integer('prep_time_minutes').notNull().default(0),
   yieldQuantity: numeric('yield_quantity', { precision: 12, scale: 3 }).notNull().default('1'),
   yieldUnit: text('yield_unit').notNull().default('portion'),
@@ -246,6 +248,59 @@ export const recipeIngredients = pgTable('recipe_ingredients', {
   ),
 })).enableRLS();
 
+export const recipePhotos = pgTable('recipe_photos', {
+  id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+  shopId: uuid('shop_id')
+    .notNull()
+    .references(() => shops.id, { onDelete: 'cascade' }),
+  recipeId: uuid('recipe_id')
+    .notNull()
+    .references(() => recipes.id, { onDelete: 'cascade' }),
+  uploadedBy: uuid('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
+  status: text('status', { enum: RECIPE_PHOTO_STATUSES }).notNull().default('uploading'),
+  rawStoragePath: text('raw_storage_path'),
+  rawContentType: text('raw_content_type').notNull(),
+  rawByteSize: integer('raw_byte_size').notNull(),
+  originalFilename: text('original_filename'),
+  storagePath: text('storage_path'),
+  contentType: text('content_type'),
+  byteSize: integer('byte_size'),
+  width: integer('width'),
+  height: integer('height'),
+  position: integer('position'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  committedAt: timestamp('committed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  shopRecipeIdx: index('recipe_photos_shop_recipe_idx').on(t.shopId, t.recipeId),
+  committedPositionUnique: uniqueIndex('recipe_photos_committed_position_unique')
+    .on(t.recipeId, t.position)
+    .where(sql`${t.status} = 'committed'`),
+  expiresAtIdx: index('recipe_photos_expires_at_idx')
+    .on(t.expiresAt)
+    .where(sql`${t.expiresAt} IS NOT NULL`),
+  statusCheck: check(
+    'recipe_photos_status_check',
+    sql`${t.status} IN ('uploading', 'ready', 'committed')`,
+  ),
+  stateCheck: check(
+    'recipe_photos_state_check',
+    sql`(${t.status} = 'uploading' AND ${t.rawStoragePath} IS NOT NULL AND ${t.position} IS NULL AND ${t.expiresAt} IS NOT NULL)
+      OR (${t.status} = 'ready' AND ${t.storagePath} IS NOT NULL AND ${t.position} IS NULL AND ${t.expiresAt} IS NOT NULL)
+      OR (${t.status} = 'committed' AND ${t.storagePath} IS NOT NULL AND ${t.position} BETWEEN 0 AND 4 AND ${t.expiresAt} IS NULL)`,
+  ),
+  rawByteSizeCheck: check(
+    'recipe_photos_raw_byte_size_check',
+    sql`${t.rawByteSize} > 0 AND ${t.rawByteSize} <= 10485760`,
+  ),
+  tenantPathCheck: check(
+    'recipe_photos_tenant_path_check',
+    sql`(${t.rawStoragePath} IS NULL OR left(${t.rawStoragePath}, 37) = ${t.shopId}::text || '/')
+      AND (${t.storagePath} IS NULL OR left(${t.storagePath}, 37) = ${t.shopId}::text || '/')`,
+  ),
+})).enableRLS();
+
 export type Category = typeof categories.$inferSelect;
 export type InventoryItem = typeof inventoryItems.$inferSelect;
 export type NewInventoryItem = typeof inventoryItems.$inferInsert;
@@ -257,5 +312,7 @@ export type IngredientConversionDiscrepancy = typeof ingredientConversionDiscrep
 export type NewIngredientConversionDiscrepancy = typeof ingredientConversionDiscrepancies.$inferInsert;
 export type Recipe = typeof recipes.$inferSelect;
 export type NewRecipe = typeof recipes.$inferInsert;
+export type RecipePhoto = typeof recipePhotos.$inferSelect;
+export type NewRecipePhoto = typeof recipePhotos.$inferInsert;
 export type RecipeIngredient = typeof recipeIngredients.$inferSelect;
 export type NewRecipeIngredient = typeof recipeIngredients.$inferInsert;

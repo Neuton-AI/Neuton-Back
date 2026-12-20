@@ -43,6 +43,7 @@ export interface CleanupOptions {
   db: Database;
   deleteObject: (path: string, signal?: AbortSignal) => Promise<void>;
   log: Logger;
+  beforeDrain?: () => Promise<void>;
   now?: () => Date;
   timeoutMs?: number;
   leaseMs?: number;
@@ -91,6 +92,9 @@ export class StorageCleanupDispatcher {
     await this.running;
   }
   private async run(): Promise<number> {
+    if (this.options.beforeDrain) {
+      await this.options.beforeDrain();
+    }
     const { db, log } = this.options;
     const now = (this.options.now ?? (() => new Date()))();
     const token = randomUUID();

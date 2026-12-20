@@ -39,6 +39,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       CREATE TRIGGER recipe_document_version AFTER INSERT OR UPDATE OR DELETE ON ${namespace}.recipes
         FOR EACH ROW EXECUTE FUNCTION public.track_document_version('recipe');
       CREATE TABLE ${namespace}.recipe_ingredients (LIKE public.recipe_ingredients INCLUDING ALL);
+      CREATE TABLE ${namespace}.recipe_photos (LIKE public.recipe_photos INCLUDING ALL);
       CREATE TABLE ${namespace}.general_prices (LIKE public.general_prices INCLUDING ALL);
       CREATE TABLE ${namespace}.media_uploads (LIKE public.media_uploads INCLUDING ALL);
       CREATE TABLE ${namespace}.storage_object_deletions (LIKE public.storage_object_deletions INCLUDING ALL);

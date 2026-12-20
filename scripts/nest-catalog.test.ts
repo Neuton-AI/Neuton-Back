@@ -25,7 +25,7 @@ const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
 const recipe = {
   id: '66666666-6666-6666-6666-666666666666', shopId: SHOP_ID,
   categoryId: category.id, name: 'Reviewed bread', description: null,
-  imageUrl: null, prepTimeMinutes: 0, yieldQuantity: '2.000', yieldUnit: 'portion',
+  imageUrl: null, previewPhotoId: null, prepTimeMinutes: 0, yieldQuantity: '2.000', yieldUnit: 'portion',
   targetMarginPct: null, allergens: ['gluten'],
   steps: [{ stepNumber: 1, instruction: 'Use the reviewed quantity' }],
   isActive: true, status: 'unverified',
@@ -102,6 +102,7 @@ test('recipe list and detail expose reviewed values and include sources only in 
       const { costing, sources, ...publicRecipe } = value;
       assert.deepEqual(publicRecipe, {
         ...JSON.parse(JSON.stringify(recipe)),
+        photos: [],
         orderPricing: { unitPrice: '0.13', unitCost: '0.1000', costComplete: true },
         orderPricingError: null,
       });

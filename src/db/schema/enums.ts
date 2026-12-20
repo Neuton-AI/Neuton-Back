@@ -63,6 +63,9 @@ export type RecipeConversionMode = (typeof RECIPE_CONVERSION_MODES)[number];
 export const MEDIA_KINDS = ['receipt', 'recipe'] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
+export const RECIPE_PHOTO_STATUSES = ['uploading', 'ready', 'committed'] as const;
+export type RecipePhotoStatus = (typeof RECIPE_PHOTO_STATUSES)[number];
+
 /**
  * The Israeli supermarket chains whose public PriceFull feeds populate
  * `general_prices`. Text-typed on purpose (no CHECK constraint), mirroring the

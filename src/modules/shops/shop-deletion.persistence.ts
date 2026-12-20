@@ -7,6 +7,7 @@ import {
   orderPayments,
   orders,
   recipeIngredients,
+  recipePhotos,
   shopMembers,
   shops,
 } from '../../db/schema/index.js';
@@ -22,7 +23,17 @@ async function storagePaths(tx: Transaction, shopId: string) {
     .select({ sources: mediaUploads.sources })
     .from(mediaUploads)
     .where(eq(mediaUploads.shopId, shopId));
-  return uploads.flatMap((upload) => upload.sources.flatMap(sourceStoragePaths));
+  const photos = await tx
+    .select({
+      rawStoragePath: recipePhotos.rawStoragePath,
+      storagePath: recipePhotos.storagePath,
+    })
+    .from(recipePhotos)
+    .where(eq(recipePhotos.shopId, shopId));
+  return [
+    ...uploads.flatMap((upload) => upload.sources.flatMap(sourceStoragePaths)),
+    ...photos.flatMap((photo) => [photo.rawStoragePath, photo.storagePath]),
+  ];
 }
 
 /** Lock the shop, queue its files, then remove shop-owned rows. A thrown error rolls the transaction back. */
