@@ -142,12 +142,14 @@ export class RecipeService {
     input: RecipePatchInput,
   ): Promise<{ recipe: RecipeDto }> {
     requireShopPermission(actor, 'recipes.edit');
-    const { ingredients, ...metadata } = input;
+    const { ingredients, gallery, ...metadata } = input;
     const recipe = await this.persistence.editRecipe(
       actor.shop.id,
       id,
       metadata,
       ingredients && convertEditedIngredients(ingredients),
+      gallery,
+      actor.traceId,
     );
     await this.committed(async () => {
       await this.audit.record(actor, {

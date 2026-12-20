@@ -3,6 +3,13 @@ import type { IngredientConversionSource, RecipeConversionMode } from '../../db/
 import type { OrderPricingResult } from '../../lib/pricing.js';
 import { z } from 'zod';
 import { htmlFree } from '../../lib/safeText.js';
+import {
+  recipeGalleryPatchSchema,
+  type RecipeGalleryPatchInput,
+  type RecipePhotoDto,
+} from './recipe-photos.contracts.js';
+
+export type { RecipeGalleryPatchInput, RecipePhotoDto };
 
 const queryBoolean = z
   .union([
@@ -34,6 +41,8 @@ export interface RecipeDto extends RecipeCostingInput {
   name: string;
   description: string | null;
   imageUrl: string | null;
+  previewPhotoId: string | null;
+  photos: RecipePhotoDto[];
   yieldUnit: string;
   allergens: string[] | null;
   steps: { stepNumber: number; instruction: string }[];
@@ -146,7 +155,9 @@ export const recipeSchema = z.object({
   ingredients: z.array(recipeIngredientSchema).min(1),
 });
 
-export const recipePatchSchema = recipeSchema.partial();
+export const recipePatchSchema = recipeSchema.partial().extend({
+  gallery: recipeGalleryPatchSchema.optional(),
+});
 
 export type CreateRecipeInput = z.infer<typeof recipeSchema>;
 export type RecipePatchInput = z.infer<typeof recipePatchSchema>;

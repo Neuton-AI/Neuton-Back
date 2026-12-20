@@ -102,6 +102,7 @@ test('recipe list and detail expose reviewed values and include sources only in 
       const { costing, sources, ...publicRecipe } = value;
       assert.deepEqual(publicRecipe, {
         ...JSON.parse(JSON.stringify(recipe)),
+        photos: [],
         orderPricing: { unitPrice: '0.13', unitCost: '0.1000', costComplete: true },
         orderPricingError: null,
       });

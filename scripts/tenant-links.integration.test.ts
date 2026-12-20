@@ -28,7 +28,8 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
       CREATE TABLE ${namespace}.document_versions (LIKE public.document_versions INCLUDING ALL);
       CREATE TABLE ${namespace}.document_mutations (LIKE public.document_mutations INCLUDING ALL);
       CREATE TABLE ${namespace}.media_uploads (LIKE public.media_uploads INCLUDING ALL);
-      CREATE TABLE ${namespace}.recipe_ingredients (LIKE public.recipe_ingredients INCLUDING ALL);`);
+      CREATE TABLE ${namespace}.recipe_ingredients (LIKE public.recipe_ingredients INCLUDING ALL);
+      CREATE TABLE ${namespace}.recipe_photos (LIKE public.recipe_photos INCLUDING ALL);`);
     const database = drizzle(connection, { schema: tables });
     h.use({ db: database, deleteObject: async () => {} });
     const foreignShop = randomUUID();

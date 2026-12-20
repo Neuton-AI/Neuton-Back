@@ -252,11 +252,6 @@ export async function applyRecipeGalleryChange(
       : input.currentPreviewPhotoId;
   const previewPhotoId = resolvePreviewPhotoId(photos, candidatePreview);
 
-  await tx
-    .update(recipes)
-    .set({ previewPhotoId, updatedAt: now })
-    .where(and(eq(recipes.id, input.recipeId), eq(recipes.shopId, input.shopId)));
-
   return { photos, previewPhotoId };
 }
 

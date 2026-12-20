@@ -8,7 +8,12 @@ import type { Recipe } from '../../db/schema/catalog.js';
 import { notFound, conflict } from '../../lib/errors.js';
 import { assertCatalogLinks, priceAvailableToShop } from '../../lib/catalogLinks.js';
 import { quantity } from '../../lib/money.js';
-import type { CreateRecipeInput, RecipeDto, RecipeQuery, RecipeSourceDto, RecipePatchInput, PreparedRecipeIngredient, VerifyRecipeInput } from './contracts.js';
+import type { CreateRecipeInput, RecipeDto, RecipeGalleryPatchInput, RecipePhotoDto, RecipeQuery, RecipeSourceDto, RecipePatchInput, PreparedRecipeIngredient, VerifyRecipeInput } from './contracts.js';
+import {
+  applyRecipeGalleryChange,
+  readCommittedRecipePhotos,
+  resolvePreviewPhotoId,
+} from './recipe-photos.persistence.js';
 import type { prepareManualProduct } from '../../lib/manualProduct.js';
 import type { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
 import { saveScrapyPrice } from '../../lib/recipePriceFallback.js';
@@ -80,10 +85,12 @@ async function readLockedRecipeIngredients(
     .for('update');
 }
 
-function mapRecipe(recipe: Recipe): RecipeDto {
+function mapRecipe(recipe: Recipe, photos: RecipePhotoDto[] = []): RecipeDto {
   return {
     id: recipe.id, shopId: recipe.shopId, categoryId: recipe.categoryId,
     name: recipe.name, description: recipe.description, imageUrl: recipe.imageUrl,
+    previewPhotoId: resolvePreviewPhotoId(photos, recipe.previewPhotoId),
+    photos,
     prepTimeMinutes: recipe.prepTimeMinutes, yieldQuantity: recipe.yieldQuantity,
     yieldUnit: recipe.yieldUnit, targetMarginPct: recipe.targetMarginPct,
     allergens: recipe.allergens?.slice() ?? null,
@@ -115,8 +122,12 @@ export class RecipePersistence {
   }
 
   async editRecipe(
-    shopId: string, id: string, input: Omit<RecipePatchInput, 'ingredients'>,
+    shopId: string,
+    id: string,
+    input: Omit<RecipePatchInput, 'ingredients' | 'gallery'>,
     ingredients?: readonly PreparedRecipeIngredient[],
+    gallery?: RecipeGalleryPatchInput,
+    traceId = 'recipe-edit',
   ): Promise<RecipeDto> {
     const patch: Partial<typeof recipes.$inferInsert> = { updatedAt: new Date() };
     if (input.name !== undefined) patch.name = input.name;
@@ -133,13 +144,31 @@ export class RecipePersistence {
     if (input.allergens !== undefined) patch.allergens = input.allergens;
     if (input.steps !== undefined) patch.steps = input.steps ?? [];
 
-    const updated = await this.database.transaction(async (tx) => {
-      const existing = await tx.select({ id: recipes.id }).from(recipes)
+    const result = await this.database.transaction(async (tx) => {
+      const existing = await tx
+        .select({ id: recipes.id, previewPhotoId: recipes.previewPhotoId })
+        .from(recipes)
         .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId)))
         .for('update').limit(1);
       if (!existing[0]) throw notFound('Recipe not found');
 
       const linkUnits = await assertCatalogLinks(tx, shopId, { categoryId: input.categoryId, ingredients });
+
+      let photos: RecipePhotoDto[];
+      if (gallery !== undefined) {
+        const applied = await applyRecipeGalleryChange(tx, {
+          shopId,
+          recipeId: id,
+          currentPreviewPhotoId: existing[0].previewPhotoId,
+          gallery,
+          traceId,
+        });
+        patch.previewPhotoId = applied.previewPhotoId;
+        photos = applied.photos;
+      } else {
+        const photosByRecipe = await readCommittedRecipePhotos(tx, shopId, [id]);
+        photos = photosByRecipe.get(id) ?? [];
+      }
 
       const rows = await tx.update(recipes).set(patch)
         .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId))).returning();
@@ -155,10 +184,11 @@ export class RecipePersistence {
           await tx.insert(recipeIngredients).values(ingredientValues(shopId, id, resolvedIngredients));
         }
       }
-      return rows[0];
+
+      return { recipe: rows[0], photos };
     });
 
-    return mapRecipe(updated);
+    return mapRecipe(result.recipe, result.photos);
   }
 
   async verifyRecipe(shopId: string, id: string, input: VerifyRecipeInput): Promise<RecipeDto> {
@@ -207,10 +237,11 @@ export class RecipePersistence {
         }
       }
 
-      return updated[0];
+      const photosByRecipe = await readCommittedRecipePhotos(tx, shopId, [id]);
+      return { recipe: updated[0], photos: photosByRecipe.get(id) ?? [] };
     });
 
-    return mapRecipe(recipe);
+    return mapRecipe(recipe.recipe, recipe.photos);
   }
 
   async listRecipes(shopId: string, query: RecipeQuery): Promise<RecipeDto[]> {
@@ -220,7 +251,12 @@ export class RecipePersistence {
     if (query.search) conditions.push(sql`${recipes.name} ilike ${`%${query.search}%`}`);
     const rows = await this.database.select().from(recipes)
       .where(and(...conditions)).orderBy(asc(recipes.name));
-    return rows.map(mapRecipe);
+    const photosByRecipe = await readCommittedRecipePhotos(
+      this.database,
+      shopId,
+      rows.map((row) => row.id),
+    );
+    return rows.map((row) => mapRecipe(row, photosByRecipe.get(row.id) ?? []));
   }
 
   async archiveRecipe(shopId: string, id: string): Promise<boolean> {
@@ -244,7 +280,8 @@ export class RecipePersistence {
     const [recipe] = await this.database.select().from(recipes)
       .where(and(eq(recipes.id, id), eq(recipes.shopId, shopId))).limit(1);
     if (!recipe) throw notFound('Recipe not found');
-    return mapRecipe(recipe);
+    const photosByRecipe = await readCommittedRecipePhotos(this.database, shopId, [id]);
+    return mapRecipe(recipe, photosByRecipe.get(id) ?? []);
   }
 
   async recipeSources(shopId: string, id: string): Promise<RecipeSourceDto[]> {
