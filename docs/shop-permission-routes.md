@@ -43,8 +43,8 @@ All order mutations project fresh output, nested totals, conflict details, and s
 | `GET /api/v1/recipes/:id` | `recipes.view` for detail and sync snapshots. Archived records can still be read by ID. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [archive and sync](../scripts/document-sync.integration.test.ts) |
 | `POST /api/v1/recipes` | `recipes.create` for manual recipe creation in pending review. Enforces the recipe cap for the shop's effective tier. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [recipe cap](../scripts/billing-recipe-quota.integration.test.ts) |
 | `PATCH /api/v1/recipes/:id` | `recipes.edit` for metadata, ingredient, and gallery edits. | [Catalog HTTP](../scripts/nest-catalog.test.ts), [scoped links](../scripts/tenant-links.integration.test.ts), [recipe gallery](../scripts/recipe-photos-gallery.integration.test.ts) |
-| `POST /api/v1/recipes/:id/photos/presign` | `recipes.edit` for recipe-scoped product photo staging grants. | [Photo staging](../scripts/recipe-photos-upload.integration.test.ts) |
-| `POST /api/v1/recipes/:id/photos/:photoId/stage` | `recipes.edit` for validating and normalizing staged recipe photos. | [Photo staging](../scripts/recipe-photos-upload.integration.test.ts) |
+| `POST /api/v1/recipes/:id/photos/presign` | `recipes.edit` for recipe-scoped product photo staging grants. | [Recipe gallery](../scripts/recipe-photos-gallery.integration.test.ts) |
+| `POST /api/v1/recipes/:id/photos/:photoId/stage` | `recipes.edit` for validating and normalizing staged recipe photos. | [Recipe gallery](../scripts/recipe-photos-gallery.integration.test.ts) |
 | `POST /api/v1/recipes/:id/photos/:photoId/download-url` | `recipes.view` for short-lived display access to committed recipe photos. | [Recipe gallery](../scripts/recipe-photos-gallery.integration.test.ts) |
 | `POST /api/v1/recipes/:id/manual-product` | `recipes.edit` for creating a product price in the recipe editor. | [Manual product](../scripts/manual-product.test.ts) |
 | `POST /api/v1/recipes/:id/barcode-price` | `recipes.edit` for barcode lookup and saving a price. | [Recipe editor](../scripts/recipe-editor.test.ts) |
