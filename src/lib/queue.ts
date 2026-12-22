@@ -5,10 +5,6 @@ import type { MediaKind } from '../db/schema/enums.js';
 
 export const QUEUE_NAME = 'neuton-media';
 
-/**
- * Upstash requires TLS and forbids the blocking/`maxRetriesPerRequest` patterns
- * BullMQ needs, so connection options are explicit here.
- */
 export function createRedisConnection(): Redis {
   return new Redis(env.UPSTASH_REDIS_URL, {
     maxRetriesPerRequest: null,
@@ -24,11 +20,9 @@ export interface MediaJobData {
   shopId: string;
   uploadedBy: string | null;
   kind: MediaKind;
-  /** Correlation id of the API request that enqueued this job (issue #99). */
   traceId?: string;
 }
 
-/** The worker validates the identity and kind before processing a queue payload. */
 export type ReceivedMediaJob = Omit<MediaJobData, 'kind' | 'uploadId' | 'quotaLeaseToken'> & {
   kind: string;
   uploadId?: string;
@@ -64,7 +58,6 @@ export function mediaJobId(uploadId: string, quotaLeaseToken: string) {
   return `upload-${uploadId}-${quotaLeaseToken}`;
 }
 
-/** Stable group IDs make dispatch retries safe, including retrying a retained failed job. */
 export async function enqueueMediaJobOn(
   mediaQueue: Pick<Queue<MediaJobData>, 'getJob' | 'add'>,
   data: MediaJobData,

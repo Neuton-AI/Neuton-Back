@@ -29,7 +29,6 @@ function mapOutgoing(row: Omit<OutgoingShopInvitation, 'createdAt'> & { createdA
 }
 
 function lockShop(tx: Transaction, shopId: string) {
-  // Match shop deletion's lock order. Every team write takes the shop lock first.
   return tx.select({ id: shops.id }).from(shops).where(eq(shops.id, shopId)).for('no key update');
 }
 
@@ -133,7 +132,6 @@ export class ShopTeamService {
         metadata: { memberUserId: member.userId, previousRole: member.role },
       }, tx);
     });
-    // Revalidate open streams on this process. Other instances recheck on heartbeat.
     this.events.changed(actor.shop.id);
   }
 
@@ -257,7 +255,6 @@ export class ShopTeamService {
       const { shopId } = invite;
       const [shop] = await lockShop(tx, shopId);
       if (!shop) throw notFound('Invitation not found');
-      // Account deletion cascades to invitations. Lock the account before updating the invite.
       const [recipient] = await tx.select({ id: users.id }).from(users).where(eq(users.id, recipientId)).for('key share');
       if (!recipient) throw notFound('Invitation not found');
       const { offeredRole } = await resolvePending(tx, { invitationId, shopId, recipientId }, decision);

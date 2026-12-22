@@ -1,13 +1,3 @@
-/**
- * The verification transaction behind `POST /receipts/:id/verify`.
- *
- * Extracted from the route so the row-lock behaviour can be exercised directly
- * against a real Postgres. Locking, not arithmetic, is the substance here: a
- * transaction alone does not stop two verifications of receipts sharing a SKU
- * from both reading the same quantity before either writes, and the fix — locking
- * every affected inventory row in ascending id order — only means anything if it
- * survives contact with a real lock manager.
- */
 import { and, eq } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { receipts, receiptItems } from '../db/schema/index.js';
@@ -80,10 +70,6 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
     const receipt = receiptRows[0];
     if (!receipt) throw notFound('Receipt not found');
 
-    // Verified exactly once. Refusing the second attempt with a 409 is what
-    // makes this endpoint safe to retry: no retry can apply the purchase twice.
-    // Taking the receipt lock above is what makes the check atomic rather than a
-    // check-then-act race two parallel requests can both pass.
     if (receipt.status === 'verified') {
       throw conflict('Receipt is already verified');
     }
@@ -109,7 +95,6 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
     let accepted = 0;
     let rejected = 0;
 
-    // Match the deterministic history ordering for purchases within one receipt.
     for (const submitted of [...items].sort((a, b) => a.id.localeCompare(b.id))) {
       const stored = byId.get(submitted.id)!;
       const rawName = submitted.rawName ?? stored.rawName;
@@ -133,8 +118,6 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
         baseUnitAmount,
       };
 
-      // A rejected line resolves no SKU and writes no stock movement. Creating one
-      // anyway would leave inventory for something nobody bought.
       if (!submitted.accepted) {
         rejected += 1;
         decisions.push({
@@ -147,22 +130,12 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
       accepted += 1;
       const inventoryItemId = await findOrCreateInventoryItem(tx, shopId, rawName, srcUnit);
 
-      // Nothing was applied before this moment, so the whole accepted quantity
-      // is what goes into stock — there is no earlier contribution to net out
-      // against. The vision worker only extracts; it has never moved a unit
-      // since N-28. The 409 on an already-verified receipt above is what keeps
-      // this running at most once per receipt, so there is no second full apply
-      // to worry about either.
       decisions.push({
         ...decision,
         inventoryItemId,
       });
     }
 
-    // One lock acquisition for the whole receipt, always in ascending id order.
-    // Locking per line as we walked the body would take the same rows in request
-    // order, which is exactly how two receipts listing shared SKUs differently
-    // deadlock each other.
     const snapshots = await lockInventoryRows(
       tx,
       decisions
@@ -185,8 +158,6 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
         history = await loadBaseUnitPurchases(tx, shopId, decision.inventoryItemId, baseUnit);
         purchaseHistory.set(historyKey, history);
       }
-      // Inventory now holds a total. Only receipt history can supply a missing
-      // per-package measurement; reusing the inventory total would multiply it again.
       const baseUnitAmount = decision.baseUnitAmount ??
         toNumber(history[0]?.baseUnitAmount);
       const baseUnitCost = decision.submitted.baseUnitCost ??
@@ -218,10 +189,6 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
 
       if (decision.quantity <= 0) continue;
 
-      // Thread the state forward within the loop. Two accepted lines naming the
-      // same SKU both start from the locked snapshot; without carrying the result
-      // of the first write into the second, the later write would silently drop
-      // the earlier line's quantity and cost.
       const next = await applyPurchaseFrom(
         tx,
         decision.inventoryItemId,
@@ -239,11 +206,8 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
         inventoryItemId: decision.inventoryItemId,
       };
 
-      // Corrections land only when supplied. An omitted field means the reviewer
-      // agreed with the extraction, not that they blanked it out.
       if (submitted.rawName !== undefined) patch.rawName = decision.rawName;
       if (submitted.rawMaterialName !== undefined) patch.rawMaterialName = decision.rawMaterialName;
-      // The column and its partial index exist, but nothing has ever written it.
       if (submitted.rawSku !== undefined) patch.rawSku = submitted.rawSku;
       if (submitted.srcUnit !== undefined) patch.srcUnit = decision.srcUnit;
       if (submitted.quantity !== undefined) patch.quantity = qty(decision.quantity);

@@ -13,7 +13,6 @@ function omitFields(value: unknown, fields: ReadonlySet<string>): unknown {
     .map(([key, field]) => [key, omitFields(field, fields)]));
 }
 
-/** Used only on order output envelopes, including historical JSON. */
 export function projectOrderResponse<T>(actor: ActorContext, body: T): PublicOrderResponse<T> {
   const fields = new Set<string>();
   if (!hasShopPermission(actor.role, 'orders.view_profit')) {

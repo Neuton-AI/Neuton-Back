@@ -11,7 +11,6 @@ type BarcodePriceInput = {
   rawSrcUnit: string;
 };
 
-/** Resolve an exact SKU, including a zero-padded GTIN-14 equivalent of an EAN-13. */
 export async function prepareBarcodePrice(input: BarcodePriceInput, search: ProductSearch) {
   let matches = await getValidSkuEnrichment(input.barcode, search);
   if (matches.length === 0 && /^0\d{13}$/.test(input.barcode)) {

@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { AppError } from '../errors.js';
 
-// The API returns raw camelCase columns, not normalized package fields.
 const productSchema = z.object({
   countryCode: z.string(),
   chainId: z.string().min(1),

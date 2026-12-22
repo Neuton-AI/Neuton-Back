@@ -27,7 +27,6 @@ export const recipeQuerySchema = z
 export const recipeIdSchema = z.object({ id: z.string().uuid() });
 export type RecipeQuery = z.infer<typeof recipeQuerySchema>;
 
-/** Costing only depends on these recipe values, not on a database row. */
 export interface RecipeCostingInput {
   id: string;
   prepTimeMinutes: number;
@@ -95,7 +94,6 @@ export interface RecipeCostingDto {
   laborCost: number;
   batchCost: number | null;
   retailPrice: number | null;
-  /** Preserve the existing incomplete-result representation. */
   appliedMarginPercent: number | '0.00';
   yieldQuantity: number;
   inStock: boolean;

@@ -33,7 +33,6 @@ export interface AuditInput {
   metadata?: Record<string, unknown> | null;
 }
 
-/** Structured security/event trail written to `audit_logs` (and mirrored to Pino). */
 export async function recordAudit(input: AuditInput, database: Pick<Database, 'insert'> = db): Promise<void> {
   await database.insert(auditLogs).values({
     shopId: input.shopId,

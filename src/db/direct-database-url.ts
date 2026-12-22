@@ -1,4 +1,3 @@
-/** Require an explicit direct connection URL and reject transaction poolers. */
 export function resolveDirectDatabaseUrl(directDatabaseUrl?: string): string {
   const url = directDatabaseUrl?.trim();
   if (!url) {

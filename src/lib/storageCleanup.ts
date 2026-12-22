@@ -50,7 +50,6 @@ export interface CleanupOptions {
   batchSize?: number;
 }
 
-/** A leased deletion-specific outbox; importing it never starts a background timer. */
 export class StorageCleanupDispatcher {
   private running?: Promise<number>;
   private timer?: ReturnType<typeof setInterval>;
@@ -103,7 +102,6 @@ export class StorageCleanupDispatcher {
       now.getTime() + Math.max(timeout * 2, this.options.leaseMs ?? 60000),
     );
     const limit = Math.max(1, Math.min(20, this.options.batchSize ?? 10));
-    // One short atomic SQL statement claims work and releases DB locks before R2 I/O.
     const rows = await db.execute(sql`with due as (
       select id from storage_object_deletions where next_attempt_at <= ${now.toISOString()}::timestamptz
       and (lease_until is null or lease_until <= ${now.toISOString()}::timestamptz)

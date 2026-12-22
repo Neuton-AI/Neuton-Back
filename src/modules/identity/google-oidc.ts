@@ -60,7 +60,6 @@ export function createGoogleOidc(config: Pick<GoogleConfig, 'clientId' | 'client
     clientSecret: config.clientSecret,
     redirectUri: config.redirectUri,
     issuers: acceptedIssuers,
-    // The library's default interceptors can log token response bodies.
     useAuthRequestParameters: false,
     transporterOptions: { fetchImplementation, timeout: 5_000, redirect: 'error', retryConfig: { retry: 0 } },
   });

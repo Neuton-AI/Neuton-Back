@@ -22,7 +22,6 @@ export const users = pgTable('users', {
   email: text('email').notNull(),
   passwordHash: text('password_hash'),
   securityVersion: integer('security_version').notNull().default(0),
-  // Increment on link and unlink in the same transaction that locks the account.
   googleLinkRevision: integer('google_link_revision').notNull().default(0),
   fullName: text('full_name'),
   avatarUrl: text('avatar_url'),
@@ -49,14 +48,6 @@ export const shops = pgTable('shops', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   name: text('name').notNull(),
   slug: text('slug').notNull(),
-  /**
-   * High-water mark of this shop's order sequence (N-105).
-   *
-   * `POST /orders` increments it with a single `UPDATE … RETURNING` inside the
-   * order's creation transaction, so the shop row doubles as the sequence lock:
-   * concurrent creates queue on it and can neither duplicate nor skip a number,
-   * and a rolled-back create takes its number back with it.
-   */
   lastOrderNumber: integer('last_order_number').notNull().default(0),
   syncRevision: bigint('sync_revision', { mode: 'bigint' }).notNull().default(sql`0`),
   currency: char('currency', { length: 3 }).notNull().default('USD'),

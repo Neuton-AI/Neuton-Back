@@ -23,14 +23,8 @@ export const PERIOD_DAYS: Record<Period, number> = {
   '12m': 365,
 };
 
-/**
- * Collaborators the reporting queries run against. Injected so the aggregations
- * can be tested against scripted rows instead of a live database; production
- * always uses `defaultAnalyticsDeps`.
- */
 export interface AnalyticsDeps {
   db: Database;
-  /** Injected so a test can pin "now" instead of depending on the wall clock. */
   now: () => Date;
 }
 
@@ -57,76 +51,31 @@ export function previousPeriodStart(
   return start;
 }
 
-/** Share change as a percentage. A nonzero change from zero reports a signed 100%. */
 export function trendPercent(current: number, previous: number): number {
   if (previous === 0) return current === 0 ? 0 : Math.sign(current) * 100;
   return Math.round(((current - previous) / Math.abs(previous)) * 1000) / 10;
 }
 
-/**
- * The day a receipt's spend is booked against.
- *
- * `receipt_date` is nullable — the vision model often cannot read a date off the
- * document — and a window filter of `receipt_date >= $from` then drops the row
- * silently, because `null >= $from` is null rather than true. Undated spend is
- * booked on the day the shop recorded the receipt instead: deterministic, inside a
- * real window, and still counted against net profit.
- */
 export const receiptSpendDay = sql`coalesce(${receipts.receiptDate}, (${receipts.createdAt} at time zone 'UTC')::date)`;
 
-/**
- * Window filter for receipt spend. Never mention `receipt_date is not null`: an
- * undated receipt belongs in the totals, not in a bucket nobody can see.
- *
- * The bounds are bound as ISO strings and cast, never as `Date` objects: the
- * `postgres` driver refuses to serialize a `Date` for the parameter type the
- * server infers here, so a real dashboard request crashed with
- * `ERR_INVALID_ARG_TYPE` on every window predicate. The cast reproduces the
- * exact UTC-midnight semantics `periodStart` already computes.
- */
 export function spentSince(start: Date, before?: Date): SQL {
   return before === undefined
     ? sql`${receiptSpendDay} >= ${start.toISOString()}::date`
     : sql`${receiptSpendDay} >= ${start.toISOString()}::date and ${receiptSpendDay} < ${utcInstant(before)}::date`;
 }
 
-/** ISO instant for a window bound; see the note on `spentSince`. */
 function utcInstant(date: Date): string {
   return date.toISOString();
 }
 
-/**
- * Expense total for a window, plus how much of it had no date on the receipt.
- *
- * The undated counters only see rows that move money: a verified receipt whose
- * total is null or 0.00 sits inside `expenses` contributing nothing, so counting
- * it would report undated spend that does not exist (`count: 1, amount: 0`).
- */
 export const expenseTotalsFields = {
   expenses: sql<string>`coalesce(sum(${receipts.totalAmount}),0)`,
   undatedCount: sql<number>`count(*) filter (where ${receipts.receiptDate} is null and coalesce(${receipts.totalAmount},0) <> 0)::int`,
   undatedAmount: sql<string>`coalesce(sum(${receipts.totalAmount}) filter (where ${receipts.receiptDate} is null and coalesce(${receipts.totalAmount},0) <> 0),0)`,
 };
 
-/**
- * Receipts that count as spend.
- *
- * As of N-28 the worker only extracts, so a receipt sits at `unverified` until a
- * person approves it — and money spent but not yet approved is not money spent.
- * An `unverified` receipt therefore contributes nothing to any total here.
- */
 export const countedAsSpend = eq(receipts.status, 'verified');
 
-/**
- * Orders that count as sales.
- *
- * A cancelled order keeps its row and its number so the per-shop invoice
- * sequence stays auditable (N-105), but a void is not a sale: leaving one in
- * these totals would put money on the dashboard that cancelling was meant to
- * take off — the exact phantom the old hard delete used to hide. Exported so
- * `scripts/analytics.test.ts` can pin the predicate itself, because a wrong one
- * here does not throw, it just reports plausible numbers.
- */
 export const countedAsSale = ne(orders.status, 'cancelled');
 const totalOrderProfit = sql<string>`coalesce(sum(${orders.profitSnapshot}),0)`;
 
@@ -227,11 +176,6 @@ export class AnalyticsPersistence {
         orderCount: orderTotals[0]?.count ?? 0,
         profitMarginPercent:
           revenue > 0 ? Math.round((netProfit / revenue) * 1000) / 10 : 0,
-        /**
-         * Spend that is inside the totals above but had no date on the document,
-         * so it was booked on its upload day. Surfaced so the UI can say so
-         * instead of the total quietly disagreeing with the receipts list.
-         */
         undatedExpenses: {
           count: expenseTotals[0]?.undatedCount ?? 0,
           amount: toNumber(expenseTotals[0]?.undatedAmount),
@@ -389,7 +333,6 @@ async function lowStockItems(deps: AnalyticsDeps, shopId: string) {
   }));
 }
 
-/** Daily net-profit series for the Dashboard graph. */
 async function profitGraph(
   deps: AnalyticsDeps,
   shopId: string,
@@ -425,16 +368,6 @@ async function profitGraph(
     .groupBy(receiptSpendDay)
     .orderBy(receiptSpendDay);
 
-  /**
-   * Every day with money in it, not only the days with sales: an expense day with
-   * no orders — including the upload day of an undated receipt — still moves net
-   * profit, so dropping it would leave the series short of `summary.expenses`.
-   *
-   * A day whose net profit rounds to 0.00 is not money in it and never becomes a
-   * point — whether it is a day with no movement at all, or a day where revenue
-   * exactly cancelled out cost, delivery and expenses. Red days and green days
-   * both stay; only the flat zero goes.
-   */
   const byDay = new Map<
     string,
     { revenue: number; orderProfit: number; expenses: number }

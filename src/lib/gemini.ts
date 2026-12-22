@@ -7,29 +7,16 @@ import { stripHtml } from './safeText.js';
 import type { MediaKind } from '../db/schema/enums.js';
 import { VOLUME_UNIT_ML, type BaseUnits } from './supermarket/conversion.js';
 
-/**
- * Creates an AbortController that fires after the configured Gemini request timeout.
- * Used to enforce a hard deadline on the underlying HTTP call via AbortSignal.
- */
 function createGeminiAbortSignal(): AbortSignal {
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort(new Error(`Gemini request timed out after ${env.GEMINI_REQUEST_TIMEOUT_MS}ms`));
   }, env.GEMINI_REQUEST_TIMEOUT_MS);
-  timer.unref(); // Don't prevent process exit while waiting
-  // Clean up timer if aborted early
+  timer.unref();
   controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   return controller.signal;
 }
 
-/**
- * Vision models in fallback order. Google serves each model from its own
- * capacity pool, so a 503 on one frequently succeeds on another — that rotation
- * is the whole point. The walk is strictly in declared order: on failure the
- * next model is tried immediately, and the job-level retry budget belongs to
- * BullMQ, not to this loop.
- * Configurable via GEMINI_MODELS so the list can be retuned without a redeploy.
- */
 const MODELS = env.GEMINI_MODELS.split(',')
   .map((m) => m.trim())
   .filter(Boolean);
@@ -212,13 +199,6 @@ const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
 
 const client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
 
-/**
- * Coerces a model-returned value to a finite number, or null when unreadable.
- * Models frequently ignore `responseSchema` and answer numerics as strings
- * (`"3.00"`, `"1,290.50"`, `"₪12.90"`), so strings are stripped of currency
- * symbols, grouping commas and whitespace before parsing. Anything
- * unparseable stays null — never invented, never zero.
- */
 export function asNumber(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : null;
@@ -234,9 +214,6 @@ export function asNumber(value: unknown): number | null {
 
 function asString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
-  // Model output is untrusted — a document image can carry markup the
-  // model happily echoes back, so it is stripped here, at the trust boundary,
-  // before any extraction value can reach a table (issue #116).
   const cleaned = stripHtml(value).trim();
   return cleaned.length > 0 ? cleaned : null;
 }
@@ -291,12 +268,6 @@ function parseEstimatedEquivalents(value: unknown): RecipeEstimatedEquivalents |
   return Object.keys(equivalents).length > 0 ? equivalents : null;
 }
 
-/**
- * Raised when a model answers but the payload is unusable (empty text, or JSON
- * that will not parse). Distinct from an API error: nothing is wrong with the
- * request, the model just did not honour the response schema. Worth another
- * model, because older vision models often ignore `responseSchema` outright.
- */
 class UnusableResponseError extends Error {
   constructor(
     readonly model: string,
@@ -307,27 +278,12 @@ class UnusableResponseError extends Error {
   }
 }
 
-/**
- * Walks `models` in declared order, first to last, advancing to the next model
- * on every non-permanent failure. There is no randomness, no shared memory of
- * which models recently failed, and no sleep between models: a model that just
- * 429'd hands over to the next one immediately.
- *
- * Exhaustion always throws. The retry budget belongs to BullMQ, so the throw
- * ends this attempt and the next job attempt restarts the walk from the first
- * model.
- *
- * `call` is injected so the policy is unit-testable without a Gemini key or a
- * network, which is why this lives beside the client rather than around it.
- */
 export async function walkModels<T>(
   models: readonly string[],
   call: (model: string) => Promise<T>,
   context: LogContext = {},
 ): Promise<T> {
   let lastError: unknown;
-  // A walk where *every* model answered "not found" never got a single usable
-  // response, so the list itself is misconfigured rather than the parse failing.
   let everyFailureWasUnknownModel = true;
 
   for (let attempt = 1; attempt <= models.length; attempt++) {
@@ -339,9 +295,6 @@ export async function walkModels<T>(
       attemptContext.info({ durationMs: Date.now() - startedAt }, 'gemini model call succeeded');
       return result;
     } catch (error) {
-      // Auth, billing, malformed requests and oversize payloads fail
-      // identically on every model, so they end the job immediately instead of
-      // burning the rest of the list.
       const fatal = isPermanentError(error);
       if (fatal) throw error;
 
@@ -353,8 +306,6 @@ export async function walkModels<T>(
   }
 
   if (everyFailureWasUnknownModel) {
-    // Plain language: the raw upstream payload names the project and leaks
-    // account internals, and the actionable part is the list, not the parse.
     throw new Error(
       `No available vision model. Tried and rejected as unavailable: ${[...models].join(', ')}. Update GEMINI_MODELS.`,
     );
@@ -362,10 +313,6 @@ export async function walkModels<T>(
   throw lastError;
 }
 
-/**
- * Calls one model with the shared structured-extraction contract, or throws:
- * an unusable answer is just another reason to advance to the next model.
- */
 async function runStructured<T>(
   kind: MediaKind,
   parts: Part[],
@@ -377,7 +324,6 @@ async function runStructured<T>(
   return walkModels(
     MODELS,
     async (model) => {
-      // const abortSignal = createGeminiAbortSignal();
       const response = await client.models.generateContent({
         model,
         contents: [{ role: 'user', parts: [...parts, { text: instruction }] }],
@@ -385,7 +331,6 @@ async function runStructured<T>(
           responseMimeType: 'application/json',
           responseSchema: JSON.parse(schema) as unknown as Record<string, unknown>,
           temperature: 0.1,
-          // abortSignal,
         },
       });
 
@@ -394,8 +339,6 @@ async function runStructured<T>(
       try {
         return normalize(parseJson(text), model);
       } catch (error) {
-        // A successful HTTP response is not a successful extraction until its
-        // structure and normalized values have crossed our local boundary.
         if (error instanceof UnusableResponseError) throw error;
         throw new UnusableResponseError(model, 'returned invalid extraction JSON');
       }
@@ -407,7 +350,6 @@ async function runStructured<T>(
 export interface DocumentInput {
   mimeType: string;
   data: string;
-  /** When present, includes every source (including the first) in document order. */
   sources?: { mimeType: string; data: string }[];
 }
 

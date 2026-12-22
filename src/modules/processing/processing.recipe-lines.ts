@@ -77,7 +77,6 @@ export async function resolveRecipeLines(
     }
   }
 
-  // Concurrent multi-line scans acquire shared factor locks in the same order.
   pending.sort((a, b) => {
     if (a.sortKey < b.sortKey) return -1;
     return Number(a.sortKey > b.sortKey);

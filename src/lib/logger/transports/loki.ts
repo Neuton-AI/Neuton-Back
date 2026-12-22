@@ -5,12 +5,6 @@ import type { LogLevel } from '../types.js';
 import type { Transport, TransportContext } from './index.js';
 import { REDACT_CENSOR, REDACT_PATHS, SERIALIZERS } from './shared.js';
 
-/**
- * pino-loki maps `log.level` onto a Loki stream label through a numeric-keyed
- * table (10→debug, 30→info, …). Our facade serializes levels as strings
- * (`formatters.level`), which would fall through to `info` for every line, so
- * the table is re-keyed by label name.
- */
 const STRING_LEVEL_MAP = {
   debug: 'debug',
   info: 'info',
@@ -19,7 +13,6 @@ const STRING_LEVEL_MAP = {
   fatal: 'critical',
 } as unknown as Record<number, LokiLogLevel>;
 
-/** The pino.transport() thread stream we must drain before the process exits. */
 interface TransportStream {
   write(chunk: string): boolean;
   end(): void;
@@ -29,12 +22,6 @@ interface TransportStream {
   readonly destroyed?: boolean;
 }
 
-/**
- * Production transport: writes JSON lines to `pino-loki`, which batches them
- * (~5s) inside a worker thread and pushes to GRAFANA_LOG_URL with Basic Auth
- * when a Loki user is configured. `service`/`environment` become Loki stream
- * labels; everything else (version, pid, traceId, …) stays in the JSON body.
- */
 export class LokiTransport implements Transport {
   readonly #pino: PinoLogger;
   readonly #stream: TransportStream;
@@ -53,14 +40,11 @@ export class LokiTransport implements Transport {
         headers: !username && token ? { Authorization: `Bearer ${token}` } : undefined,
         levelMap: STRING_LEVEL_MAP,
         batching: { interval: 5, maxBufferSize: 10_000 },
-        // All context rides in the JSON body; Loki structured metadata is
-        // string-only and would coerce numbers/objects.
         structuredMetaKey: false,
         silenceErrors: false,
       },
     });
     stream.on('error', (error) => {
-      // After end() begins, writes race the shutdown flush; that is expected.
       if (!this.#ending) console.error(`[logger] loki transport error: ${error.message}`);
     });
     this.#stream = stream;
@@ -85,12 +69,6 @@ export class LokiTransport implements Transport {
     this.#pino[level](meta, message);
   }
 
-  /**
-   * Drains the worker thread: `end()` flushes queued lines into the worker
-   * and waits for it to consume them; the worker's exit then awaits
-   * pino-loki's own `close()` — which pushes the last partial batch — before
-   * `close` fires here. The timeout only guards a hung worker.
-   */
   async flush(): Promise<void> {
     if (this.#stream.destroyed) return;
     this.#ending = true;

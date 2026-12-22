@@ -45,7 +45,6 @@ async function compareEstimate(
   const differencePct = calculateDiscrepancyPct(cachedFactor, freshFactor);
   if (differencePct === null) return null;
   const tolerancePct = env.RECIPE_CONVERSION_DISCREPANCY_PCT;
-  // Account for rounding of the cached numeric(24, 12) value at the inclusive boundary.
   const storageErrorPct = (100 + tolerancePct) * 0.5e-12 / cachedFactor;
   if (differencePct - tolerancePct <= storageErrorPct) {
     await tx.update(factors)
@@ -70,7 +69,6 @@ async function compareEstimate(
   return discrepancy;
 }
 
-/** Resolve one scan line in its recipe-save transaction. The caller consumes each line once. */
 export async function resolveCachedConversion(
   tx: DatabaseTransaction,
   key: IngredientConversionKey,
@@ -100,7 +98,6 @@ export async function resolveCachedConversion(
         },
       };
     }
-    // Under READ COMMITTED this new statement sees the concurrent insert's committed row.
     [saved] = await readActiveFactor(tx, key);
     if (!saved) throw new Error('Active conversion changed during recipe save');
   }

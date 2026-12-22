@@ -204,10 +204,6 @@ export async function applyRecipeGalleryChange(
   }
 
   const now = new Date();
-  // Re-index positions 0..n-1 cleanly without violating the unique index:
-  // Any kept row whose position decreases (because earlier rows were removed) is updated in ascending index order.
-  // Since keptRows is sorted by existing position ASC, keptRows[i].position >= i,
-  // and every row at position < keptRows[i].position was either deleted or already moved to < i.
   for (let index = 0; index < keptRows.length; index++) {
     const row = keptRows[index]!;
     if (row.position !== index) {

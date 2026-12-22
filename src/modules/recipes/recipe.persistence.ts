@@ -267,7 +267,6 @@ export class RecipePersistence {
       .returning({ id: recipes.id });
     if (updated) return true;
 
-    // A new mutation on an archived recipe advances the revision for sync acknowledgement.
     const [archived] = await this.database.update(recipes)
       .set({ updatedAt: new Date() })
       .where(and(scope, eq(recipes.isActive, false)))

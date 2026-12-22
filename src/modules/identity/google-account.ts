@@ -38,7 +38,6 @@ export async function googleSignInAccount(tx: Transaction, { identity, observedL
   return { account, outcome: 'signed_up' as const };
 }
 
-// The attempt store holds the initiating account lock while applying the proof.
 export async function linkGoogleAccount(tx: Transaction, userId: string, { issuer, subject }: GoogleIdentity) {
   const [inserted] = await tx.insert(googleIdentities).values({ userId, issuer, subject })
     .onConflictDoNothing().returning({ userId: googleIdentities.userId });

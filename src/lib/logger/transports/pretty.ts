@@ -4,11 +4,6 @@ import type { LogLevel } from '../types.js';
 import type { Transport, TransportContext } from './index.js';
 import { REDACT_CENSOR, REDACT_PATHS, SERIALIZERS } from './shared.js';
 
-/**
- * Dev transport: pino-pretty runs as an in-process Transform (no worker
- * thread), so the process stays exitable — which is what made pino-pretty
- * unusable as a `transport.target` in tests and CI.
- */
 export class PrettyTransport implements Transport {
   readonly #pino: PinoLogger;
   readonly #stream: { flush?: () => void };

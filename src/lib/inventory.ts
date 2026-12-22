@@ -1,19 +1,9 @@
-/**
- * Inventory writes used by the receipt verification endpoint.
- *
- * Since N-28 these belong to verification alone: the vision worker only
- * extracts line data and saves it with `inventory_item_id` null, so stock
- * never moves until a human accepts a line. Every function takes the handle it
- * writes through instead of reaching for a module-level client, so the caller's
- * whole receipt update stays inside one transaction.
- */
 import { and, asc, desc, eq, gt, inArray, isNotNull } from 'drizzle-orm';
 import { inventoryItems, receiptItems, receipts } from '../db/schema/index.js';
 import { INVENTORY_UNITS, type InventoryUnit } from '../db/schema/enums.js';
 import { quantity as qty, unitCost } from './money.js';
 import { applyWeightedAverage, type InventoryCostUpdate } from './pricing.js';
 
-/** The quantity and average cost one weighted-average step is computed from. */
 export interface InventorySnapshot {
   currentQuantity: string;
   averageUnitCost: string;
@@ -30,12 +20,6 @@ export interface InventoryMaterial {
   baseUnitAverageCost: number;
 }
 
-/**
- * A Drizzle client or a transaction handle. Both build the same queries and the
- * helpers below chain a handful of builder methods, so the handle itself is
- * typed loosely and every call site that passes one stays type-checked.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type InventoryDb = any;
 
 function normalizeName(name: string): string {
@@ -104,14 +88,6 @@ export async function findOrCreateInventoryItem(
   return created[0]?.id ?? null;
 }
 
-/**
- * Locks several inventory rows at once, keyed by id, for a receipt that touches
- * more than one SKU.
- *
- * The ascending `id` order is load-bearing, not cosmetic: every caller must
- * take its locks in the same order, or two receipts listing the same SKUs in
- * opposite order deadlock each other.
- */
 export async function lockInventoryRows(
   db: InventoryDb,
   inventoryItemIds: string[],
@@ -149,7 +125,6 @@ export async function lockInventoryRows(
   return locked;
 }
 
-/** Saves total base units and purchase costs while the caller holds its row lock. */
 export async function writeInventoryMaterial(
   db: InventoryDb,
   inventoryItemId: string,
@@ -168,7 +143,6 @@ export async function writeInventoryMaterial(
     .where(eq(inventoryItems.id, inventoryItemId));
 }
 
-/** Latest verified purchases, newest first. Call only after locking the inventory row. */
 export interface BaseUnitPurchase {
   baseUnitCost: string;
   baseUnitAmount: string;
@@ -200,7 +174,6 @@ export async function loadBaseUnitPurchases(
     .limit(20);
 }
 
-/** Writes a computed inventory state, stamping `updated_at`. */
 export async function writeInventoryState(
   db: InventoryDb,
   inventoryItemId: string,
@@ -217,15 +190,6 @@ export async function writeInventoryState(
     .where(eq(inventoryItems.id, inventoryItemId));
 }
 
-/**
- * Applies a purchase off a snapshot the caller already holds the lock for, so a
- * receipt referencing one SKU from several lines locks it once instead of once
- * per line. A missing snapshot is a silent no-op.
- *
- * Returns the state it wrote so a caller applying several lines to one SKU can
- * thread it forward. Without that, every line would compute from the same
- * pre-transaction snapshot and the last write would erase the ones before it.
- */
 export async function applyPurchaseFrom(
   db: InventoryDb,
   inventoryItemId: string,

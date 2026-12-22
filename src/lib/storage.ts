@@ -54,7 +54,6 @@ export function assertContentType(contentType: string): AllowedContentType {
   return contentType as AllowedContentType;
 }
 
-/** Keys are tenant-prefixed and unguessable; the original filename is never trusted. */
 export function buildStoragePath(input: {
   shopId: string;
   kind: 'receipts' | 'recipes';
@@ -106,7 +105,6 @@ export async function createPresignedDownloadUrl(key: string) {
   });
 }
 
-/** Server-generated derivatives are never writable through client presign URLs. */
 export async function putPreviewBytes(key: string, bytes: Uint8Array): Promise<void> {
   await r2.send(new PutObjectCommand({
     Bucket: env.R2_BUCKET_NAME,
@@ -117,17 +115,10 @@ export async function putPreviewBytes(key: string, bytes: Uint8Array): Promise<v
   }), { abortSignal: AbortSignal.timeout(15_000) });
 }
 
-/**
- * Removes an uploaded object when its row goes away.
- *
- * S3/R2 answer 204 for a key that does not exist, so deleting twice — or
- * deleting an upload that never landed — is a no-op rather than an error.
- */
 export async function deleteObject(key: string, signal?: AbortSignal): Promise<void> {
   await r2.send(new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }), { abortSignal: signal });
 }
 
-/** Server-side read used by the vision worker and photo staging to fetch an uploaded document. */
 export async function getObjectBytes(key: string, maxBytes = env.MAX_UPLOAD_BYTES): Promise<Uint8Array> {
   const result = await r2.send(new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }));
   if (!result.Body) throw new Error(`R2 object ${key} has no body`);
@@ -138,7 +129,6 @@ export async function getObjectBytes(key: string, maxBytes = env.MAX_UPLOAD_BYTE
   return bytes;
 }
 
-/** Completion checks actual storage metadata rather than trusting client declarations. */
 export async function getObjectMetadata(key: string) {
   const result = await r2.send(new HeadObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }));
   return { byteSize: result.ContentLength ?? 0, contentType: result.ContentType ?? '' };

@@ -4,10 +4,6 @@ import type { Database } from '../db/client.js';
 import { shops } from '../db/schema/index.js';
 import { RESERVED_SLUGS } from '../db/schema/enums.js';
 
-/**
- * Collision-safe slug generation per the database characterization strategy:
- * normalize → sanitize → kebab-case → trim, then append `-1`, `-2`, … until free.
- */
 export async function generateUniqueSlug(
   shopName: string,
   db: Database,

@@ -30,7 +30,6 @@ export const groupedPresignSchema = z.object({
   clientRequestId: z.string().uuid().optional(),
   kind: kinds,
   sources: z.array(sourceSchema).min(1).max(MAX_DOCUMENT_SOURCES),
-  // Reject the retired field explicitly since the schema strips unknown keys.
   orderId: z.never().optional(),
 });
 const renewSchema = z.object({
@@ -164,7 +163,6 @@ export async function presignDocument(deps: MediaUploadDeps, input: {
     let recipeId: string | null = null;
     if (body.kind === 'receipt') {
       const [receipt] = await tx.insert(receipts).values({
-        // The offline placeholder and the server row share one stable identity.
         id,
         shopId: input.shopId, uploadedBy: input.userId,
         currency: input.currency, status: 'pending', progressMessage: 'Uploading document',
@@ -206,8 +204,6 @@ export async function completeDocument(deps: MediaUploadDeps, input: {
         throw badRequest('Uploaded source does not match its declared size or type', { sourceId: source.sourceId });
       }
     }
-    // Commit readiness before touching Redis. If dispatch fails or the API crashes,
-    // completion retries safely redispatch this same durable intent and stable job ID.
     const quotaLeaseToken = await refreshUploadHold(tx, upload);
     await tx.update(mediaUploads).set({ queuedAt: new Date() }).where(eq(mediaUploads.id, upload.id));
     return { upload, kind, quotaLeaseToken };

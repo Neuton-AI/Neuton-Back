@@ -21,10 +21,8 @@ const LEVEL_ORDER: Record<LogLevel, number> = {
   fatal: 50,
 };
 
-/** Loki stream label + every line's `environment` field. */
 const environment =
   env.LOG_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development');
-/** Every line's `version` field (release identifier, issue #99 DOD). */
 const version = env.APP_VERSION ?? env.GIT_SHA ?? 'dev';
 
 function isLogMeta(value: unknown): value is LogMeta {
@@ -41,11 +39,6 @@ interface NormalizedArgs {
   meta: LogMeta;
 }
 
-/**
- * Collapses the three accepted call shapes into one `(message, meta)` pair.
- * An Error first argument is copied into `err` so pino's serializer picks it
- * up, which is what the Loki DOD queries (`| json | level="error"`) rely on.
- */
 function normalizeArgs(first: unknown, second: unknown): NormalizedArgs {
   if (first instanceof Error) {
     return {
@@ -64,11 +57,6 @@ function normalizeArgs(first: unknown, second: unknown): NormalizedArgs {
   };
 }
 
-/**
- * Layer 2 of the architecture (issue #99): the facade every service logs
- * through. Owns level filtering and context merging; writes to a Transport
- * (layer 3) and never touches a provider SDK itself.
- */
 export class LoggerImpl implements Logger {
   #minLevel: LogLevel | null;
 
@@ -81,7 +69,6 @@ export class LoggerImpl implements Logger {
     this.#minLevel = minLevel;
   }
 
-  /** `null` silences this logger. */
   get level(): LogLevel | null {
     return this.#minLevel;
   }
@@ -90,9 +77,6 @@ export class LoggerImpl implements Logger {
     this.#minLevel = value;
   }
 
-  /**
-   * Normalize supported call shapes before writing to the transport.
-   */
   write(level: LogLevel, first?: unknown, second?: unknown): void {
     if (this.#minLevel === null) return;
     if (LEVEL_ORDER[level] < LEVEL_ORDER[this.#minLevel]) return;
@@ -105,7 +89,6 @@ export class LoggerImpl implements Logger {
         ...meta,
       });
     } catch {
-      // Transport failures must not change the outcome of the operation being logged.
       console.error('[logger] Log delivery failed');
     }
   }
@@ -145,7 +128,6 @@ export class LoggerImpl implements Logger {
     this.write('fatal', first, second);
   }
 
-  /** Shares the transport; `context` is merged over the parent's. */
   child(context: LogContext): LoggerImpl {
     return new LoggerImpl(
       this.transport,
@@ -155,10 +137,6 @@ export class LoggerImpl implements Logger {
     );
   }
 
-  /**
-   * Returns a copy whose context provider is re-evaluated on every write.
-   * Fields populated later can appear without rebuilding the logger per line.
-   */
   withDynamic(dynamic: () => LogContext): LoggerImpl {
     return new LoggerImpl(
       this.transport,
@@ -169,11 +147,6 @@ export class LoggerImpl implements Logger {
   }
 }
 
-/**
- * Creates the underlying transport on first write, so processes never spawn a
- * Loki worker thread for a service they do not log through (an API process
- * creates no `gemini` worker, and vice versa).
- */
 class LazyTransport implements Transport {
   #target?: Transport;
 
@@ -192,10 +165,6 @@ class LazyTransport implements Transport {
   }
 }
 
-/**
- * Console output is always on. Production always fans out to Loki as well;
- * development and test add Loki only when `SEND_LOCAL_LOGS` is set.
- */
 export function resolveTransportKinds(
   config: Pick<Env, 'NODE_ENV' | 'SEND_LOCAL_LOGS'>,
 ): TransportKind[] {
@@ -259,10 +228,8 @@ export function createLoggerFactory(): LoggerFactory {
   return new LoggerFactoryImpl();
 }
 
-/** Process-wide factory: flushed exactly once in the SIGTERM handlers (DOD). */
 export const loggerFactory = createLoggerFactory();
 
-/** Singletons for app code (issue #99 DOD): one import, one facade. */
 export const apiLogger = loggerFactory.create('api');
 export const workerLogger = loggerFactory.create('worker');
 export const geminiLogger = loggerFactory.create('gemini');

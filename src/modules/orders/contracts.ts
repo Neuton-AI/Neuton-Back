@@ -34,17 +34,11 @@ const deliveryFeeSchema = z.union([
 ]);
 export const orderItemSchema = z.object({
   recipeId: z.string().uuid(),
-  /**
-   * A line item is a count of whole units; the New Order stepper only ever
-   * emits integers, so a fractional quantity is a client bug and is rejected
-   * here rather than silently scaled through the pricing.
-   */
   quantity: z.coerce
     .number()
     .int('Quantity must be a positive integer')
     .positive('Quantity must be a positive integer')
     .max(100000),
-  /** The price shown to the user, compared by atomic review; never an override. */
   expectedUnitPrice: z.string().max(11).regex(/^(0|[1-9]\d{0,7})\.\d{2}$/),
 }).strict();
 export const createOrderSchema = z.object({
@@ -93,7 +87,6 @@ export const listOrdersSchema = z.object({
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;
 export type ListOrdersInput = z.infer<typeof listOrdersSchema>;
-/** Decimals remain strings; deliveryDate is YYYY-MM-DD, timestamps are ISO. */
 export interface OrderDto {
   id: string;
   orderNumber: number;
@@ -136,7 +129,6 @@ export interface OrderTotals {
   profitMarginPercent: number;
 }
 
-// Stored cost fields expose the operands of the exact profit calculation.
 export const ownerOrderFinancialFields = [
   'netProfit', 'profit', 'profitSnapshot', 'appliedProfitMargin',
   'profitMargin', 'profitMarginPercent', 'totalCost', 'unitCost',

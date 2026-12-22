@@ -17,7 +17,6 @@ function unitRatio(from: string, to: string): number | null {
   return source.factor / target.factor;
 }
 
-/** Retain existing stock when a reviewer changes between compatible base units. */
 export function convertInventoryAmount(amount: number, from: string, to: string): number {
   if (amount === 0) return amount;
   const ratio = unitRatio(from, to);
@@ -32,14 +31,12 @@ export function baseUnitsPerStockUnit(
 ): number | null {
   const ratio = unitRatio(unit, baseUnit);
   if (ratio !== null) return ratio;
-  // Receipts accumulate the measured contents of packaged stock as a total.
   if ((unit === 'unit' || unit === 'pack') && currentQuantity > 0 && totalBaseAmount > 0) {
     return totalBaseAmount / currentQuantity;
   }
   return null;
 }
 
-/** Unweighted SMA; keep purchase samples so the oldest can leave the window. */
 export function addBaseUnitCostSample(samples: number[], cost: number): number {
   samples.unshift(cost);
   samples.splice(20);

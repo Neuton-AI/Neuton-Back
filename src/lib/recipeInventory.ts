@@ -11,12 +11,6 @@ function normalizeName(name: string | null | undefined): string {
   return (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-/**
- * Exact, shop-scoped recipe matching; receipt matching remains independent.
- * Material names win over display names. For duplicate names, the lowest UUID
- * wins (stable across query order and retries). Empty names never match.
- * Return one link per input line: material names are not unique line keys.
- */
 export async function resolveRecipeInventoryLinks(
   db: Pick<Database, 'select'>,
   shopId: string,

@@ -11,7 +11,6 @@ export function priceAvailableToShop() {
   );
 }
 
-/** Semantic request validation; locks preserve ownership until the write commits. */
 export async function assertCatalogLinks(database: Pick<Database, 'select'>, shopId: string, input: {
   categoryId?: string | null;
   ingredients?: readonly { inventoryItemId?: string | null; generalPriceId?: string | null }[];

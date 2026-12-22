@@ -70,7 +70,6 @@ const defaultProviders: Provider[] = [
   exports: [AuthService, IdentityService, ShopGuard, SessionGuard],
 })
 export class IdentityModule {
-  /** Replace external collaborators without replacing the guard or use case. */
   static register(options: { sessionVerifier: SessionVerifier; repository: IdentityRepository }): DynamicModule {
     return {
       module: IdentityModule,

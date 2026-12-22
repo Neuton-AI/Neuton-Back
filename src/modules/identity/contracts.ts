@@ -21,7 +21,6 @@ export interface ShopContext {
   deliveryBaseFee: string;
 }
 
-/** Verified identity and explicit tenant scope passed into application services. */
 export interface ActorContext {
   user: AuthUser;
   shop: ShopContext;

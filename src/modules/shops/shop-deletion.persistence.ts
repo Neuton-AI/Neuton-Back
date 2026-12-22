@@ -36,7 +36,6 @@ async function storagePaths(tx: Transaction, shopId: string) {
   ];
 }
 
-/** Lock the shop, queue its files, then remove shop-owned rows. A thrown error rolls the transaction back. */
 export async function deleteOwnedShop(
   database: Database,
   input: { shopId: string; userId: string; name: string; traceId: string },
@@ -66,7 +65,6 @@ export async function deleteOwnedShop(
       traceId: input.traceId,
       paths: await storagePaths(tx, shop.id),
     });
-    // These children restrict each other, so remove them before the shop cascade.
     await tx.delete(finishedStock).where(eq(finishedStock.shopId, shop.id));
     await tx.delete(orderPayments).where(inArray(orderPayments.orderId,
       tx.select({ id: orders.id }).from(orders).where(eq(orders.shopId, shop.id)),

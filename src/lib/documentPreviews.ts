@@ -5,7 +5,6 @@ import type { SourcePreview, UploadSource } from '../db/schema/uploads.js';
 const MAX_SIDE = 1200;
 const MAX_PIXELS = 40_000_000;
 
-/** Stable keys allow retries and deletion to recover even after a DB rollback. */
 export function previewStoragePath(storagePath: string): string {
   return `${storagePath}.preview-v1.webp`;
 }
@@ -16,7 +15,6 @@ export function sourceStoragePaths(source: Pick<UploadSource, 'storagePath' | 'p
 
 function renderFirstPdfPage(bytes: Uint8Array): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    // No shell, user-controlled paths, or temporary files. Only page 1 reaches stdout.
     const child = execFile('pdftoppm', ['-f', '1', '-l', '1', '-singlefile', '-scale-to', String(MAX_SIDE), '-png', '-'],
       { encoding: 'buffer', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, windowsHide: true },
       (error, stdout) => { if (error) reject(error); else resolve(stdout); });
@@ -37,7 +35,6 @@ export async function createDocumentPreview(bytes: Uint8Array, contentType: stri
   return { bytes: data, width: info.width, height: info.height };
 }
 
-/** Optional previews never turn a usable original into a failed extraction. */
 export async function prepareSourcePreviews(
   sources: UploadSource[],
   create: (source: UploadSource) => Promise<SourcePreview>,

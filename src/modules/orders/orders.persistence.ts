@@ -80,9 +80,6 @@ export class OrdersPersistence {
       .select()
       .from(orders)
       .where(and(...conditions))
-      // Secondary key is the invoice number (N-105): it is issued in creation
-      // order, so within a day the listing is the sequence itself and ties no
-      // longer depend on how `created_at` happens to sort.
       .orderBy(desc(orders.orderDate), desc(orders.orderNumber))
       .limit(query.limit)
       .offset(query.offset);
@@ -136,11 +133,6 @@ export class OrdersPersistence {
   }
   async create(shopId: string, userId: string, body: CreateOrderInput & { orderDate: Date }, priced: PricedOrderItem[], totals: OrderTotals, transaction?: OrdersTransaction) {
     const write = async (tx: OrdersTransaction) => {
-      // One `UPDATE … RETURNING` both claims the next number and locks the
-      // shop row until this transaction ends (N-105): concurrent creates queue
-      // behind it, so they read the row the previous one wrote and can neither
-      // duplicate nor skip a number. A create that rolls back takes its number
-      // back with it, and nothing ever reuses a number that was issued.
       const [counter] = await tx
         .update(shops)
         .set({ lastOrderNumber: sql`${shops.lastOrderNumber} + 1` })
@@ -165,8 +157,6 @@ export class OrdersPersistence {
           totalCost: money(totals.totalCost),
           totalAmount: money(totals.totalAmount),
           profitSnapshot: money(totals.netProfit),
-          // The client can never set the lifecycle state on create:
-          // every order starts as `processing`.
           status: 'processing',
         })
         .returning();
@@ -177,8 +167,6 @@ export class OrdersPersistence {
         shopId: shopId,
         orderId: order.id,
         recipeId: item.recipeId,
-        // Frozen here, while the catalog row is in hand: every later read
-        // prefers this over the live name (N-107).
         recipeName: item.name,
         quantity: qty(item.quantity),
         costComplete: item.costComplete,
@@ -285,7 +273,6 @@ export class OrdersPersistence {
   async insertPayment(order: Order, payment: Pick<typeof orderPayments.$inferInsert,
     'kind' | 'amount' | 'occurredAt' | 'recordedByUserId'>) {
     await this.database.insert(orderPayments).values({ ...payment, orderId: order.id });
-    // Run the existing order document version trigger for a payment-only change.
     await this.database.update(orders).set({ status: order.status })
       .where(and(eq(orders.id, order.id), eq(orders.shopId, order.shopId)));
   }

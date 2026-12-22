@@ -41,13 +41,11 @@ export interface HttpOptions {
   origins: string[];
   bodyLimit: number;
   rateLimit: { max: number; windowMs: number };
-  /** Explicit trusted proxy addresses/subnets; direct deployments trust none. */
   trustProxy?: string[];
   logger?: Logger;
   observe?: (event: Record<string, unknown>) => void;
 }
 
-/** Shared production/test setup. Raw bytes are retained for signed webhooks. */
 export async function createHttpApplication(rootModule: Type, options: HttpOptions): Promise<NestExpressApplication> {
   const app = await NestFactory.create<NestExpressApplication>(rootModule, { rawBody: true, logger: false, abortOnError: false });
   return configureHttpApplication(app,options);
@@ -113,7 +111,6 @@ export async function configureHttpApplication(app:NestExpressApplication, optio
       return next(tooLarge('Request body too large'));
     }
     if (req.is('application/json') !== null && !supportsCredentialJson(req)) {
-      // Count unsupported bodies without buffering or decoding them.
       void rejectUnsupportedCredentialBody(req).then(next, next);
       return;
     }

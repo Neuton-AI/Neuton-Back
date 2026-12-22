@@ -157,7 +157,6 @@ async function readUpgrade(database: Database, billing: Billing, subscription: P
   const transaction = await api.findPayment(scope);
   if (transaction?.status === 'canceled') return { change, status: 'declined' };
   if (transaction?.status !== 'completed') return { change };
-  // The upgrade covers the existing paid period. Never replace a later confirmed renewal with the proration.
   if (!subscription.period || !sameBillingPeriod(subscription.period, scope.period)) return { change, status: 'completed' };
   if (subscription.plan !== 'team') return { change };
   return { change, status: 'completed', payment: { id: transaction.id, plan: 'team', period: scope.period } };

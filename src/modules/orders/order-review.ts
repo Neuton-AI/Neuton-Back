@@ -5,7 +5,6 @@ export type OrderReviewState =
   | { recipeId: string; reason: 'NOT_FOUND' | 'INACTIVE' | 'UNVERIFIED' }
   | { recipeId: string; reason: null; name: string; unitPrice: string; costComplete: boolean };
 
-/** Validate the complete submitted set before any number or order is written. */
 export function reviewOrder(
   body: Pick<CreateOrderInput, 'items' | 'confirmedUnavailableRecipeIds'>,
   states: readonly OrderReviewState[],

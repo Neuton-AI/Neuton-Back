@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { recordAudit, type AuditInput } from '../../lib/audit.js';
 import type { ActorContext } from '../identity/contracts.js';
-/** Audit is best effort after commit; a failed audit never reverses a successful order mutation. */
 @Injectable()
 export class OrdersAudit {
   async record(actor: ActorContext, input: AuditInput): Promise<void> {

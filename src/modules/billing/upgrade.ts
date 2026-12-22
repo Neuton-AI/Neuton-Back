@@ -160,7 +160,6 @@ export class UpgradeService {
         ));
         return { status: state };
       }
-      // The provider may have accepted the write. The worker checks for its transaction without sending another write.
     }
     return { status: 'confirming' as const };
   }

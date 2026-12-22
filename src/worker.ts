@@ -64,11 +64,6 @@ function hasJobIdentity(data: ReceivedMediaJob): data is ReceivedMediaJob & Pick
     groupId.safeParse(data.quotaLeaseToken).success;
 }
 
-/**
- * Routes a job to its handler and translates failures into BullMQ semantics.
- * Permanent errors stop the retry schedule and surface a shop-safe message.
- * Also enforces an overall processing deadline and respects the circuit breaker.
- */
 export async function runJob(
   data: ReceivedMediaJob,
   job: ProcessingJob,
@@ -86,7 +81,6 @@ export async function runJob(
   }
   jobLogger.info('job started');
 
-  // Check circuit breaker before starting
   if (!geminiCircuitBreaker.canExecute()) {
     const status = geminiCircuitBreaker.getStatus();
     jobLogger.warn(
@@ -96,7 +90,6 @@ export async function runJob(
     throw new CircuitOpenError(env.CIRCUIT_BREAKER_RESET_MS);
   }
 
-  // Overall deadline for the entire job (including retries within the job)
   const deadline = Date.now() + env.RECEIPT_PROCESSING_TIMEOUT_MS;
   const checkDeadline = () => {
     if (Date.now() > deadline) {
@@ -109,23 +102,18 @@ export async function runJob(
   try {
     checkDeadline();
     await new DocumentProcessingService(deps).run(data, job);
-    // Record success for circuit breaker
     geminiCircuitBreaker.recordSuccess();
   } catch (error) {
-    // Record failure for circuit breaker (but not for permanent errors or circuit open)
     const permanent = isPermanentError(error) || (error instanceof AppError && error.statusCode < 500);
     if (!(error instanceof CircuitOpenError) && !permanent) {
       geminiCircuitBreaker.recordFailure();
     }
 
-    // Billing/auth/malformed-payload errors will not resolve on retry, so
-    // drop them straight to failed instead of spending the backoff schedule.
     if (permanent) {
       await recordTerminalFailure(deps, data, error);
       throw new UnrecoverableError(publicFailureMessage(error));
     }
 
-    // Processing deadline exceeded - treat as permanent failure to avoid retries
     if (error instanceof Error && error.message.includes('deadline exceeded')) {
       await recordTerminalFailure(deps, data, error);
       throw new UnrecoverableError(publicFailureMessage(error));
@@ -139,7 +127,6 @@ export async function runJob(
 export async function recordFinalJobFailure(deps: WorkerDeps, job: Pick<Job<ReceivedMediaJob>, 'data' | 'getState'>, error: Error) {
   const data = job.data;
   if (!hasCurrentKind(data) || !hasJobIdentity(data)) return;
-  // BullMQ emits failed during retries too. Only a job in the failed set is terminal.
   if (await job.getState() === 'failed') await recordTerminalFailure(deps, data, error);
 }
 
@@ -157,11 +144,6 @@ export async function recoverExpiredQueuedUploads(
   }
 }
 
-/**
- * Importing this module must not boot a worker: the test suite imports it to
- * exercise the handlers above, and a stray worker would hold a Redis
- * connection and the event loop open.
- */
 function isEntrypoint(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
@@ -179,7 +161,6 @@ function startWorker(): void {
     {
       connection: createRedisConnection(),
       concurrency: env.RECEIPT_WORKER_CONCURRENCY,
-      /** Duration of the lock for the job in milliseconds. If the lock is lost, the job will be moved back to wait. */
       lockDuration: env.JOB_LOCK_DURATION_MS,
     },
   );

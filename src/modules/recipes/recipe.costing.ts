@@ -29,7 +29,6 @@ function hasBatchStock(ingredients: Awaited<ReturnType<typeof readRecipeCostIngr
   return [...stockByItem.values()].every(stock => checkBatchStock(stock).inStock);
 }
 
-/** One costing implementation shared by recipe transports and application use cases. */
 export async function costRecipe(
   shopId: string,
   recipe: RecipeCostingInput,

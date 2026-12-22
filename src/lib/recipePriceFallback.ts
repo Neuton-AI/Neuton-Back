@@ -8,8 +8,6 @@ export function normalizePriceName(name: string): string {
   return name.trim().toLowerCase().replace(/[׳״'"’]/g, '').replace(/\s+/g, ' ');
 }
 
-// Code-point ordering is independent of host locale and input order. Include
-// every conversion field so conflicting copies of a SKU also have a stable tie.
 function tieKey(product: PriceResult): string {
   return JSON.stringify([product.itemCode, product.chainId, product.itemName,
     product.unitQty, product.quantity, product.itemPrice]);
@@ -31,7 +29,6 @@ type FallbackIngredient = {
 };
 export type PreparedRecipePrices = ReadonlyMap<string, ReturnType<typeof normalizeProductPrice>>;
 
-/** Call before opening a transaction; cache successes and failures per extraction. */
 export async function prepareRecipeFallbackPrices(
   ingredients: readonly FallbackIngredient[],
   search: ProductSearch,
@@ -52,7 +49,6 @@ export async function prepareRecipeFallbackPrices(
   return matches;
 }
 
-/** Persist prepared results in the caller's short recipe transaction. No feed I/O. */
 export async function persistRecipeFallbackPrices(
   database: Pick<Database, 'insert'>,
   countryCode: string,

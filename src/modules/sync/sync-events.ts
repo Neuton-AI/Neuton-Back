@@ -1,4 +1,3 @@
-/** Application events contain no database/provider types or document payloads. */
 export type SyncEvent = 'document-change' | 'access-change' | 'reconcile' | 'unavailable' | 'removed';
 export const invitationEventChannel = 'neuton_invitation_changes';
 export const membershipEventChannel = 'neuton_membership_changes';

@@ -91,7 +91,6 @@ export const recipes = pgTable('recipes', {
   shopStatusIdx: index('recipes_shop_id_status_idx').on(t.shopId, t.status),
 })).enableRLS();
 
-/** Country-scoped catalog offers and shop-owned manual prices. */
 export const generalPrices = pgTable('general_prices', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   rawName: text('raw_name').notNull(),
@@ -118,7 +117,6 @@ export const generalPrices = pgTable('general_prices', {
   skuIdx: index('general_prices_sku_idx').on(t.sku),
 }));
 
-/** Country-scoped shared ingredient conversion factors (no tenant RLS or shop data). */
 export const ingredientConversions = pgTable('ingredient_conversions', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   countryCode: varchar('country_code', { length: 2 }).notNull(),
@@ -172,7 +170,6 @@ export const ingredientConversions = pgTable('ingredient_conversions', {
   ),
 }));
 
-/** Country-scoped passive discrepancy history for shared conversion factors (no tenant RLS or shop data). */
 export const ingredientConversionDiscrepancies = pgTable('ingredient_conversion_discrepancies', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   factorId: uuid('factor_id')
@@ -230,8 +227,6 @@ export const recipeIngredients = pgTable('recipe_ingredients', {
   appliedConversionFactor: numeric('applied_conversion_factor', { precision: 24, scale: 12 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
-  // A recipe can use the same material in several steps or different units.
-  // Preserve each line and quantity instead of merging incompatible units (#97).
   recipeIdx: index('recipe_ingredients_recipe_id_idx').on(t.recipeId),
   shopIdx: index('recipe_ingredients_shop_id_idx').on(t.shopId),
   priceLinkCheck: check(

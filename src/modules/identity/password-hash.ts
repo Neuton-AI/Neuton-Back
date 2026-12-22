@@ -5,7 +5,6 @@ const hashingConcurrency = 2;
 let activeOperations = 0;
 const waitingOperations: Array<() => void> = [];
 
-// Spend comparable Argon2 work for unknown accounts and wrong passwords.
 const dummyHash = '$argon2id$v=19$m=19456,t=3,p=1$d1SaxTQddg5Xq6hkXRsYZw$PofqKUz00Ua7rrFvcbTxjmjgPynPu4O963qR2lAohMU';
 
 async function runHashOperation<Result>(operation: () => Promise<Result>): Promise<Result> {

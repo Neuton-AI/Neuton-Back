@@ -1,11 +1,6 @@
 import type { LogLevel } from '../types.js';
 import type { Transport } from './index.js';
 
-/**
- * Fans every line out to several transports so one sink failing never drops
- * the line from the others. The first failure is re-thrown after all sinks
- * were attempted, so the facade still reports it.
- */
 export class MultiTransport implements Transport {
   constructor(private readonly transports: Transport[]) {}
 

@@ -70,7 +70,6 @@ export class SessionService {
   async issue(account: VerifiedPasswordAccount, proofAt: Date, contextSecret?: string, platform = 'Unknown') {
     return this.transaction(async (tx) => {
       const context = await this.lockPasswordContext(tx, contextSecret);
-      // Password proof happens outside the transaction. Recheck it under the same user lock as revocation.
       const [verified] = await tx.select({ id: users.id }).from(users).where(and(
         eq(users.id, account.id),
         eq(users.passwordHash, account.passwordHash),

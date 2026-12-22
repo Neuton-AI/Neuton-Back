@@ -44,11 +44,6 @@ function jobLogContext(data: MediaJobData, job: ProcessingJob) {
   };
 }
 
-/**
- * Collaborators each job handler reaches for. Injected so the handlers can be
- * exercised without a live Postgres, an R2 bucket or a Gemini key; production
- * always passes `defaultWorkerDeps`.
- */
 export interface WorkerDeps {
   afterCommit?: (effect: () => Promise<void>) => void;
   db: Database;
@@ -77,7 +72,6 @@ function toBase64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64');
 }
 
-/** Download all parts before extraction; a missing later part never yields a partial document. */
 export async function loadDocumentInput(
   deps: Pick<WorkerDeps, 'getObjectBytes'>,
   { sources, shopId }: Pick<ProcessingDocument, 'sources' | 'shopId'>,
@@ -220,12 +214,6 @@ async function prepareRecipe(deps: WorkerDeps, data: ProcessingDocument, job: Pr
   );
 }
 
-/**
- * Records the terminal failure on the receipt/recipe row. Without this the UI polls
- * `/receipts/:id/status` or `/recipes/:id` forever on "processing" with no error to show.
- * Only fires once BullMQ has exhausted attempts, so transient failures stay
- * invisible to the shop.
- */
 export { recordTerminalFailure } from './processing.persistence.js';
 export { findOrCreateInventoryItem } from './processing.persistence.js';
 

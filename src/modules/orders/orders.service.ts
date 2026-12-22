@@ -42,7 +42,6 @@ export class OrdersService {
     @Inject(OrdersAudit) readonly audit: OrdersAudit,
     @Optional() @Inject(ORDERS_COMMIT_EFFECTS) private readonly deferEffect?: AfterCommit,
   ) {}
-  /** The outer transaction owner must run registered effects only after commit. */
   inTransaction(transaction: OrdersTransaction, afterCommit: AfterCommit): OrdersService {
     const service = new OrdersService(new OrdersPersistence(transaction), this.audit, afterCommit);
     service.transaction = transaction;
@@ -236,7 +235,6 @@ export class OrdersService {
     if (linesChanged) {
       profitSnapshot = money(totals.netProfit);
     } else {
-      // Preserve saved accounting and any sub-cent costing on metadata-only edits.
       totals.totalCost = toNumber(order.totalCost);
       totals.totalAmount = Number(money(toNumber(order.totalAmount) - toNumber(order.deliveryFee) + body.deliveryFee));
     }

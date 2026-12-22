@@ -28,7 +28,6 @@ export class ApiExceptionFilter implements ExceptionFilter {
       code = status === 404 ? 'NOT_FOUND' : 'REQUEST_ERROR';
       message = status === 404 ? 'Route not found' : error.message;
     } else if (error instanceof Error && 'status' in error && typeof error.status === 'number') {
-      // Express body parser errors contain the submitted body; never echo it.
       if (error.status === 413) { status = 413; code = 'PAYLOAD_TOO_LARGE'; message = 'Request body too large'; }
       if (error.status === 400) { status = 400; code = 'BAD_REQUEST'; message = 'Invalid request body'; }
       if (error.status === 415) { status = 415; code = 'UNSUPPORTED_MEDIA_TYPE'; message = 'Unsupported request encoding'; }
@@ -49,8 +48,6 @@ export class ApiExceptionFilter implements ExceptionFilter {
           databaseErrorCode: sessionStoreFailure.databaseErrorCode,
           sessionStoreDurationMs: sessionStoreFailure.sessionStoreDurationMs,
         }),
-        // Messages, SQL parameters and arbitrary error properties can contain PII.
-        // Retain call sites, excluding the message and chained-cause text.
         stackFrames: diagnostics.stackFrames,
       }, 'request failed');
     }

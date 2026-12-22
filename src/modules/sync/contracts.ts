@@ -32,7 +32,6 @@ export const syncVersionSchema = z.union([z.string().regex(/^[1-9]\d*$/).transfo
   .pipe(z.number().int().positive().safe());
 export interface SyncMutation {
   action: { permission: ShopPermission };
-  /** Project the outgoing body or error details using the current actor. */
   projectResponse?: (actor: ActorContext, body: unknown) => unknown;
   mutationId: unknown;
   version: unknown;
@@ -43,9 +42,7 @@ export interface SyncMutation {
   path: string;
   body: unknown;
   status: number;
-  /** Return 404 for a missing scoped document after checking for a replay. */
   requireExistingDocument?: boolean;
-  /** Internal caller policy; applied before the outer transaction's first read. */
   transactionIsolation?: 'serializable';
 }
 

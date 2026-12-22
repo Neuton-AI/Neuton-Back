@@ -30,7 +30,6 @@ interface ClassifiedIdentity {
   family: IngredientFamily;
   canonical: string;
   isGeneric: boolean;
-  /** Broad parent terms (e.g. wheat_flour) that are compatible with specific members of a sub-group. */
   compatibleChildren?: readonly string[];
 }
 
@@ -74,7 +73,6 @@ interface FamilyRule {
 }
 
 const FAMILY_RULES: readonly FamilyRule[] = [
-  // Flour family (most specific first)
   {
     family: 'flour',
     canonical: 'almond_flour',
@@ -154,7 +152,6 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     pattern: /(?:^|[\s_])(?:generic[\s_]+)?flour(?=$|[\s_])|קמח/iu,
   },
 
-  // Sugar family
   {
     family: 'sugar',
     canonical: 'powdered_sugar',
@@ -188,7 +185,6 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     pattern: /(?:^|[\s_])(?:generic[\s_]+)?sugar(?=$|[\s_])|סוכר/iu,
   },
 
-  // Oil family
   {
     family: 'oil',
     canonical: 'olive_oil',
@@ -226,7 +222,6 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     pattern: /(?:^|[\s_])(?:generic[\s_]+)?oil(?=$|[\s_])|שמן/iu,
   },
 
-  // Milk family
   {
     family: 'milk',
     canonical: 'almond_milk',
@@ -264,7 +259,6 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     pattern: /(?:^|[\s_])(?:generic[\s_]+)?milk(?=$|[\s_])|חלב/iu,
   },
 
-  // Rice family
   {
     family: 'rice',
     canonical: 'brown_rice',
@@ -292,7 +286,6 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     pattern: /(?:^|[\s_])(?:generic[\s_]+)?rice(?=$|[\s_])|אורז/iu,
   },
 
-  // Chocolate family
   {
     family: 'chocolate',
     canonical: 'dark_chocolate',
@@ -321,10 +314,6 @@ const FAMILY_RULES: readonly FamilyRule[] = [
   },
 ];
 
-/**
- * `recipe_ingredients.base_unit_amount` is `numeric(24, 3)` -> 21 integer digits (< 1e21).
- * `ingredient_conversions.factor` is `numeric(24, 12)` -> 12 integer digits (< 1e12).
- */
 const MAX_BASE_UNIT_AMOUNT_EXCLUSIVE = 1e21;
 const MAX_FACTOR_EXCLUSIVE = 1e12;
 
@@ -795,7 +784,6 @@ export function resolveIngredientConversionPlan(
 ): IngredientConversionResolution {
   const { ingredient, product, targetBaseUnit } = input;
 
-  // Reject contradictory product matches even when units already match.
   const productMatch = evaluateProductMatch(ingredient, product);
   if (productMatch.status === 'contradicted') {
     return { status: 'contradicted', reason: productMatch.reason };

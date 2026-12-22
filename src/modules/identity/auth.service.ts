@@ -60,7 +60,6 @@ export class AuthService {
     if (!account || account.passwordHash === null || !valid) {
       throw unauthorized('Invalid email or password');
     }
-    // On a Redis failure, the reservation expires on its original deadline.
     await reservation.releaseAccount().catch(() => {});
 
     const { id, email: accountEmail, fullName, avatarUrl, passwordHash, securityVersion } = account;

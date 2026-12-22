@@ -21,7 +21,6 @@ export interface UploadSource {
   preview?: SourcePreview;
 }
 
-/** Immutable source order and stable business identity survive browser/queue retries. */
 export const mediaUploads = pgTable('media_uploads', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
   shopId: uuid('shop_id').notNull().references(() => shops.id, { onDelete: 'cascade' }),

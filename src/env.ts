@@ -13,20 +13,17 @@ const boolish = z
       : ['1', 'true', 'yes', 'on'].includes(v.toLowerCase()),
   );
 
-/** Treats unset or blank values as "not configured" so `.env` stubs stay valid. */
 const emptyToUndefined = (schema: z.ZodString) =>
   z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     schema.optional(),
   );
 
-/** Percentage tolerance for passive ingredient conversion discrepancy tracking (default 15%). */
 export const recipeConversionDiscrepancyPctSchema = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z.coerce.number().finite().positive().default(15),
 );
 
-/** Relative frontend path for Google account-link redirects (default `/settings/security`). */
 export const googleLinkRedirectPathSchema = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z
@@ -97,28 +94,18 @@ const envSchema = z.object({
     .string()
     .url()
     .default('http://localhost:9999/loki/api/v1/push'),
-  /** Grafana Cloud Loki instance ID. When set, the transport uses Basic Auth. */
   GRAFANA_LOKI_USER: emptyToUndefined(z.string().trim()),
-  /** Loki push token. Required in production and whenever SEND_LOCAL_LOGS is true. */
   GRAFANA_LOKI_TOKEN: emptyToUndefined(z.string()),
-  /** In development/test, also ship logs to Loki alongside stdout. Ignored in production (Loki is always on). */
   SEND_LOCAL_LOGS: boolish.default(false),
-  /** Stream label for the Loki `environment` label. Defaults from NODE_ENV. */
   LOG_ENV: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.enum(['development', 'staging', 'production']).optional(),
   ),
-  /** Release identifier attached to every log line. Falls back to GIT_SHA, then `dev`. */
   APP_VERSION: emptyToUndefined(z.string()),
-  /** Commit sha provided by CI; picked up when APP_VERSION is unset. */
   GIT_SHA: emptyToUndefined(z.string()),
 
   GEMINI_API_KEY: z.string().min(1, 'GEMINI_API_KEY is required'),
 
-  /**
-   * Vision models in fallback order. Comma separated; the first is the default
-   * and each failure advances to the next one.
-   */
   GEMINI_MODELS: z
     .string()
     .default(
@@ -135,19 +122,15 @@ const envSchema = z.object({
       ].join(','),
     ),
 
-  /** Origins allowed to call the API with credentials. Comma separated. */
   CORS_ORIGINS: z
     .string()
     .default('http://localhost:5173,http://127.0.0.1:5173'),
-  /** Presigned R2 upload lifetime in seconds. */
   UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().positive().default(300),
-  /** Hard cap on a single uploaded receipt document, in bytes. */
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()
     .positive()
     .default(15 * 1024 * 1024),
-  /** Global API rate limit (requests per window). */
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_WINDOW: z
     .string()
@@ -166,37 +149,27 @@ const envSchema = z.object({
         .map((item) => item.trim())
         .filter(Boolean),
     ),
-  /** BullMQ concurrency for the receipt vision pipeline. */
   RECEIPT_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
-  /** Percentage discrepancy threshold above which fresh Gemini estimates are logged against cached factors. */
   RECIPE_CONVERSION_DISCREPANCY_PCT: recipeConversionDiscrepancyPctSchema,
-  /** Max time (ms) a single Gemini API call may take before aborting. */
   GEMINI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
-  /** Max time (ms) a BullMQ job may hold a worker slot (lockDuration). 2.5 min per attempt. */
   JOB_LOCK_DURATION_MS: z.coerce
     .number()
     .int()
     .positive()
     .default(2.5 * 60 * 1000),
-  /** Max time (ms) a BullMQ job may run before being forcibly stalled. */
   JOB_TIMEOUT_MS: z.coerce
     .number()
     .int()
     .positive()
     .default(2.5 * 60 * 1000),
-  /** Max time (ms) a database query may run before timing out. */
   DB_QUERY_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
-  /** Max time (ms) a receipt can spend in processing before being marked as failed. 5 min total (2 attempts x 2.5 min). */
   RECEIPT_PROCESSING_TIMEOUT_MS: z.coerce
     .number()
     .int()
     .positive()
     .default(5 * 60 * 1000),
-  /** Circuit breaker: trip after this many consecutive Gemini failures across all jobs. */
   CIRCUIT_BREAKER_THRESHOLD: z.coerce.number().int().positive().default(10),
-  /** Circuit breaker: time (ms) to keep the circuit open before allowing a probe request. */
   CIRCUIT_BREAKER_RESET_MS: z.coerce.number().int().positive().default(60_000),
-  /** Allow the queue to be used when Redis is unreachable (dev convenience). */
   QUEUE_OPTIONAL: boolish.default(false),
   BILLING_CHECKOUT_ENABLED: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
@@ -259,7 +232,6 @@ if (!parsed.success) {
   const issues = parsed.error.issues
     .map((i) => `  • ${i.path.join('.') || '(root)'}: ${i.message}`)
     .join('\n');
-  // eslint-disable-next-line no-console
   console.error(`Invalid environment configuration:\n${issues}`);
   process.exit(1);
 }

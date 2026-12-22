@@ -76,7 +76,6 @@ export async function startReceipt(
   startedAt: Date,
   deadline: Date,
 ) {
-  // Initialize processing tracking
   await deps.db
     .update(receipts)
     .set({
@@ -175,10 +174,6 @@ export async function saveReceipt(
       extraction.totalAmount ??
       extraction.items.reduce((sum, item) => sum + (item.totalPrice ?? 0), 0);
 
-    // `status` and `progressStage` deliberately part ways here: the worker is
-    // finished (progress stage `completed`) but the receipt is only extracted,
-    // not accepted (`status` `unverified`). `verified_at` carries apply time
-    // now, so `processedAt` below means "extraction finished" and nothing more.
     await tx
       .update(receipts)
       .set({
@@ -216,8 +211,6 @@ export async function claimRecipe(
   const existingRecipe = claimRows[0];
   if (!existingRecipe) throw badRequest('Upload has no associated recipe');
 
-  // A completed extraction may be redelivered by the queue. Preserve its links
-  // (and any subsequent manual verification) instead of extracting it again.
   if (
     existingRecipe.status === 'unverified' ||
     existingRecipe.status === 'verified'
@@ -277,8 +270,6 @@ export async function saveRecipe(
   } = recipe;
   if (!name) throw new Error('Recipe extraction has no name');
   const conversionEvents = await deps.db.transaction(async (tx) => {
-    // Re-extraction may yield a name another recipe already holds, so suffix
-    // the duplicate ("Recipe Name (2)") instead of violating the (shopId, name) index.
     const uniqueName = await resolveUniqueRecipeName(
       tx,
       data.shopId,
@@ -303,7 +294,6 @@ export async function saveRecipe(
       })
       .where(eq(recipes.id, data.documentId));
 
-    // Replace ingredients
     await tx
       .delete(recipeIngredients)
       .where(eq(recipeIngredients.recipeId, data.documentId));
@@ -430,7 +420,6 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
   const documentTable = isReceipt ? receipts : recipes;
   const documentId = isReceipt ? association.receiptId : association.recipeId;
   if (!documentId) throw badRequest('Upload has no associated document');
-  // Deletion and processing share document -> upload lock order.
   const [document] = await tx
     .select({ id: documentTable.id })
     .from(documentTable)

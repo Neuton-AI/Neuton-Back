@@ -1,9 +1,7 @@
 import { money, round, toNumber, unitCost } from './money.js';
 
 export interface RecipeIngredientInput {
-  /** Converted amount in the canonical base unit. */
   quantity: number | string | null | undefined;
-  /** Price per matching base unit, or null when conversion/linking is unresolved. */
   averageUnitCost: number | string | null | undefined;
 }
 
@@ -16,11 +14,8 @@ export interface UnitCostInput {
 
 interface UnitCostSubtotal {
   unresolvedCount: number;
-  /** Resolved ingredient subtotal; partial when costComplete is false. */
   ingredientsCost: number;
-  /** (prep minutes ÷ 60) × hourly labor cost */
   laborCost: number;
-  /** materials + labor */
   batchCost: number;
   yieldQuantity: number;
 }
@@ -45,19 +40,16 @@ export interface OrderPricingResult {
 }
 
 export interface StockCheckInput {
-  /** Σ (required per batch ÷ yield quantity × quantity ordered) */
   requiredQuantity: number;
   currentQuantity: number;
 }
 
 export interface StockCheck {
   inStock: boolean;
-  /** How many batches of the ordered quantity the current stock supports. */
   batchesAvailable: number;
   shortfall: number;
 }
 
-/** Missing converted amounts and prices stay unresolved; a valid zero price is allowed. */
 export function ingredientLineCost(ingredient: RecipeIngredientInput): number | null {
   const { quantity, averageUnitCost } = ingredient;
   if (quantity == null || averageUnitCost == null || quantity === '' || averageUnitCost === '') return null;
@@ -68,7 +60,6 @@ export function ingredientLineCost(ingredient: RecipeIngredientInput): number | 
   return Number.isFinite(cost) ? cost : null;
 }
 
-/** Sum converted line costs, add batch labor, then divide by recipe yield. */
 export function calculateUnitCost(input: UnitCostInput): UnitCostBreakdown {
   const lineCosts = input.ingredients.map(ingredientLineCost);
   const unresolvedCount = lineCosts.filter((cost) => cost === null).length;
@@ -95,7 +86,6 @@ export function calculateUnitCost(input: UnitCostInput): UnitCostBreakdown {
   };
 }
 
-/** Shared selling policy for catalog projections and reviewed order creation. */
 export function calculateOrderPricing(
   breakdown: UnitCostBreakdown,
   shopMarginPercent: number | string | null | undefined,
@@ -124,10 +114,6 @@ export function calculateOrderPricing(
   };
 }
 
-/**
- * Retail Price = Unit Cost × (1 + target_profit_margin ÷ 100)
- * A recipe-level margin overrides the shop-level margin.
- */
 export function calculateRetailPrice(
   unitCost: number,
   shopMarginPercent: number | string | null | undefined,
@@ -141,9 +127,6 @@ export function calculateRetailPrice(
   return { retailPrice: round(retailPrice, 2), appliedMarginPercent };
 }
 
-/**
- * Delivery Fee = base_fee + (distance_km × rate_per_km)
- */
 export function calculateDeliveryFee(
   distanceKm: number | string | null | undefined,
   baseFee: number | string | null | undefined,
@@ -153,7 +136,6 @@ export function calculateDeliveryFee(
   return round(toNumber(baseFee) + distance * toNumber(ratePerKm), 2);
 }
 
-/** "In Stock?" yield indicator for the recipe detail sheet. */
 export function checkBatchStock(input: StockCheckInput): StockCheck {
   const required = Math.max(input.requiredQuantity, 0);
   const available = Math.max(input.currentQuantity, 0);
@@ -169,13 +151,9 @@ export function checkBatchStock(input: StockCheckInput): StockCheck {
 export interface InventoryCostUpdate {
   currentQuantity: number;
   lastUnitCost: number;
-  /** Weighted moving average unit cost after the purchase. */
   averageUnitCost: number;
 }
 
-/**
- * Weighted moving average: new_avg = (old_qty × old_avg + purchased_qty × unit_price) ÷ (old_qty + purchased_qty)
- */
 export function applyWeightedAverage(
   current: {
     currentQuantity: number | string | null | undefined;
@@ -202,7 +180,6 @@ export interface OrderTotalsInput {
   deliveryFee: number;
 }
 
-/** Known partial costs remain in totals; partial-cost sales contribute no profit. */
 export function calculateOrderTotals(input: OrderTotalsInput) {
   const productionCost = input.items.reduce(
     (sum, item) => sum + item.quantity * item.unitCost,

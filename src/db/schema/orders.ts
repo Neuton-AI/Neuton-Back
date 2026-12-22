@@ -18,14 +18,6 @@ import { shops, users } from './identity.js';
 
 export const orders = pgTable('orders', {
   id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
-  /**
-   * Per-shop sequential invoice number (N-105).
-   *
-   * Issued exactly once, inside the creating transaction, by incrementing
-   * `shops.last_order_number`; unique per shop, never reused. There is no
-   * DEFAULT — an insert that does not ask the counter for a number is a bug,
-   * not a fallback, because a number nobody issued cannot be audited.
-   */
   orderNumber: integer('order_number').notNull(),
   shopId: uuid('shop_id')
     .notNull()
@@ -33,14 +25,12 @@ export const orders = pgTable('orders', {
   userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
   customerName: text('customer_name'),
   orderDate: timestamp('order_date', { withTimezone: true }).notNull().defaultNow(),
-  /** Requested calendar date. */
   deliveryDate: date('delivery_date', { mode: 'string' }),
   destinationAddress: text('destination_address'),
   deliveryFee: numeric('delivery_fee', { precision: 10, scale: 2 }).notNull().default('0.00'),
   appliedProfitMargin: numeric('applied_profit_margin', { precision: 5, scale: 2 }),
   totalCost: numeric('total_cost', { precision: 10, scale: 2 }).notNull().default('0.00'),
   totalAmount: numeric('total_amount', { precision: 10, scale: 2 }).notNull().default('0.00'),
-  /** Saved profit retains calculation precision lost by 2dp line costs. */
   profitSnapshot: numeric('profit_snapshot', { precision: 10, scale: 2 }).notNull(),
   status: text('status').notNull().default('processing'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -92,10 +82,8 @@ export const orderItems = pgTable('order_items', {
   recipeId: uuid('recipe_id')
     .notNull()
     .references(() => recipes.id, { onDelete: 'restrict' }),
-  /** The recipe's name when the order line was written. */
   recipeName: text('recipe_name').notNull(),
   quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull().default('1'),
-  /** Frozen when the line is written. */
   costComplete: boolean('cost_complete').notNull(),
   unitCost: numeric('unit_cost', { precision: 10, scale: 2 }).notNull().default('0.00'),
   unitPrice: numeric('unit_price', { precision: 10, scale: 2 }).notNull().default('0.00'),

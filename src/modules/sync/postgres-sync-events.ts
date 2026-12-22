@@ -1,7 +1,6 @@
 import { Client } from 'pg';
 import { invitationEventChannel, invitationEventScope, membershipEventChannel, SyncEventSource, type SyncEvents } from './sync-events.js';
 
-/** Own session: never point this connection at a transaction pooler. */
 export class PostgresSyncEvents extends SyncEventSource {
   private client?: Client;
   private starting?: Promise<void>;

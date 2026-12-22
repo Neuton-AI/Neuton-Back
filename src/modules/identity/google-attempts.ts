@@ -90,7 +90,6 @@ export class GoogleAttemptStore {
         eq(googleAttempts.completionDigest, digest(completionId)), gt(googleAttempts.expiresAt, owner.now)))
         .returning({ proof: googleAttempts.completionProof });
       if (!completion?.proof) return null;
-      // Return expected terminal outcomes from apply so consumption commits with the account decision.
       return apply(tx, completion.proof);
     });
   }

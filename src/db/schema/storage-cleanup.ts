@@ -10,7 +10,6 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-/** No document/shop FK: cleanup must survive deletion of its originating rows. */
 export const storageObjectDeletions = pgTable(
   "storage_object_deletions",
   {

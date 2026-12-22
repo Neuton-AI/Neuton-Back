@@ -76,7 +76,6 @@ async function paddlePortalUrl(
     }
     return url.href;
   } catch {
-    // The provider response may include bearer links. Keep it out of application errors and logs.
     throw unavailable();
   }
 }

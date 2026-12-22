@@ -48,7 +48,6 @@ export async function getScoredEnrichment(rawName: string, rawMaterialName: stri
 }
 
 export async function enrichReciptItems(extraction: ReceiptExtraction, search: ProductSearch) {
-  // Enrichment is optional; an API failure must not discard an extracted receipt.
   const availableSearch: ProductSearch = async (query, type, alternative) => {
     try { return await search(query, type, alternative); } catch { return []; }
   };

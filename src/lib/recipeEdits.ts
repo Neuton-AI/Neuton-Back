@@ -35,7 +35,6 @@ export interface CatalogLinkBaseUnits {
   generalPriceBaseUnits: ReadonlyMap<string, string | null>;
 }
 
-/** Recalculate edited source quantities with the existing recipe conversion rules. */
 export function convertEditedIngredients<T extends EditedIngredient>(ingredients: readonly T[]) {
   const converted = convertRecipeToBaseUnits({
     name: null, description: null, prepTimeMinutes: null,
@@ -113,11 +112,6 @@ function findPreservedLineIndex(
   return fallbackIndex;
 }
 
-/**
- * Preserve a saved line conversion and provenance when identity, measurement, and
- * target product base unit are unchanged; otherwise recompute deterministically
- * and clear stale conversion provenance.
- */
 export function resolveEditedIngredients<T extends EditableRecipeIngredient>(
   ingredients: readonly T[],
   savedIngredients: readonly SavedRecipeIngredientConversion[],

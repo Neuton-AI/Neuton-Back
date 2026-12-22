@@ -75,12 +75,11 @@ export class SyncEventsController {
     const send = async () => {
       if (closed || sending) return;
       sending = true;
-      pending = false; // Hints arriving during authorization need a trailing send.
+      pending = false;
       try {
-        // Recheck membership/session before forwarding any hint, including recovery.
         await authorize();
         if (closed) return;
-        if (!response.write(`event: ${eventName}\ndata: {}\n\n`)) stop(); // Bound slow-client buffering; reconnect will compare.
+        if (!response.write(`event: ${eventName}\ndata: {}\n\n`)) stop();
       } catch {
         stop();
       } finally {
@@ -122,7 +121,7 @@ export class SyncEventsController {
         });
       }
       pending = true;
-      await send(); // Initial reconciliation starts only after LISTEN and subscription are active.
+      await send();
       if (!closed)
         heartbeat = setInterval(async () => {
           if (closed) return;

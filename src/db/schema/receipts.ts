@@ -13,14 +13,6 @@ import { RECEIPT_STATUSES } from './enums.js';
 import { inventoryItems } from './catalog.js';
 import { shops, users } from './identity.js';
 
-/**
- * Where the *worker* is up to, not where the receipt is in its lifecycle.
- *
- * `progress_stage: 'completed'` means "the extraction job finished" — it says
- * nothing about whether a human has approved the receipt. `receipts.status` is
- * the single source of truth for verification, so read `progress_stage` only
- * while `status` is `pending` or `processing` and ignore it after.
- */
 export const RECEIPT_PROGRESS_STAGES = [
   'pending',
   'extracting',

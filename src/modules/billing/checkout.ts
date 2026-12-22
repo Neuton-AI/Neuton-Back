@@ -176,7 +176,6 @@ export class CheckoutService {
       const purchase = await this.config.api.createPurchase(intent);
       if (await saveResolvedPurchase(this.database, intent, purchase)) return purchase;
     } catch (error) {
-      // Only reset the write permit when Paddle definitively rejected the request.
       if (error instanceof PaddleHttpError && [400, 401, 403, 404, 422, 429].includes(error.status)) {
         await this.database.update(paddleCheckoutIntents).set({ createAttemptedAt: null }).where(and(
           openById(intent.id), isNull(paddleCheckoutIntents.transactionId),

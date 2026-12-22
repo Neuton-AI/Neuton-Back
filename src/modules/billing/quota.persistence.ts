@@ -78,7 +78,6 @@ async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) 
   return hold;
 }
 
-// The caller holds the upload row lock across renewal, expiry, and queue admission.
 export async function refreshUploadHold(transaction: DatabaseTransaction, upload: Upload) {
   const hold = await readUploadHold(transaction, upload);
   if (!hold) throw new Error('Upload reservation is missing');

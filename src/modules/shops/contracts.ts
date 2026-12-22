@@ -18,7 +18,6 @@ export const shopSettingsSchema = z.object({
   storeAddress: htmlFree(z.string().trim().max(300)).nullable().optional(),
   targetProfitMargin: z.coerce.number().min(0).max(999).optional(),
   hourlyLaborCost: z.coerce.number().min(0).max(100_000).optional(),
-  /** Store default for new order fees; zero is a valid default, not a minimum. */
   deliveryBaseFee: z.coerce.number().min(0).max(100_000).optional(),
   currency: htmlFree(z.string().trim().length(3).toUpperCase()).optional(),
   timezone: htmlFree(z.string().trim().min(1).max(80)).optional(),
@@ -38,7 +37,6 @@ export const createShopSchema = z.object({
   storeAddress: htmlFree(z.string().trim().max(300)).optional(),
   targetProfitMargin: z.coerce.number().min(0).max(999).default(35),
   hourlyLaborCost: z.coerce.number().min(0).max(100_000).default(18),
-  /** Keep the existing new-shop default while using it as the default order fee. */
   deliveryBaseFee: z.coerce.number().min(0).max(100_000).default(3),
 });
 
@@ -62,7 +60,6 @@ export interface ShopDto {
   storeAddress: string | null;
   targetProfitMargin: string;
   hourlyLaborCost: string;
-  /** Store default delivery fee; existing stored values are preserved. */
   deliveryBaseFee: string;
   createdAt: string;
   updatedAt: string;
@@ -80,6 +77,5 @@ export type ShopOperatingDefaults = Pick<ShopDto, 'id' | 'name' | 'currency' | '
 export interface SessionMembershipDto {
   shop: ShopDto | ShopOperatingDefaults;
   role: ShopRole;
-  /** Effective grants for this membership, derived by the server. */
   permissions: ShopPermission[];
 }

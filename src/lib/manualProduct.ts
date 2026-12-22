@@ -13,7 +13,6 @@ export const manualProductSchema = z.object({
   rawSrcUnit: htmlFree(z.string().trim().min(1).max(24)),
 });
 
-/** quantity/rawSrcUnit are the user's recipe usage, not the old extraction. */
 export function prepareManualProduct(input: z.infer<typeof manualProductSchema>) {
   const [product, ingredient] = convertEditedIngredients([
     { extractedName: input.name, rawMaterialName: input.name, quantity: input.packageSize, rawSrcUnit: input.packageUnit },

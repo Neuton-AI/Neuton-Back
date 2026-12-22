@@ -7,7 +7,6 @@ const windowMs = 300_000;
 const accountLimit = 10;
 const ipLimit = 60;
 
-// Redis serializes the window check and both reservations across API instances.
 const reserveAttempt = `
 local accountKey = KEYS[1]
 local ipKey = KEYS[2]
@@ -53,7 +52,6 @@ export function createSignInLimiter(url: string, namespace: string, secret?: str
     connectTimeout: 1000,
     commandTimeout: 1000,
   });
-  // ioredis otherwise writes unhandled connection errors to stderr.
   redis.on('error', () => {});
   const limiter = new RedisSignInLimiter(redis, namespace, secret);
   return {
@@ -65,13 +63,11 @@ export function createSignInLimiter(url: string, namespace: string, secret?: str
 export class RedisSignInLimiter implements SignInLimiter {
   private readonly keyPrefix: string;
 
-  // The client must not resend an admission whose outcome is unknown.
   constructor(
     private readonly redis: Pick<Redis, 'eval' | 'zrem'>,
     namespace: string,
     private readonly accountKeySecret: string,
   ) {
-    // The shared hash tag keeps both keys in one slot on clustered Redis.
     this.keyPrefix = `neuton:auth:{signin:v1:${namespace}}`;
   }
 
