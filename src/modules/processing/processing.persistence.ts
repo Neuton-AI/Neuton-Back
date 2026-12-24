@@ -14,7 +14,7 @@ import {
 import { type MediaJobData } from '../../lib/queue.js';
 
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
-import { publicFailureMessage } from '../../lib/jobErrors.js';
+import { ExtractionTimeoutError, publicFailureMessage } from '../../lib/jobErrors.js';
 import { getSafeErrorDiagnostics } from '../../lib/dbErrors.js';
 import { badRequest } from '../../lib/errors.js';
 import { money, quantity as qty, unitCost } from '../../lib/money.js';
@@ -300,8 +300,8 @@ export async function recordTerminalFailure(
   const attempt = error instanceof ReceiptAttemptFailure ? error : undefined;
   const reason = attempt ? attempt.cause : error;
   const message = publicFailureMessage(reason);
-  const isTimeout =
-    reason instanceof Error && reason.message.includes('deadline exceeded');
+  const isTimeout = reason instanceof ExtractionTimeoutError ||
+    (reason instanceof Error && reason.message.includes('deadline exceeded'));
   try {
     await deps.db.transaction(async (tx) => {
       const group = await lockGroupedUpload(tx, data);

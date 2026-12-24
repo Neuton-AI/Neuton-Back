@@ -151,7 +151,7 @@ const envSchema = z.object({
     ),
   RECEIPT_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
   RECIPE_CONVERSION_DISCREPANCY_PCT: recipeConversionDiscrepancyPctSchema,
-  GEMINI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+  EXTRACTION_TIMEOUT_MS: z.coerce.number().int().positive().max(2_147_483_647).default(20_000),
   JOB_LOCK_DURATION_MS: z.coerce
     .number()
     .int()

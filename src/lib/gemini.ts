@@ -2,20 +2,10 @@ import { GoogleGenAI, type Part } from '@google/genai';
 import { env } from '../env.js';
 import { geminiLogger } from './logger/index.js';
 import type { LogContext } from './logger/types.js';
-import { isPermanentError, isUnknownModelError } from './jobErrors.js';
+import { ExtractionTimeoutError, isPermanentError, isUnknownModelError } from './jobErrors.js';
 import { stripHtml } from './safeText.js';
 import type { MediaKind } from '../db/schema/enums.js';
 import { VOLUME_UNIT_ML, type BaseUnits } from './supermarket/conversion.js';
-
-function createGeminiAbortSignal(): AbortSignal {
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(new Error(`Gemini request timed out after ${env.GEMINI_REQUEST_TIMEOUT_MS}ms`));
-  }, env.GEMINI_REQUEST_TIMEOUT_MS);
-  timer.unref();
-  controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
-  return controller.signal;
-}
 
 const MODELS = env.GEMINI_MODELS.split(',')
   .map((m) => m.trim())
@@ -282,19 +272,23 @@ export async function walkModels<T>(
   models: readonly string[],
   call: (model: string) => Promise<T>,
   context: LogContext = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   let lastError: unknown;
   let everyFailureWasUnknownModel = true;
 
   for (let attempt = 1; attempt <= models.length; attempt++) {
+    signal?.throwIfAborted();
     const model = models[attempt - 1]!;
     const attemptContext = geminiLogger.child({ ...context, model, attempt });
     const startedAt = Date.now();
     try {
       const result = await call(model);
+      signal?.throwIfAborted();
       attemptContext.info({ durationMs: Date.now() - startedAt }, 'gemini model call succeeded');
       return result;
     } catch (error) {
+      signal?.throwIfAborted();
       const fatal = isPermanentError(error);
       if (fatal) throw error;
 
@@ -320,31 +314,40 @@ async function runStructured<T>(
   context?: LogContext,
 ): Promise<T> {
   const { instruction, schema } = PROMPTS[kind];
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timeout = new ExtractionTimeoutError(env.EXTRACTION_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(timeout), env.EXTRACTION_TIMEOUT_MS);
+  try {
+    return await walkModels(
+      MODELS,
+      async (model) => {
+        const response = await client.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts: [...parts, { text: instruction }] }],
+          config: {
+            abortSignal: signal,
+            responseMimeType: 'application/json',
+            responseSchema: JSON.parse(schema) as unknown as Record<string, unknown>,
+            temperature: 0.1,
+          },
+        });
 
-  return walkModels(
-    MODELS,
-    async (model) => {
-      const response = await client.models.generateContent({
-        model,
-        contents: [{ role: 'user', parts: [...parts, { text: instruction }] }],
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: JSON.parse(schema) as unknown as Record<string, unknown>,
-          temperature: 0.1,
-        },
-      });
-
-      const text = response.text;
-      if (!text) throw new UnusableResponseError(model, 'returned no text');
-      try {
-        return normalize(parseJson(text), model);
-      } catch (error) {
-        if (error instanceof UnusableResponseError) throw error;
-        throw new UnusableResponseError(model, 'returned invalid extraction JSON');
-      }
-    },
-    context,
-  );
+        const text = response.text;
+        if (!text) throw new UnusableResponseError(model, 'returned no text');
+        try {
+          return normalize(parseJson(text), model);
+        } catch (error) {
+          if (error instanceof UnusableResponseError) throw error;
+          throw new UnusableResponseError(model, 'returned invalid extraction JSON');
+        }
+      },
+      context,
+      signal,
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface DocumentInput {

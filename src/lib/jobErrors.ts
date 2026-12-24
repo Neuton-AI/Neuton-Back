@@ -1,4 +1,11 @@
 
+export class ExtractionTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Gemini extraction timed out after ${timeoutMs}ms`);
+    this.name = 'ExtractionTimeoutError';
+  }
+}
+
 export function httpStatus(error: unknown): number | null {
   if (typeof error !== 'object' || error === null) return null;
   const status = (error as { status?: unknown }).status;

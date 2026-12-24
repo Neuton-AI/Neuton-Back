@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 
 process.env.GEMINI_MODELS = 'boundary-first,boundary-fallback';
+process.env.EXTRACTION_TIMEOUT_MS = '250';
 const { extractReceipt, extractRecipe } = await import('../src/lib/gemini.js');
 const document = { mimeType: 'image/png', data: 'dGVzdA==' };
 
@@ -57,6 +58,35 @@ test('exhausted structurally invalid model responses reject the extraction', asy
   const calls = provider(t, [{}, { items: [null] }]);
   await assert.rejects(extractReceipt(document));
   assert.equal(calls(), 2);
+});
+
+test('receipt timeout aborts the primary fetch without trying the fallback', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async (_input: unknown, init?: RequestInit) => {
+    assert.ok(init?.signal);
+    const signal = init.signal;
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  await assert.rejects(extractReceipt(document), { name: 'ExtractionTimeoutError', message: /250ms/ });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('recipe times out during a model fallback within the same extraction budget', async (t) => {
+  let calls = 0;
+  let timeoutError: unknown;
+  t.mock.method(globalThis, 'fetch', async (_input: unknown, init?: RequestInit) => {
+    calls++;
+    if (calls === 1) return new Response('{"candidates":[]}', { status: 200 });
+    assert.ok(init?.signal);
+    const signal = init.signal;
+    return new Promise<Response>((_resolve, reject) => {
+      signal.addEventListener('abort', () => { timeoutError = signal.reason; reject(signal.reason); }, { once: true });
+    });
+  });
+  await assert.rejects(extractRecipe(document), { name: 'ExtractionTimeoutError' });
+  assert.equal(calls, 2);
+  assert.ok(timeoutError);
 });
 
 test('recipe preserves tolerant scalar normalization and optional collections', async (t) => {
