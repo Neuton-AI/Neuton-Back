@@ -37,6 +37,9 @@ export async function resolveRecipeLines(
   const acceptedPrices = new Map<string, NonNullable<ReturnType<PreparedRecipePrices['get']>>>();
 
   const lines = recipe.ingredients.map((ingredient, index) => {
+    if (ingredient.quantity === null) {
+      throw new Error('Cannot save an extracted recipe ingredient without a numeric quantity');
+    }
     const matchedId = inventoryIds[index] ?? null;
     const stock = matchedId === null ? undefined : stockById.get(matchedId);
     const query = normalizePriceName(ingredient.rawMaterialName);
@@ -47,12 +50,7 @@ export async function resolveRecipeLines(
     const targetBaseUnit = cost != null && Number.isFinite(Number(cost)) && Number(cost) >= 0
       ? priceUnit
       : null;
-    const plan = resolveIngredientConversionPlan({
-      countryCode,
-      ingredient: ingredient.ocrQuantityText ? { ...ingredient, baseUnitAmount: null } : ingredient,
-      product,
-      targetBaseUnit,
-    });
+    const plan = resolveIngredientConversionPlan({ countryCode, ingredient, product, targetBaseUnit });
 
     const row: typeof recipeIngredients.$inferInsert = {
       shopId: data.shopId,
@@ -60,8 +58,7 @@ export async function resolveRecipeLines(
       inventoryItemId: plan.status === 'contradicted' ? null : (stock?.id ?? null),
       extractedName: ingredient.extractedName,
       rawMaterialName: ingredient.rawMaterialName,
-      quantity: quantity(ingredient.quantity && ingredient.quantity > 0 ? ingredient.quantity : 1),
-      ...(ingredient.ocrQuantityText ? { ocrQuantityText: ingredient.ocrQuantityText } : {}),
+      quantity: quantity(ingredient.quantity),
       rawSrcUnit: ingredient.rawSrcUnit ?? 'unit',
       baseUnit: null,
       baseUnitAmount: null,

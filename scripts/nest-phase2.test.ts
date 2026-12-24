@@ -55,7 +55,6 @@ const item: ReceiptItem = {
   rawMaterialName: 'flour',
   rawSku: null,
   quantity: '2.000',
-  ocrQuantityText: null,
   unitPrice: '6.1700',
   totalPrice: '12.34',
   rawSrcUnit: 'kg',
@@ -119,11 +118,10 @@ test('Nest receipts preserve explicit decimal/date and reviewed nested fields', 
       .get(`/api/v1/receipts/${ID}`)
       .set(headers);
     assert.equal(detail.status, 200);
-    const { ocrQuantityText: _ocrQuantityText, ...publicItem } = item;
     assert.deepEqual(detail.body, {
       receipt: {
         ...JSON.parse(JSON.stringify(receipt)),
-        items: [JSON.parse(JSON.stringify(publicItem))],
+        items: [JSON.parse(JSON.stringify(item))],
         sources: [source],
       },
     });

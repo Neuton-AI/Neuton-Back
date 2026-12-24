@@ -104,22 +104,29 @@ test('recipe preserves tolerant scalar normalization and optional collections', 
   assert.deepEqual((await extractRecipe(document))?.ingredients, []);
 });
 
-test('extraction logs changed numeric text and carries ambiguous quantities into review', async (t) => {
+test('extraction logs changed numeric text and returns quantities in the standard numeric field', async (t) => {
   const logs = t.mock.method(LoggerImpl.prototype, 'info', () => {});
   provider(t, [
     { items: [{ quantity: '1/2', totalPrice: '12,90' }, { quantity: '1,234' }, { quantity: '0.5' }] },
-    { name: 'Bread', ingredients: [{ quantity: '1,234' }, { quantity: 1, estimatedEquivalents: { g: '12.90' } }] },
+    { name: 'Bread', ingredients: [{ quantity: 0.25, estimatedEquivalents: { g: '12.90' } }] },
   ]);
   const receipt = await extractReceipt(document, { jobId: 'receipt-job' });
   const recipe = await extractRecipe(document, { jobId: 'recipe-job' });
   assert.equal(receipt?.items[0]?.quantity, 0.5);
   assert.equal(receipt?.items[1]?.quantity, null);
-  assert.equal(receipt?.items[1]?.ocrQuantityText, '1,234');
-  assert.equal(recipe?.ingredients[0]?.ocrQuantityText, '1,234');
+  assert.equal(receipt?.items[2]?.quantity, 0.5);
+  assert.equal(recipe?.ingredients[0]?.quantity, 0.25);
   assert.deepEqual(logs.mock.calls.map(({ arguments: [meta] }) => meta).filter((meta) =>
     typeof meta === 'object' && meta !== null && 'event' in meta && meta.event === 'extraction_number_normalized'), [
     { event: 'extraction_number_normalized', field: 'items[0].quantity', before: '1/2', after: 0.5 },
     { event: 'extraction_number_normalized', field: 'items[0].totalPrice', before: '12,90', after: 12.9 },
-    { event: 'extraction_number_normalized', field: 'ingredients[1].estimatedEquivalents.g', before: '12.90', after: 12.9 },
+    { event: 'extraction_number_normalized', field: 'ingredients[0].estimatedEquivalents.g', before: '12.90', after: 12.9 },
   ]);
+});
+
+test('a recipe with no usable numeric quantity cannot silently become one unit', async (t) => {
+  const ingredient = { quantity: '1,234', estimatedEquivalents: { g: 100 } };
+  const calls = provider(t, [{ ingredients: [ingredient] }, { ingredients: [ingredient] }]);
+  await assert.rejects(extractRecipe(document), /without a numeric quantity/);
+  assert.equal(calls(), 2);
 });

@@ -66,7 +66,6 @@ export const receiptItems = pgTable('receipt_items', {
   rawMaterialName: text('raw_material_name').notNull(),
   rawSku: text('raw_sku'),
   quantity: numeric('quantity', { precision: 12, scale: 3 }),
-  ocrQuantityText: text('ocr_quantity_text'),
   unitPrice: numeric('unit_price', { precision: 12, scale: 4 }),
   totalPrice: numeric('total_price', { precision: 12, scale: 2 }),
   rawSrcUnit: text('raw_src_unit'),

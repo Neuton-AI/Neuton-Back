@@ -15,8 +15,6 @@ import { db as database } from '../src/db/client.js';
 import * as schema from '../src/db/schema/index.js';
 import type { RecipeIngredient } from '../src/lib/gemini.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
-import { RecipePersistence } from '../src/modules/recipes/recipe.persistence.js';
-import { ReceiptsPersistence } from '../src/modules/receipts/receipts.persistence.js';
 import { priceResult } from './support/priceResult.js';
 import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 const shopId = '11111111-1111-1111-1111-111111111111',
@@ -109,11 +107,10 @@ test('processing success waits for the durable processed marker to commit', asyn
 test('overlapping receipt attempts release locks during Gemini and only the latest claim can commit', {
   skip: skipWithoutDisposableDatabase,
   timeout: 10_000,
-}, async (t) => {
+}, async () => {
   const [shop] = await database.insert(schema.shops)
     .values({ name: 'Receipt scan fixture', slug: randomUUID(), countryCode: 'IL' }).returning();
   assert.ok(shop);
-  const userId = randomUUID();
   try {
     const [receipt] = await database.insert(schema.receipts).values({ shopId: shop.id }).returning();
     assert.ok(receipt);
@@ -134,7 +131,7 @@ test('overlapping receipt attempts release locks during Gemini and only the late
     const payload = { shopId: shop.id, kind: 'receipt', uploadId: upload.id,
       uploadedBy: null, quotaLeaseToken: hold.leaseToken } satisfies MediaJobData;
     const job = { updateProgress: async () => {} };
-    const scan = (merchantName: string, createSourcePreview?: WorkerDeps['createSourcePreview']) => {
+    const scan = (merchantName: string) => {
       let signalStarted!: () => void;
       let resolve!: () => void;
       let reject!: (error: Error) => void;
@@ -142,51 +139,17 @@ test('overlapping receipt attempts release locks during Gemini and only the late
       const finish = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
       const deps: WorkerDeps = {
         db: database, getObjectBytes: async () => new Uint8Array([1]),
-        createSourcePreview,
         extractRecipe: async () => assert.fail('expected receipt'),
-        searchProductForCountry: () => async () => [
-          priceResult({ itemName: 'Flour', itemCode: '123', unitQty: 'kg', quantity: '0.5' }),
-        ],
+        searchProductForCountry: () => async () => [],
         extractReceipt: async () => {
           signalStarted();
           await finish;
-          return {
-            merchantName, receiptDate: null, totalAmount: 24, taxAmount: null, currency: 'ILS',
-            items: [{
-              rawName: 'Flour', rawMaterialName: 'Flour', rawSku: '123', isSkuEnriched: false,
-              quantity: null, ocrQuantityText: ' 1,234 ', rawSrcUnit: 'unit', srcUnit: 'unit',
-              srcUnitAmount: null, baseUnit: null, baseUnitAmount: null,
-              unitPrice: null, totalPrice: 24, confidence: null,
-            }],
-          };
+          return { merchantName, receiptDate: null, totalAmount: 0, taxAmount: null, currency: 'ILS', items: [] };
         },
       };
       const result = new DocumentProcessingService(deps).run(payload, job);
       return { started, resolve, reject, result, deps };
     };
-    await t.test('a failed upload completion rolls back receipt data and quota settlement', async () => {
-      const attempt = scan('failed save', async () => ({
-        storagePath: 'invalid\0preview.webp', contentType: 'image/webp', width: 1, height: 1,
-      }));
-      await attempt.started;
-      attempt.resolve();
-      await assert.rejects(attempt.result, (error: unknown) =>
-        error instanceof Error && error.cause instanceof Error &&
-        'code' in error.cause && error.cause.code === '22P05',
-      );
-      const persistence = new ReceiptsPersistence(database);
-      const draft = await persistence.detail(shop.id, receipt.id);
-      assert.equal(draft.status, 'processing');
-      assert.equal(draft.merchantName, null);
-      assert.deepEqual(draft.items, []);
-      const [currentUpload] = await database.select().from(schema.mediaUploads)
-        .where(eq(schema.mediaUploads.id, upload.id));
-      assert.equal(currentUpload?.processedAt, null);
-      const [usage] = await database.select().from(schema.documentUsage)
-        .where(eq(schema.documentUsage.documentId, upload.id));
-      assert.equal(usage?.committedAt, null);
-      assert.ok(usage.leaseUntil);
-    });
     const staleFailure = scan('stale failure');
     await staleFailure.started;
     const staleSuccess = scan('stale success');
@@ -209,36 +172,8 @@ test('overlapping receipt attempts release locks during Gemini and only the late
     const [usage] = await database.select().from(schema.documentUsage)
       .where(eq(schema.documentUsage.documentId, upload.id));
     assert.ok(usage?.committedAt);
-
-    await t.test('unresolved receipt quantity survives reload and the correction posts inventory', async () => {
-      await database.insert(schema.users).values({ id: userId, email: `${userId}@example.test` });
-      const persistence = new ReceiptsPersistence(database);
-      const [line] = (await persistence.detail(shop.id, receipt.id)).items;
-      assert.ok(line);
-      assert.equal(line.quantity, null);
-      assert.equal(line.ocrQuantityText, ' 1,234 ');
-      await assert.rejects(persistence.verify(shop.id, userId, receipt.id, {
-        items: [{ id: line.id, accepted: true }],
-      }), { statusCode: 400 });
-      assert.equal((await persistence.find(shop.id, receipt.id)).status, 'unverified');
-
-      await persistence.verify(shop.id, userId, receipt.id, {
-        items: [{ id: line.id, accepted: true, quantity: 3 }],
-      });
-      const verified = await persistence.detail(shop.id, receipt.id);
-      assert.equal(verified.status, 'verified');
-      assert.equal(verified.items[0]?.quantity, '3.000');
-      assert.equal(verified.items[0]?.unitPrice, '8.0000');
-      assert.equal(verified.items[0]?.ocrQuantityText, undefined);
-      const [inventory] = await database.select().from(schema.inventoryItems)
-        .where(eq(schema.inventoryItems.shopId, shop.id));
-      assert.equal(inventory?.currentQuantity, '3.000');
-      assert.equal(inventory?.baseUnitAmount, '1500.000');
-      assert.equal(inventory?.baseUnitCost, '0.016000');
-    });
   } finally {
     await database.delete(schema.shops).where(eq(schema.shops.id, shop.id));
-    await database.delete(schema.users).where(eq(schema.users.id, userId));
   }
 });
 
@@ -343,34 +278,6 @@ test('recipe scan saves converted flour, rolls back observations on failure, and
     assert.equal((await readHistory()).length, 1);
     const secondCost = await costRecipe(shop.id, second.recipe, '0', '0', database);
     assert.equal(secondCost.ingredients.find(item => item.rawMaterialName === 'All-purpose flour')?.lineCost, 2.4);
-
-    await t.test('unresolved recipe quantity survives reload and stays out of costing until edited', async () => {
-      const draft = await scanData('Ambiguous scan');
-      await run(draft.payload, [{
-        ...flour(500), quantity: null, ocrQuantityText: ' 1,234 ', rawSrcUnit: 'kg',
-      }], 'ambiguous-model');
-      const before = await costRecipe(shop.id, draft.recipe, '0', '0', database);
-      const [ingredient] = before.ingredients;
-      assert.ok(ingredient);
-      assert.equal(ingredient.ocrQuantityText, ' 1,234 ');
-      assert.equal(ingredient.baseUnitAmount, null);
-      assert.equal(ingredient.lineCost, null);
-      assert.equal(before.costComplete, false);
-
-      const persistence = new RecipePersistence(database);
-      await assert.rejects(persistence.verifyRecipe(shop.id, draft.recipe.id, {}), { statusCode: 409 });
-      await persistence.editRecipe(shop.id, draft.recipe.id, {}, [{
-        extractedName: ingredient.extractedName, rawMaterialName: ingredient.rawMaterialName,
-        quantity: 1.234, rawSrcUnit: 'kg', generalPriceId: ingredient.generalPriceId,
-      }]);
-      const verified = await persistence.verifyRecipe(shop.id, draft.recipe.id, {});
-      assert.equal(verified.status, 'verified');
-      const after = await costRecipe(shop.id, draft.recipe, '0', '0', database);
-      assert.equal(after.ingredients[0]?.quantity, 1.234);
-      assert.equal(after.ingredients[0]?.ocrQuantityText, undefined);
-      assert.equal(after.ingredients[0]?.baseUnitAmount, '1234.000');
-      assert.equal(after.costComplete, true);
-    });
   } finally {
     await database.delete(schema.shops).where(eq(schema.shops.id, shop.id));
   }

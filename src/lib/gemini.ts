@@ -6,7 +6,7 @@ import { ExtractionTimeoutError, isPermanentError, isUnknownModelError } from '.
 import { stripHtml } from './safeText.js';
 import type { MediaKind } from '../db/schema/enums.js';
 import { VOLUME_UNIT_ML, type BaseUnits } from './supermarket/conversion.js';
-import { asNumber, originalQuantity } from './extractionNumbers.js';
+import { asNumber } from './extractionNumbers.js';
 
 export { asNumber } from './extractionNumbers.js';
 
@@ -24,7 +24,6 @@ export interface ExtractedLineItem {
   rawSku: string | null;
   isSkuEnriched: boolean;
   quantity: number | null;
-  ocrQuantityText?: string;
   rawSrcUnit: string | null;
   srcUnit: string | null;
   srcUnitAmount: number | null;
@@ -54,7 +53,6 @@ export interface RecipeIngredient {
   extractedName: string;
   rawMaterialName: string;
   quantity: number | null;
-  ocrQuantityText?: string;
   rawSrcUnit: string | null;
   baseUnit: string | null;
   baseUnitAmount: number | null;
@@ -399,7 +397,6 @@ function parseReceiptExtraction(value: unknown, context?: LogContext): ReceiptEx
         rawName: asString(item.rawName) ?? 'Unknown item',
         rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown item',
         quantity,
-        ...originalQuantity(item.quantity, quantity),
         rawSrcUnit: asString(item.rawSrcUnit),
         srcUnit: asString(item.srcUnit),
         srcUnitAmount: readNumber(item.srcUnitAmount, `${field}.srcUnitAmount`),
@@ -433,7 +430,10 @@ export async function extractRecipe(
     documentParts(inlineData),
     (value, modelVersion) => {
       const recipe = parseRecipeExtraction(value, context);
-      if (recipe.ingredients.some((ingredient) => !ingredient.estimatedEquivalents && !ingredient.ocrQuantityText)) {
+      if (recipe.ingredients.some((ingredient) => ingredient.quantity === null)) {
+        throw new UnusableResponseError(modelVersion, 'returned a recipe ingredient without a numeric quantity');
+      }
+      if (recipe.ingredients.some((ingredient) => !ingredient.estimatedEquivalents)) {
         throw new UnusableResponseError(modelVersion, 'returned a recipe ingredient without a positive equivalent');
       }
       return { ...recipe, modelVersion };
@@ -467,7 +467,6 @@ export function parseRecipeExtraction(value: unknown, context?: LogContext): Rec
         extractedName: asString(item.extractedName) ?? 'Unknown ingredient',
         rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown material',
         quantity,
-        ...originalQuantity(item.quantity, quantity),
         rawSrcUnit: asString(item.rawSrcUnit),
         baseUnit: null,
         baseUnitAmount: null,

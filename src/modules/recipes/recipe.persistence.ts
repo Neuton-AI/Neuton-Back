@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
 import { db } from '../../db/client.js';
 import type { TransactionalDatabase, ReadDatabase } from '../../db/types.js';
@@ -213,19 +213,6 @@ export class RecipePersistence {
       if (existing.hasUpload && existing.status !== 'unverified') {
         throw conflict('Recipe must finish extraction before verification');
       }
-      if (!input.ingredients) {
-        const [unresolved] = await tx.select({ ocrQuantityText: recipeIngredients.ocrQuantityText })
-          .from(recipeIngredients)
-          .where(and(
-            eq(recipeIngredients.recipeId, id),
-            eq(recipeIngredients.shopId, shopId),
-            isNotNull(recipeIngredients.ocrQuantityText),
-          ))
-          .limit(1);
-        if (unresolved?.ocrQuantityText) {
-          throw conflict('Correct the extracted ingredient quantities before verifying this recipe');
-        }
-      }
       const linkUnits = await assertCatalogLinks(tx, shopId, input);
 
       const patch: Partial<typeof recipes.$inferInsert> = {
@@ -353,7 +340,6 @@ export async function readRecipeCostIngredients(
       baseUnit: recipeIngredients.baseUnit,
       baseUnitAmount: recipeIngredients.baseUnitAmount,
       quantity: recipeIngredients.quantity,
-      ocrQuantityText: recipeIngredients.ocrQuantityText,
       retrievedName: sql<string | null>`coalesce(${inventoryItems.name}, ${generalPrices.rawName})`,
       currentQuantity: inventoryItems.currentQuantity,
       inventoryUnit: inventoryItems.unit,

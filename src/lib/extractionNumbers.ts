@@ -28,8 +28,3 @@ export function asNumber(value: unknown): number | null {
   const number = Number(decimal);
   return Number.isFinite(number) ? number : null;
 }
-
-export function originalQuantity(value: unknown, quantity: number | null) {
-  if (quantity !== null || typeof value !== 'string' || !value.trim()) return {};
-  return { ocrQuantityText: value };
-}

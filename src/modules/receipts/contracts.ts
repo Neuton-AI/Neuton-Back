@@ -77,7 +77,6 @@ export interface ReceiptItemDto {
   rawMaterialName: string;
   rawSku: string | null;
   quantity: string | null;
-  ocrQuantityText?: string;
   unitPrice: string | null;
   totalPrice: string | null;
   rawSrcUnit: string | null;

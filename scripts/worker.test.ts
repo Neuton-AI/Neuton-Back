@@ -500,7 +500,7 @@ const RECIPE = {
   steps: [{ stepNumber: 1, instruction: 'Bake.' }],
   ingredients: [
     { extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
-    { extractedName: 'Salt', rawMaterialName: 'Salt', quantity: null, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
+    { extractedName: 'Salt', rawMaterialName: 'Salt', quantity: 0.25, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
   ],
 };
 
@@ -547,7 +547,7 @@ test('recipe: stores the recipe and links only the ingredients it could price', 
       inventoryItemId: null,
       extractedName: 'Salt',
       rawMaterialName: 'Salt',
-      quantity: '1.000',
+      quantity: '0.250',
       rawSrcUnit: 'kg',
       baseUnit: null,
       baseUnitAmount: null,
@@ -654,7 +654,7 @@ test('recipe: saves persist converted amounts without using package quantities',
     { ...RECIPE.ingredients[0]!, quantity: 0.2, rawSrcUnit: 'kg' },
     { ...RECIPE.ingredients[0]!, extractedName: 'Milk', rawMaterialName: 'Milk', quantity: 0.5, rawSrcUnit: 'l' },
     { ...RECIPE.ingredients[0]!, extractedName: 'Egg', rawMaterialName: 'Egg', quantity: 2, rawSrcUnit: 'pieces' },
-    { ...RECIPE.ingredients[0]!, quantity: null, rawSrcUnit: 'bag' },
+    { ...RECIPE.ingredients[0]!, quantity: 0.5, rawSrcUnit: 'bag' },
   ];
   const inventory = [
     { id: 'inv-flour', name: 'Flour', baseUnit: 'g', cost: '0.01' },
