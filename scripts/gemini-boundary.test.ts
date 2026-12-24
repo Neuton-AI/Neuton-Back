@@ -5,6 +5,7 @@ import test, { type TestContext } from 'node:test';
 process.env.GEMINI_MODELS = 'boundary-first,boundary-fallback';
 process.env.EXTRACTION_TIMEOUT_MS = '250';
 const { extractReceipt, extractRecipe } = await import('../src/lib/gemini.js');
+const { LoggerImpl } = await import('../src/lib/logger/index.js');
 const document = { mimeType: 'image/png', data: 'dGVzdA==' };
 
 function provider(t: TestContext, payloads: unknown[]) {
@@ -101,4 +102,24 @@ test('recipe preserves tolerant scalar normalization and optional collections', 
   assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { g: 200 });
   assert.deepEqual(recipe?.steps, []);
   assert.deepEqual((await extractRecipe(document))?.ingredients, []);
+});
+
+test('extraction logs changed numeric text and carries ambiguous quantities into review', async (t) => {
+  const logs = t.mock.method(LoggerImpl.prototype, 'info', () => {});
+  provider(t, [
+    { items: [{ quantity: '1/2', totalPrice: '12,90' }, { quantity: '1,234' }, { quantity: '0.5' }] },
+    { name: 'Bread', ingredients: [{ quantity: '1,234' }, { quantity: 1, estimatedEquivalents: { g: '12.90' } }] },
+  ]);
+  const receipt = await extractReceipt(document, { jobId: 'receipt-job' });
+  const recipe = await extractRecipe(document, { jobId: 'recipe-job' });
+  assert.equal(receipt?.items[0]?.quantity, 0.5);
+  assert.equal(receipt?.items[1]?.quantity, null);
+  assert.equal(receipt?.items[1]?.ocrQuantityText, '1,234');
+  assert.equal(recipe?.ingredients[0]?.ocrQuantityText, '1,234');
+  assert.deepEqual(logs.mock.calls.map(({ arguments: [meta] }) => meta).filter((meta) =>
+    typeof meta === 'object' && meta !== null && 'event' in meta && meta.event === 'extraction_number_normalized'), [
+    { event: 'extraction_number_normalized', field: 'items[0].quantity', before: '1/2', after: 0.5 },
+    { event: 'extraction_number_normalized', field: 'items[0].totalPrice', before: '12,90', after: 12.9 },
+    { event: 'extraction_number_normalized', field: 'ingredients[1].estimatedEquivalents.g', before: '12.90', after: 12.9 },
+  ]);
 });

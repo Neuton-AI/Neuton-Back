@@ -48,6 +48,16 @@ test('asNumber: the unknowable stays null', async () => {
   assert.equal(asNumber(true), null);
 });
 
+test('asNumber: fractions and decimal commas normalize without guessing ambiguous quantities', () => {
+  assert.equal(asNumber('1/2'), 0.5);
+  assert.equal(asNumber('1½'), 1.5);
+  assert.equal(asNumber('12,90'), 12.9);
+  assert.equal(asNumber('1.290,50 €'), 1290.5);
+  assert.equal(asNumber('1,234'), null);
+  assert.equal(asNumber('1.2.3'), null);
+  assert.equal(asNumber('1/0'), null);
+});
+
 test('EXTRACT_RECIPE_PROMPT embeds shared volume conversion ratios', () => {
   assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 cup\\s*=\\s*${VOLUME_UNIT_ML.cup}\\s*ml`));
   assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 tbsp\\s*=\\s*${VOLUME_UNIT_ML.tbsp}\\s*ml`));

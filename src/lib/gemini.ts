@@ -6,6 +6,9 @@ import { ExtractionTimeoutError, isPermanentError, isUnknownModelError } from '.
 import { stripHtml } from './safeText.js';
 import type { MediaKind } from '../db/schema/enums.js';
 import { VOLUME_UNIT_ML, type BaseUnits } from './supermarket/conversion.js';
+import { asNumber, originalQuantity } from './extractionNumbers.js';
+
+export { asNumber } from './extractionNumbers.js';
 
 const MODELS = env.GEMINI_MODELS.split(',')
   .map((m) => m.trim())
@@ -21,6 +24,7 @@ export interface ExtractedLineItem {
   rawSku: string | null;
   isSkuEnriched: boolean;
   quantity: number | null;
+  ocrQuantityText?: string;
   rawSrcUnit: string | null;
   srcUnit: string | null;
   srcUnitAmount: number | null;
@@ -50,6 +54,7 @@ export interface RecipeIngredient {
   extractedName: string;
   rawMaterialName: string;
   quantity: number | null;
+  ocrQuantityText?: string;
   rawSrcUnit: string | null;
   baseUnit: string | null;
   baseUnitAmount: number | null;
@@ -156,12 +161,14 @@ export const RECIPE_SCHEMA = `{
 }`;
 
 const EXTRACT_RECEIPT_PROMPT = `Extract this shopping receipt.
+Return all numeric fields as JSON numbers using a decimal point. Convert fractions and mixed numbers to decimals (for example, 1/2 or ½ becomes 0.5, and 1 1/2 becomes 1.5).
 Return all the data in the receipt that we need in our response schema.
 the rawMaterialName is the raw material the item is made of without any additional words, no units no weigths or any additional information.
 for example: "Butter unsalted sweet" becomes "Butter", "Ribeye 15% fat seasoned" becomes "Ribeye". 
 Use null for anything you cannot read. Never invent values.`;
 
 export const EXTRACT_RECIPE_PROMPT = `Extract the recipe data from the provided document, all the ingredients, amounts and steps to make.
+Return all numeric fields as JSON numbers using a decimal point. Convert fractions and mixed numbers to decimals (for example, 1/2 or ½ becomes 0.5, and 1 1/2 becomes 1.5).
 For each ingredient we extract we need to clear it for search in supermaket apis, we need to standartize the ingredient name - this will be our rawMaterialName.
 the rawMaterialName is the raw material the item is made of without any additional words, no ambiguity no units no weigths or any additional information.
 for example: "Butter unsalted sweet" becomes "Butter", "Ribeye 15% fat seasoned" becomes "Ribeye", "chocolate chips 28% unsweetened or chopped chocolate" becomes "chocolate chips". 
@@ -189,17 +196,15 @@ const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
 
 const client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
 
-export function asNumber(value: unknown): number | null {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null;
-  }
-  if (typeof value === 'string') {
-    const cleaned = value.replace(/[^0-9.\-]/g, '');
-    if (!cleaned || cleaned === '.' || cleaned === '-' || cleaned === '-.') return null;
-    const parsed = Number.parseFloat(cleaned);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
+function extractionNumberReader(kind: 'receipt' | 'recipe', context?: LogContext) {
+  const logger = geminiLogger.child({ ...context, kind });
+  return (value: unknown, field: string): number | null => {
+    const number = asNumber(value);
+    if (typeof value === 'string' && number !== null && value !== String(number)) {
+      logger.info({ event: 'extraction_number_normalized', field, before: value, after: number }, 'OCR numeric text normalized');
+    }
+    return number;
+  };
 }
 
 function asString(value: unknown): string | null {
@@ -233,27 +238,20 @@ function asBaseUnit(value: unknown): BaseUnits | null {
   return value === 'g' || value === 'ml' || value === 'each' ? value : null;
 }
 
-function asPositiveNumber(value: unknown): number | null {
-  const parsed = asNumber(value);
-  if (parsed === null || !Number.isFinite(parsed) || parsed <= 0) {
-    return null;
-  }
-  return parsed;
-}
-
-function parseEstimatedEquivalents(value: unknown): RecipeEstimatedEquivalents | null {
+function parseEstimatedEquivalents(
+  value: unknown,
+  field: string,
+  readNumber: ReturnType<typeof extractionNumberReader>,
+): RecipeEstimatedEquivalents | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
   const raw = value as Record<string, unknown>;
   const equivalents: RecipeEstimatedEquivalents = {};
-  const grams = asPositiveNumber(raw.g);
-  const milliliters = asPositiveNumber(raw.ml);
-  const each = asPositiveNumber(raw.each);
-
-  if (grams !== null) equivalents.g = grams;
-  if (milliliters !== null) equivalents.ml = milliliters;
-  if (each !== null) equivalents.each = each;
+  for (const unit of ['g', 'ml', 'each'] as const) {
+    const amount = readNumber(raw[unit], `${field}.${unit}`);
+    if (amount !== null && amount > 0) equivalents[unit] = amount;
+  }
 
   return Object.keys(equivalents).length > 0 ? equivalents : null;
 }
@@ -376,22 +374,24 @@ export async function extractReceipt(
   return runStructured(
     'receipt',
     documentParts(inlineData),
-    parseReceiptExtraction,
+    (value) => parseReceiptExtraction(value, context),
     context,
   );
 }
 
-function parseReceiptExtraction(value: unknown): ReceiptExtraction {
+function parseReceiptExtraction(value: unknown, context?: LogContext): ReceiptExtraction {
   const raw = extractionObject(value);
+  const readNumber = extractionNumberReader('receipt', context);
   return {
     merchantName: asString(raw.merchantName),
     receiptDate: asString(raw.receiptDate),
-    totalAmount: asNumber(raw.totalAmount),
-    taxAmount: asNumber(raw.taxAmount),
+    totalAmount: readNumber(raw.totalAmount, 'totalAmount'),
+    taxAmount: readNumber(raw.taxAmount, 'taxAmount'),
     currency: asString(raw.currency)?.toUpperCase() ?? null,
-    items: extractionItems(raw.items).map((item) => {
-      const quantity = asNumber(item.quantity);
-      const totalPrice = asNumber(item.totalPrice);
+    items: extractionItems(raw.items).map((item, index) => {
+      const field = `items[${index}]`;
+      const quantity = readNumber(item.quantity, `${field}.quantity`);
+      const totalPrice = readNumber(item.totalPrice, `${field}.totalPrice`);
       const ratio = quantity !== null && quantity !== 0 && totalPrice !== null
         ? totalPrice / quantity : null;
       const unitPrice = ratio !== null && Number.isFinite(ratio) ? +ratio.toFixed(2) : null;
@@ -399,16 +399,17 @@ function parseReceiptExtraction(value: unknown): ReceiptExtraction {
         rawName: asString(item.rawName) ?? 'Unknown item',
         rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown item',
         quantity,
+        ...originalQuantity(item.quantity, quantity),
         rawSrcUnit: asString(item.rawSrcUnit),
         srcUnit: asString(item.srcUnit),
-        srcUnitAmount: asNumber(item.srcUnitAmount),
+        srcUnitAmount: readNumber(item.srcUnitAmount, `${field}.srcUnitAmount`),
         baseUnit: asBaseUnit(item.baseUnit),
-        baseUnitAmount: asNumber(item.baseUnitAmount),
+        baseUnitAmount: readNumber(item.baseUnitAmount, `${field}.baseUnitAmount`),
         rawSku: asString(item.rawSku),
         unitPrice,
         isSkuEnriched: false,
         totalPrice,
-        confidence: asNumber(item.confidence),
+        confidence: readNumber(item.confidence, `${field}.confidence`),
       };
     }),
   };
@@ -431,8 +432,8 @@ export async function extractRecipe(
     'recipe',
     documentParts(inlineData),
     (value, modelVersion) => {
-      const recipe = parseRecipeExtraction(value);
-      if (recipe.ingredients.some((ingredient) => !ingredient.estimatedEquivalents)) {
+      const recipe = parseRecipeExtraction(value, context);
+      if (recipe.ingredients.some((ingredient) => !ingredient.estimatedEquivalents && !ingredient.ocrQuantityText)) {
         throw new UnusableResponseError(modelVersion, 'returned a recipe ingredient without a positive equivalent');
       }
       return { ...recipe, modelVersion };
@@ -441,15 +442,16 @@ export async function extractRecipe(
   );
 }
 
-export function parseRecipeExtraction(value: unknown): RecipeExtraction {
+export function parseRecipeExtraction(value: unknown, context?: LogContext): RecipeExtraction {
   const raw = extractionObject(value);
+  const readNumber = extractionNumberReader('recipe', context);
   const ingredients = extractionItems(raw.ingredients, true);
   if (raw.steps != null) extractionItems(raw.steps);
   return {
     name: asString(raw.name),
     description: asString(raw.description),
-    prepTimeMinutes: asNumber(raw.prepTimeMinutes),
-    yieldQuantity: asNumber(raw.yieldQuantity),
+    prepTimeMinutes: readNumber(raw.prepTimeMinutes, 'prepTimeMinutes'),
+    yieldQuantity: readNumber(raw.yieldQuantity, 'yieldQuantity'),
     yieldUnit: asString(raw.yieldUnit),
     allergens: Array.isArray(raw.allergens)
       ? raw.allergens
@@ -458,11 +460,14 @@ export function parseRecipeExtraction(value: unknown): RecipeExtraction {
         .filter((a) => a.length > 0)
       : [],
     steps: parseRecipeSteps(raw.steps),
-    ingredients: ingredients.map((item) => {
+    ingredients: ingredients.map((item, index) => {
+      const field = `ingredients[${index}]`;
+      const quantity = readNumber(item.quantity, `${field}.quantity`);
       const ingredient: RecipeIngredient = {
         extractedName: asString(item.extractedName) ?? 'Unknown ingredient',
         rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown material',
-        quantity: asNumber(item.quantity),
+        quantity,
+        ...originalQuantity(item.quantity, quantity),
         rawSrcUnit: asString(item.rawSrcUnit),
         baseUnit: null,
         baseUnitAmount: null,
@@ -472,7 +477,7 @@ export function parseRecipeExtraction(value: unknown): RecipeExtraction {
       const pieceDescriptor = asString(item.pieceDescriptor);
       const estimateAssumedIngredient = asString(item.estimateAssumedIngredient);
       const estimateAssumedPreparation = asString(item.estimateAssumedPreparation);
-      const estimatedEquivalents = parseEstimatedEquivalents(item.estimatedEquivalents);
+      const estimatedEquivalents = parseEstimatedEquivalents(item.estimatedEquivalents, `${field}.estimatedEquivalents`, readNumber);
 
       if (canonicalIngredient !== null) ingredient.canonicalIngredient = canonicalIngredient;
       if (preparation !== null) ingredient.preparation = preparation;
