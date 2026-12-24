@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
 import { OAuth2Client } from 'google-auth-library';
-import { createGoogleOidc, readGoogleConfig } from '../src/modules/identity/google-oidc.js';
+import { createGoogleOidc, inspectGoogleConfig, readGoogleConfig } from '../src/modules/identity/google-oidc.js';
 
 const settings = {
   APP_ORIGIN: 'https://app.example.test',
@@ -35,6 +35,40 @@ test('Google accepts a 32-byte flow key encoded in hex or unpadded Base64url', (
   assert.deepEqual(readGoogleConfig({ ...settings, GOOGLE_OAUTH_FLOW_KEY: bytes.toString('base64url') })?.flowKey, bytes);
   assert.equal(readGoogleConfig({ ...settings, GOOGLE_OAUTH_FLOW_KEY: hex.slice(2) }), null);
   assert.equal(readGoogleConfig({ ...settings, GOOGLE_OAUTH_FLOW_KEY: hex.slice(2) + 'gg' }), null);
+});
+
+test('Google config inspection reports exact failure reasons without secret values', () => {
+  assert.deepEqual(inspectGoogleConfig(settings).reasons, []);
+  assert.deepEqual(
+    inspectGoogleConfig({
+      APP_ORIGIN: undefined,
+      GOOGLE_CLIENT_ID: undefined,
+      GOOGLE_CLIENT_SECRET: undefined,
+      GOOGLE_REDIRECT_URI: undefined,
+      GOOGLE_OAUTH_FLOW_KEY: undefined,
+    }),
+    {
+      config: null,
+      reasons: ['missing_app_origin', 'missing_client_id', 'missing_client_secret', 'missing_redirect_uri', 'missing_flow_key'],
+    },
+  );
+  const mismatch = inspectGoogleConfig({
+    ...settings,
+    GOOGLE_REDIRECT_URI: 'https://other.example.test/api/v1/auth/google/callback?secret=do-not-log',
+    GOOGLE_OAUTH_FLOW_KEY: 'super-secret-invalid-key',
+  });
+  assert.equal(mismatch.config, null);
+  assert.deepEqual(mismatch.reasons, ['redirect_uri_mismatch', 'invalid_flow_key']);
+  assert.equal(JSON.stringify(mismatch.reasons).includes('do-not-log'), false);
+  assert.equal(JSON.stringify(mismatch.reasons).includes('super-secret-invalid-key'), false);
+  assert.deepEqual(
+    inspectGoogleConfig({
+      ...settings,
+      APP_ORIGIN: undefined,
+      GOOGLE_REDIRECT_URI: 'https://app.example.test/api/v1/auth/google/callback',
+    }).reasons,
+    ['missing_app_origin'],
+  );
 });
 
 test('Google authorization requests account selection with the configured callback and S256 proof', () => {

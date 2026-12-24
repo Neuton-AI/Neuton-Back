@@ -10,8 +10,9 @@ import { AuthService } from './auth.service.js';
 import { SessionService } from './session.service.js';
 import { createSignInLimiter, SIGN_IN_LIMITER, type SignInLimiter } from './signin-limiter.js';
 import { GoogleFlowService } from './google-flow.service.js';
-import { createGoogleOidc, GOOGLE_OIDC, readGoogleConfig, type GoogleOidc } from './google-oidc.js';
+import { createGoogleOidc, GOOGLE_OIDC, inspectGoogleConfig, readGoogleConfig, type GoogleOidc } from './google-oidc.js';
 import { GoogleAttemptStore } from './google-attempts.js';
+import { apiLogger } from '../../lib/logger/index.js';
 
 const defaultProviders: Provider[] = [
   {
@@ -48,8 +49,15 @@ const defaultProviders: Provider[] = [
   {
     provide: GOOGLE_OIDC,
     useFactory: async () => {
-      const config = readGoogleConfig((await import('../../env.js')).env);
-      return config && createGoogleOidc(config);
+      const { config, reasons } = inspectGoogleConfig((await import('../../env.js')).env);
+      if (!config) {
+        apiLogger.warn(
+          { event: 'google_auth_disabled', reasons },
+          'Google sign-in disabled due to missing or invalid configuration',
+        );
+        return null;
+      }
+      return createGoogleOidc(config);
     },
   },
   {

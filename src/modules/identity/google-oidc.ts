@@ -28,18 +28,49 @@ export interface GoogleOidc {
   exchange(code: string, attempt: GoogleProof): Promise<GoogleIdentity>;
 }
 
-export function readGoogleConfig(settings: GoogleSettings): GoogleConfig | null {
+export type GoogleConfigIssue =
+  | 'missing_app_origin'
+  | 'missing_client_id'
+  | 'missing_client_secret'
+  | 'missing_redirect_uri'
+  | 'redirect_uri_mismatch'
+  | 'missing_flow_key'
+  | 'invalid_flow_key';
+
+export function inspectGoogleConfig(settings: GoogleSettings):
+  | { config: GoogleConfig; reasons: [] }
+  | { config: null; reasons: GoogleConfigIssue[] } {
   const { APP_ORIGIN: origin, GOOGLE_CLIENT_ID: clientId,
     GOOGLE_CLIENT_SECRET: clientSecret, GOOGLE_REDIRECT_URI: redirectUri, GOOGLE_OAUTH_FLOW_KEY: encodedKey } = settings;
-  if (!clientId || !clientSecret || !origin || redirectUri !== `${origin}${GOOGLE_CALLBACK_PATH}` || !encodedKey) {
-    return null;
+  const reasons: GoogleConfigIssue[] = [];
+  if (!origin) reasons.push('missing_app_origin');
+  if (!clientId) reasons.push('missing_client_id');
+  if (!clientSecret) reasons.push('missing_client_secret');
+  if (!redirectUri) {
+    reasons.push('missing_redirect_uri');
+  } else if (origin && redirectUri !== `${origin}${GOOGLE_CALLBACK_PATH}`) {
+    reasons.push('redirect_uri_mismatch');
   }
-  const isHex = /^[a-f0-9]{64}$/i.test(encodedKey);
-  const flowKey = Buffer.from(encodedKey, isHex ? 'hex' : 'base64url');
-  if (flowKey.length !== 32 || (!isHex && flowKey.toString('base64url') !== encodedKey)) {
-    return null;
+  let flowKey: Buffer | undefined;
+  if (!encodedKey) {
+    reasons.push('missing_flow_key');
+  } else {
+    const isHex = /^[a-f0-9]{64}$/i.test(encodedKey);
+    const decoded = Buffer.from(encodedKey, isHex ? 'hex' : 'base64url');
+    if (decoded.length !== 32 || (!isHex && decoded.toString('base64url') !== encodedKey)) {
+      reasons.push('invalid_flow_key');
+    } else {
+      flowKey = decoded;
+    }
   }
-  return { clientId, clientSecret, redirectUri, flowKey };
+  if (reasons.length > 0 || !clientId || !clientSecret || !redirectUri || !flowKey) {
+    return { config: null, reasons };
+  }
+  return { config: { clientId, clientSecret, redirectUri, flowKey }, reasons: [] };
+}
+
+export function readGoogleConfig(settings: GoogleSettings): GoogleConfig | null {
+  return inspectGoogleConfig(settings).config;
 }
 
 const invalidProof = () => new AppError(400, 'GOOGLE_PROOF_INVALID', 'Google sign-in could not be verified');
