@@ -1,4 +1,4 @@
-import type { ProcessingDocument, ProcessingJob } from './contracts.js';
+import { ReceiptAttemptFailure, type ProcessingDocument } from './contracts.js';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db, type Database } from '../../db/client.js';
 import type { DatabaseTransaction } from '../../db/types.js';
@@ -57,6 +57,7 @@ export async function updateReceiptProgress(
   receiptId: string,
   stage: ReceiptProgressStage,
   message: string,
+  startedAt: Date,
 ): Promise<void> {
   await deps.db
     .update(receipts)
@@ -66,17 +67,17 @@ export async function updateReceiptProgress(
       updatedAt: new Date(),
     })
     .where(
-      and(eq(receipts.shopId, shopId), eq(receipts.id, receiptId)),
+      and(eq(receipts.shopId, shopId), eq(receipts.id, receiptId), eq(receipts.processingStartedAt, startedAt)),
     );
 }
 
 export async function startReceipt(
-  deps: WorkerDeps,
+  database: Pick<Database, 'update'>,
   data: ProcessingDocument,
   startedAt: Date,
   deadline: Date,
 ) {
-  await deps.db
+  await database
     .update(receipts)
     .set({
       status: 'processing',
@@ -94,105 +95,75 @@ export async function startReceipt(
     );
 }
 export async function saveReceipt(
-  deps: WorkerDeps,
+  tx: Pick<Database, 'delete' | 'insert' | 'update'>,
   data: ProcessingDocument,
-  job: ProcessingJob,
   deadline: Date,
   extraction: ReceiptExtraction,
   itemsWithUnitsAmounts: ReturnType<typeof setUnitsData>,
 ) {
   const receiptId = data.documentId;
-  await deps.db.transaction(async (tx) => {
+  checkDeadline(deadline);
+  await tx.delete(receiptItems).where(eq(receiptItems.receiptId, receiptId));
+
+  for (const { item } of itemsWithUnitsAmounts) {
     checkDeadline(deadline);
-    await updateReceiptProgress(
-      deps,
-      data.shopId,
-      receiptId,
-      'validating',
-      'Clearing previous line items',
-    );
-    await tx.delete(receiptItems).where(eq(receiptItems.receiptId, receiptId));
-    await job.updateProgress(40);
 
-    for (let i = 0; i < itemsWithUnitsAmounts.length; i++) {
-      checkDeadline(deadline);
-      const { item, itemEnrichment } = itemsWithUnitsAmounts[i]!;
-      const progress = 40 + Math.floor((i / itemsWithUnitsAmounts.length) * 40);
-      await updateReceiptProgress(
-        deps,
-        data.shopId,
-        receiptId,
-        'validating',
-        `Saving line item ${i + 1} of ${itemsWithUnitsAmounts.length}`,
-      );
-      await job.updateProgress(progress);
-
-      let { quantity, unitPrice, totalPrice } = item;
-      if (totalPrice === null && quantity !== null && unitPrice !== null) {
-        totalPrice = quantity * unitPrice;
-      } else if (
-        unitPrice === null &&
-        quantity !== null &&
-        quantity !== 0 &&
-        totalPrice !== null
-      ) {
-        unitPrice = totalPrice / quantity;
-      }
-      await tx.insert(receiptItems).values({
-        shopId: data.shopId,
-        receiptId,
-        inventoryItemId: null,
-        rawName: item.rawName,
-        rawMaterialName: item.rawMaterialName,
-        quantity: quantity === null ? null : qty(quantity),
-        unitPrice: unitPrice === null ? null : unitCost(unitPrice),
-        totalPrice: totalPrice === null ? null : money(totalPrice),
-        rawSrcUnit: item.rawSrcUnit,
-        srcUnit: item.srcUnit,
-        srcUnitAmount:
-          item.srcUnitAmount === null ? null : qty(item.srcUnitAmount),
-        baseUnit: item.baseUnit,
-        baseUnitAmount:
-          item.baseUnitAmount === null ? null : qty(item.baseUnitAmount),
-        rawSku: item.rawSku,
-        confidence:
-          item.confidence === null ? null : item.confidence.toFixed(3),
-      });
+    let { quantity, unitPrice, totalPrice } = item;
+    if (totalPrice === null && quantity !== null && unitPrice !== null) {
+      totalPrice = quantity * unitPrice;
+    } else if (
+      unitPrice === null &&
+      quantity !== null &&
+      quantity !== 0 &&
+      totalPrice !== null
+    ) {
+      unitPrice = totalPrice / quantity;
     }
-
-    checkDeadline(deadline);
-    await updateReceiptProgress(
-      deps,
-      data.shopId,
+    await tx.insert(receiptItems).values({
+      shopId: data.shopId,
       receiptId,
-      'validating',
-      'Saving receipt',
-    );
-    await job.updateProgress(85);
+      inventoryItemId: null,
+      rawName: item.rawName,
+      rawMaterialName: item.rawMaterialName,
+      quantity: quantity === null ? null : qty(quantity),
+      unitPrice: unitPrice === null ? null : unitCost(unitPrice),
+      totalPrice: totalPrice === null ? null : money(totalPrice),
+      rawSrcUnit: item.rawSrcUnit,
+      srcUnit: item.srcUnit,
+      srcUnitAmount:
+        item.srcUnitAmount === null ? null : qty(item.srcUnitAmount),
+      baseUnit: item.baseUnit,
+      baseUnitAmount:
+        item.baseUnitAmount === null ? null : qty(item.baseUnitAmount),
+      rawSku: item.rawSku,
+      confidence:
+        item.confidence === null ? null : item.confidence.toFixed(3),
+    });
+  }
 
-    const derivedTotal =
-      extraction.totalAmount ??
-      extraction.items.reduce((sum, item) => sum + (item.totalPrice ?? 0), 0);
+  checkDeadline(deadline);
 
-    await tx
-      .update(receipts)
-      .set({
-        merchantName: extraction.merchantName,
-        receiptDate: extraction.receiptDate,
-        totalAmount: money(derivedTotal),
-        taxAmount:
-          extraction.taxAmount === null ? null : money(extraction.taxAmount),
-        currency: extraction.currency,
-        status: 'unverified',
-        progressStage: 'completed',
-        progressMessage: 'Ready for verification',
-        processedAt: new Date(),
-        updatedAt: new Date(),
-        errorMessage: null,
-      })
-      .where(eq(receipts.id, receiptId));
-    await job.updateProgress(100);
-  });
+  const derivedTotal =
+    extraction.totalAmount ??
+    extraction.items.reduce((sum, item) => sum + (item.totalPrice ?? 0), 0);
+
+  await tx
+    .update(receipts)
+    .set({
+      merchantName: extraction.merchantName,
+      receiptDate: extraction.receiptDate,
+      totalAmount: money(derivedTotal),
+      taxAmount:
+        extraction.taxAmount === null ? null : money(extraction.taxAmount),
+      currency: extraction.currency,
+      status: 'unverified',
+      progressStage: 'completed',
+      progressMessage: 'Ready for verification',
+      processedAt: new Date(),
+      updatedAt: new Date(),
+      errorMessage: null,
+    })
+    .where(eq(receipts.id, receiptId));
 }
 export async function claimRecipe(
   deps: WorkerDeps,
@@ -326,13 +297,16 @@ export async function recordTerminalFailure(
 ): Promise<void> {
   const token = data.quotaLeaseToken;
 
-  const message = publicFailureMessage(error);
+  const attempt = error instanceof ReceiptAttemptFailure ? error : undefined;
+  const reason = attempt ? attempt.cause : error;
+  const message = publicFailureMessage(reason);
   const isTimeout =
-    error instanceof Error && error.message.includes('deadline exceeded');
+    reason instanceof Error && reason.message.includes('deadline exceeded');
   try {
     await deps.db.transaction(async (tx) => {
       const group = await lockGroupedUpload(tx, data);
       if (!group?.upload.queuedAt || !(await matchesUploadHold(tx, group.upload, token, expiredBefore))) return;
+      if (attempt && group.receipt?.processingStartedAt?.getTime() !== attempt.startedAt.getTime()) return;
       await writeTerminalFailure(tx, data, group.documentId, message, isTimeout);
       await releaseUploadHold(tx, group.upload, token);
       await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, group.upload.id));
@@ -417,21 +391,20 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
     .limit(1);
   if (!association || association.processedAt || association.kind !== data.kind) return;
   const isReceipt = data.kind === 'receipt';
-  const documentTable = isReceipt ? receipts : recipes;
   const documentId = isReceipt ? association.receiptId : association.recipeId;
   if (!documentId) throw badRequest('Upload has no associated document');
-  const [document] = await tx
-    .select({ id: documentTable.id })
-    .from(documentTable)
-    .where(
-      and(
-        eq(documentTable.id, documentId),
-        eq(documentTable.shopId, data.shopId),
-      ),
-    )
-    .limit(1)
-    .for('update');
-  if (!document) return;
+  let receipt;
+  if (isReceipt) {
+    [receipt] = await tx.select({ status: receipts.status, processingStartedAt: receipts.processingStartedAt })
+      .from(receipts).where(and(eq(receipts.id, documentId), eq(receipts.shopId, data.shopId)))
+      .limit(1).for('update');
+    if (!receipt) return;
+  } else {
+    const [recipe] = await tx.select({ id: recipes.id }).from(recipes)
+      .where(and(eq(recipes.id, documentId), eq(recipes.shopId, data.shopId)))
+      .limit(1).for('update');
+    if (!recipe) return;
+  }
   const [upload] = await tx
     .select()
     .from(mediaUploads)
@@ -448,7 +421,7 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
   if (currentDocumentId !== documentId || upload.kind !== data.kind) {
     throw badRequest('Upload document association changed during processing');
   }
-  return { upload, documentId };
+  return { upload, documentId, receipt };
 }
 
 async function lockQueuedGroup(tx: DatabaseTransaction, data: MediaJobData) {
@@ -466,6 +439,19 @@ export async function claimRecipeGroup(deps: WorkerDeps, data: MediaJobData) {
     const current = { ...data, documentId: group.documentId, sources: group.upload.sources };
     const recipe = await claimRecipe({ ...deps, db: tx as unknown as Database }, current);
     return { current, recipe };
+  });
+}
+
+export async function claimReceiptGroup(deps: WorkerDeps, data: MediaJobData, timeoutMs: number) {
+  return deps.db.transaction(async (tx) => {
+    const group = await lockQueuedGroup(tx, data);
+    if (!group?.receipt || group.receipt.status === 'verified' || group.receipt.status === 'unverified') return;
+    const current = { ...data, documentId: group.documentId, sources: group.upload.sources };
+    const previousStart = group.receipt.processingStartedAt?.getTime() ?? 0;
+    const startedAt = new Date(Math.max(Date.now(), previousStart + 1));
+    const deadline = new Date(startedAt.getTime() + timeoutMs);
+    await startReceipt(tx, current, startedAt, deadline);
+    return { current, startedAt, deadline };
   });
 }
 
@@ -498,32 +484,28 @@ export async function processGroup(
   deps: WorkerDeps,
   data: MediaJobData,
   operation: (deps: WorkerDeps, data: ProcessingDocument) => Promise<void>,
-  prepared?: { current: ProcessingDocument; sources: ProcessingDocument['sources'] },
+  prepared: { current: ProcessingDocument; sources: ProcessingDocument['sources']; receiptStartedAt?: Date },
 ) {
   await deps.db.transaction(async (tx) => {
     const group = await lockQueuedGroup(tx, data);
     if (!group) return;
     const { upload, documentId } = group;
+    if (prepared.receiptStartedAt && (group.receipt?.status !== 'processing' ||
+        group.receipt.processingStartedAt?.getTime() !== prepared.receiptStartedAt.getTime())) {
+      return;
+    }
     const current = { ...data, documentId, sources: upload.sources };
     const transactionDeps = { ...deps, db: tx as unknown as Database };
-    let sources;
-    if (prepared) {
-      if (prepared.current.documentId !== documentId ||
-          JSON.stringify(prepared.current.sources) !== JSON.stringify(upload.sources)) {
-        throw new Error('Recipe sources changed during processing');
-      }
-      await operation(transactionDeps, current);
-      sources = prepared.sources;
-    } else {
-      const captured = captureGroupSources(deps, current);
-      await operation({ ...transactionDeps, getObjectBytes: captured.getObjectBytes }, current);
-      sources = await captured.previews();
+    if (prepared.current.documentId !== documentId ||
+        JSON.stringify(prepared.current.sources) !== JSON.stringify(upload.sources)) {
+      throw new Error('Document sources changed during processing');
     }
+    await operation(transactionDeps, current);
     const processedAt = new Date();
     await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
     await tx
       .update(mediaUploads)
-      .set({ processedAt, sources })
+      .set({ processedAt, sources: prepared.sources })
       .where(eq(mediaUploads.id, upload.id));
   });
 }

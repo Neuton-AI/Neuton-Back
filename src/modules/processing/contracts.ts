@@ -6,3 +6,9 @@ export interface ProcessingJob {
   updateProgress(value: number): Promise<unknown>;
 }
 export type ProcessingDocument = MediaJobData & { documentId: string; sources: UploadSource[] };
+
+export class ReceiptAttemptFailure extends Error {
+  constructor(readonly startedAt: Date, override readonly cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}

@@ -31,7 +31,7 @@ import {
   type WorkerDeps,
   recordTerminalFailure,
 } from './modules/processing/processing.service.js';
-import type { ProcessingJob } from './modules/processing/contracts.js';
+import { ReceiptAttemptFailure, type ProcessingJob } from './modules/processing/contracts.js';
 export {
   processReceipt,
   processRecipe,
@@ -104,19 +104,16 @@ export async function runJob(
     await new DocumentProcessingService(deps).run(data, job);
     geminiCircuitBreaker.recordSuccess();
   } catch (error) {
-    const permanent = isPermanentError(error) || (error instanceof AppError && error.statusCode < 500);
-    if (!(error instanceof CircuitOpenError) && !permanent) {
+    const reason = error instanceof ReceiptAttemptFailure ? error.cause : error;
+    const permanent = isPermanentError(reason) || (reason instanceof AppError && reason.statusCode < 500);
+    if (!(reason instanceof CircuitOpenError) && !permanent) {
       geminiCircuitBreaker.recordFailure();
     }
 
-    if (permanent) {
+    const deadlineExceeded = reason instanceof Error && reason.message.includes('deadline exceeded');
+    if (permanent || deadlineExceeded) {
       await recordTerminalFailure(deps, data, error);
-      throw new UnrecoverableError(publicFailureMessage(error));
-    }
-
-    if (error instanceof Error && error.message.includes('deadline exceeded')) {
-      await recordTerminalFailure(deps, data, error);
-      throw new UnrecoverableError(publicFailureMessage(error));
+      throw Object.assign(new UnrecoverableError(publicFailureMessage(reason)), { cause: error });
     }
     throw error;
   }
@@ -127,7 +124,8 @@ export async function runJob(
 export async function recordFinalJobFailure(deps: WorkerDeps, job: Pick<Job<ReceivedMediaJob>, 'data' | 'getState'>, error: Error) {
   const data = job.data;
   if (!hasCurrentKind(data) || !hasJobIdentity(data)) return;
-  if (await job.getState() === 'failed') await recordTerminalFailure(deps, data, error);
+  const failure = error instanceof UnrecoverableError && error.cause ? error.cause : error;
+  if (await job.getState() === 'failed') await recordTerminalFailure(deps, data, failure);
 }
 
 export async function recoverExpiredQueuedUploads(

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DocumentProcessingService,
+  recordTerminalFailure,
   type WorkerDeps,
 } from '../src/modules/processing/processing.service.js';
 import { workerLogger, LoggerImpl } from '../src/lib/logger/index.js';
@@ -53,13 +54,10 @@ test('processing success waits for the durable processed marker to commit', asyn
         },
       ],
     };
-    // Each run locks the upload, reads its document, re-reads the upload, then
-    // saves the receipt and confirms the shop still exists. Two runs need two
-    // of everything, in that order.
     const db = new FakeDb({
       'select:mediaUploads': [[upload], [upload], [upload], [upload]],
-      'select:receipts': [[{ id }], [{ id }], [{ id }], [{ id }]],
-      'select:documentUsage': [[{ leaseToken: quotaLeaseToken, leaseUntil: new Date() }]],
+      'select:receipts': [[{ id, status: 'pending', processingStartedAt: null }]],
+      'select:documentUsage': Array.from({ length: 2 }, () => [{ leaseToken: quotaLeaseToken, leaseUntil: new Date() }]),
       'update:documentUsage': [[{ id }]],
       'select:shops': [[{ hourlyLaborCost: '0', targetProfitMargin: '0.00' }],
         [{ hourlyLaborCost: '0', targetProfitMargin: '0.00' }],
@@ -71,14 +69,12 @@ test('processing success waits for the durable processed marker to commit', asyn
     const deps = {
       db,
       getObjectBytes: async () => new Uint8Array([1]),
-      extractReceipt: async () => ({
-        merchantName: null,
-        receiptDate: null,
-        totalAmount: 0,
-        taxAmount: null,
-        currency: 'USD',
-        items: [],
-      }),
+      extractReceipt: async () => {
+        assert.equal(db.inTransaction, false, 'extraction runs after the claim commits');
+        db.push('select', 'receipts', [{ id, status: 'processing',
+          processingStartedAt: db.callsTo('update', 'receipts')[0]?.set?.processingStartedAt }]);
+        return { merchantName: null, receiptDate: null, totalAmount: 0, taxAmount: null, currency: 'USD', items: [] };
+      },
       searchProductForCountry: () => async () => [],
     } as unknown as WorkerDeps;
     return new DocumentProcessingService(deps).run(
@@ -89,7 +85,7 @@ test('processing success waits for the durable processed marker to commit', asyn
         uploadedBy: null,
         kind: 'receipt',
       } satisfies MediaJobData,
-      { id: 'job', updateProgress: async () => {} },
+      { id: 'job', updateProgress: async () => { assert.equal(db.inTransaction, false); } },
     );
   };
   try {
@@ -105,6 +101,79 @@ test('processing success waits for the durable processed marker to commit', asyn
     );
   } finally {
     workerLogger.child = original;
+  }
+});
+
+test('overlapping receipt attempts release locks during Gemini and only the latest claim can commit', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 10_000,
+}, async () => {
+  const [shop] = await database.insert(schema.shops)
+    .values({ name: 'Receipt scan fixture', slug: randomUUID(), countryCode: 'IL' }).returning();
+  assert.ok(shop);
+  try {
+    const [receipt] = await database.insert(schema.receipts).values({ shopId: shop.id }).returning();
+    assert.ok(receipt);
+    const [upload] = await database.insert(schema.mediaUploads).values({
+      shopId: shop.id, kind: 'receipt', receiptId: receipt.id, queuedAt: new Date(),
+      sources: [{ sourceId: randomUUID(), storagePath: `${shop.id}/receipts/a.jpg`,
+        contentType: 'image/jpeg', originalFilename: null, byteSize: 1 }],
+    }).returning();
+    assert.ok(upload);
+    const periodStart = new Date();
+    await database.insert(schema.receiptUsagePeriods).values({
+      shopId: shop.id, startsAt: periodStart, endsAt: new Date(Date.now() + 60_000), timezone: 'UTC',
+    });
+    const [hold] = await database.insert(schema.documentUsage).values({
+      shopId: shop.id, kind: 'receipt', documentId: upload.id, periodStart, leaseUntil: new Date(Date.now() + 60_000),
+    }).returning();
+    assert.ok(hold);
+    const payload = { shopId: shop.id, kind: 'receipt', uploadId: upload.id,
+      uploadedBy: null, quotaLeaseToken: hold.leaseToken } satisfies MediaJobData;
+    const job = { updateProgress: async () => {} };
+    const scan = (merchantName: string) => {
+      let signalStarted!: () => void;
+      let resolve!: () => void;
+      let reject!: (error: Error) => void;
+      const started = new Promise<void>((signal) => { signalStarted = signal; });
+      const finish = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+      const deps: WorkerDeps = {
+        db: database, getObjectBytes: async () => new Uint8Array([1]),
+        extractRecipe: async () => assert.fail('expected receipt'),
+        searchProductForCountry: () => async () => [],
+        extractReceipt: async () => {
+          signalStarted();
+          await finish;
+          return { merchantName, receiptDate: null, totalAmount: 0, taxAmount: null, currency: 'ILS', items: [] };
+        },
+      };
+      const result = new DocumentProcessingService(deps).run(payload, job);
+      return { started, resolve, reject, result, deps };
+    };
+    const staleFailure = scan('stale failure');
+    await staleFailure.started;
+    const staleSuccess = scan('stale success');
+    await staleSuccess.started;
+    const winner = scan('winner');
+    await winner.started;
+    staleFailure.reject(new Error('stale provider failure'));
+    const failure = await staleFailure.result.catch((error: unknown) => error);
+    await recordTerminalFailure(staleFailure.deps, payload, failure);
+    staleSuccess.resolve();
+    await staleSuccess.result;
+    const [pending] = await database.select().from(schema.receipts).where(eq(schema.receipts.id, receipt.id));
+    assert.equal(pending?.status, 'processing');
+    assert.equal(pending.merchantName, null);
+    winner.resolve();
+    await winner.result;
+    const [saved] = await database.select().from(schema.receipts).where(eq(schema.receipts.id, receipt.id));
+    assert.equal(saved?.status, 'unverified');
+    assert.equal(saved.merchantName, 'winner');
+    const [usage] = await database.select().from(schema.documentUsage)
+      .where(eq(schema.documentUsage.documentId, upload.id));
+    assert.ok(usage?.committedAt);
+  } finally {
+    await database.delete(schema.shops).where(eq(schema.shops.id, shop.id));
   }
 });
 

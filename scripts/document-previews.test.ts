@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
 import { createDocumentPreview, prepareSourcePreviews, previewStoragePath, sourceStoragePaths } from '../src/lib/documentPreviews.js';
-import { processGroup } from '../src/modules/processing/processing.persistence.js';
+import { captureGroupSources, processGroup } from '../src/modules/processing/processing.persistence.js';
 import type { WorkerDeps } from '../src/modules/processing/processing.service.js';
 import type { MediaJobData } from '../src/lib/queue.js';
 import { FakeDb } from './support/fakeDb.js';
@@ -13,6 +13,7 @@ const data: MediaJobData = {
   uploadId: 'upload', shopId: 'shop', uploadedBy: null, kind: 'receipt',
   quotaLeaseToken: '11111111-1111-4111-8111-111111111111',
 };
+const current = { ...data, documentId: 'receipt', sources: [source] };
 
 function processingDb() {
   const row = { id: data.uploadId, shopId: data.shopId, kind: data.kind, receiptId: 'receipt',
@@ -69,21 +70,26 @@ test('group processing reuses original bytes, persists preview metadata, and red
   const preview = { storagePath: previewStoragePath(source.storagePath), contentType: 'image/webp' as const, width: 100, height: 200 };
   const deps = { db, getObjectBytes: async () => { reads++; return new Uint8Array([1]); },
     createSourcePreview: async (_source: unknown, bytes: Uint8Array) => { assert.deepEqual([...bytes], [1]); return preview; } } as unknown as WorkerDeps;
-  await processGroup(deps, data, async (current) => { await current.getObjectBytes(source.storagePath); });
+  const captured = captureGroupSources(deps, current);
+  await captured.getObjectBytes(source.storagePath);
+  const prepared = { current, sources: await captured.previews() };
+  await processGroup(deps, data, async () => {}, prepared);
   assert.equal(reads, 1);
   const saved = db.onlyCallTo('update', 'mediaUploads').set!;
   assert.deepEqual(saved.sources, [{ ...source, preview }]);
   assert.ok(saved.processedAt instanceof Date);
   db.push('select', 'mediaUploads', [{ ...row, processedAt: new Date() }]);
-  await processGroup(deps, data, async () => { throw new Error('Must skip processed upload'); });
+  await processGroup(deps, data, async () => { throw new Error('Must skip processed upload'); }, prepared);
   assert.equal(reads, 1);
 });
 
 test('group commits extraction when preview generation fails', async () => {
   const { db } = processingDb();
-  await processGroup({ db, getObjectBytes: async () => new Uint8Array([1]),
-    createSourcePreview: async () => { throw new Error('renderer unavailable'); } } as unknown as WorkerDeps,
-    data, async current => { await current.getObjectBytes(source.storagePath); });
+  const deps = { db, getObjectBytes: async () => new Uint8Array([1]),
+    createSourcePreview: async () => { throw new Error('renderer unavailable'); } } as unknown as WorkerDeps;
+  const captured = captureGroupSources(deps, current);
+  await captured.getObjectBytes(source.storagePath);
+  await processGroup(deps, data, async () => {}, { current, sources: await captured.previews() });
   const saved = db.onlyCallTo('update', 'mediaUploads').set!;
   assert.deepEqual(saved.sources, [source]);
   assert.ok(saved.processedAt instanceof Date);

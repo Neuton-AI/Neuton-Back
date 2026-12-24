@@ -18,11 +18,13 @@ import {
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
 import { prepareRecipeFallbackPrices } from '../../lib/recipePriceFallback.js';
 import { setUnitsData } from '../../lib/supermarket/conversion.js';
-import type { ProcessingDocument, ProcessingJob } from './contracts.js';
+import { ReceiptAttemptFailure, type ProcessingDocument, type ProcessingJob } from './contracts.js';
 import {
   startReceipt,
   updateReceiptProgress,
   saveReceipt,
+  checkDeadline,
+  claimReceiptGroup,
   claimRecipe,
   claimRecipeGroup,
   captureGroupSources,
@@ -91,12 +93,6 @@ export async function loadDocumentInput(
   return { ...documents[0], sources: documents };
 }
 
-function checkDeadline(deadline: Date | null): void {
-  if (deadline && new Date() > deadline) {
-    throw new Error('Processing deadline exceeded');
-  }
-}
-
 export async function processReceipt(
   deps: WorkerDeps,
   data: ProcessingDocument,
@@ -104,13 +100,26 @@ export async function processReceipt(
 ) {
   const shop = await recipeShop(deps, data.shopId);
   if (!shop) return;
-  const jobLogger = workerLogger.child(jobLogContext(data, job));
   const startedAt = new Date();
-  const deadline = new Date(
-    startedAt.getTime() + env.RECEIPT_PROCESSING_TIMEOUT_MS,
-  );
+  const deadline = new Date(startedAt.getTime() + env.RECEIPT_PROCESSING_TIMEOUT_MS);
+  await startReceipt(deps.db, data, startedAt, deadline);
+  const save = await prepareReceipt(deps, data, job, startedAt, deadline, shop.countryCode);
+  const effects: (() => Promise<void>)[] = [];
+  await deps.db.transaction((tx) => save({
+    ...deps, db: tx as unknown as Database, afterCommit: (effect) => { effects.push(effect); },
+  }));
+  for (const effect of effects) await effect();
+}
 
-  await startReceipt(deps, data, startedAt, deadline);
+async function prepareReceipt(
+  deps: WorkerDeps,
+  data: ProcessingDocument,
+  job: ProcessingJob,
+  startedAt: Date,
+  deadline: Date,
+  countryCode: NonNullable<Awaited<ReturnType<typeof recipeShop>>>['countryCode'],
+) {
+  const jobLogger = workerLogger.child(jobLogContext(data, job));
   const document = await loadDocumentInput(deps, data);
   checkDeadline(deadline);
 
@@ -120,6 +129,7 @@ export async function processReceipt(
     data.documentId,
     'extracting',
     'Extracting receipt data with AI',
+    startedAt,
   );
   await job.updateProgress(10);
 
@@ -133,7 +143,7 @@ export async function processReceipt(
     throw new Error('Gemini returned no parsable receipt extraction');
   }
 
-  const receiptItemsWithEnrichment = await enrichReciptItems(extraction, deps.searchProductForCountry(shop.countryCode));
+  const receiptItemsWithEnrichment = await enrichReciptItems(extraction, deps.searchProductForCountry(countryCode));
   const itemsWithUnitsAmounts = setUnitsData(receiptItemsWithEnrichment);
 
   await updateReceiptProgress(
@@ -142,24 +152,14 @@ export async function processReceipt(
     data.documentId,
     'validating',
     'Validating extracted data',
+    startedAt,
   );
   await job.updateProgress(30);
-  if (!(await recipeShop(deps, data.shopId))) return;
-
-  await saveReceipt(
-    deps,
-    data,
-    job,
-    deadline,
-    extraction,
-    itemsWithUnitsAmounts,
-  );
-  committedLog(
-    deps,
-    jobLogger,
-    { items: extraction.items.length },
-    'receipt extracted, awaiting verification',
-  );
+  return async (transactionDeps: WorkerDeps) => {
+    await saveReceipt(transactionDeps.db, data, deadline, extraction, itemsWithUnitsAmounts);
+    transactionDeps.afterCommit?.(async () => { await job.updateProgress(100); });
+    committedLog(transactionDeps, jobLogger, { items: extraction.items.length }, 'receipt extracted, awaiting verification');
+  };
 }
 
 export async function processRecipe(
@@ -232,7 +232,20 @@ export class DocumentProcessingService {
       const sources = save ? await captured.previews() : current.sources;
       await processGroup(deps, data, async (transactionDeps) => { await save?.(transactionDeps); }, { current, sources });
     } else if (data.kind === 'receipt') {
-      await processGroup(deps, data, (transactionDeps, current) => processReceipt(transactionDeps, current, job));
+      const claim = await claimReceiptGroup(deps, data, env.RECEIPT_PROCESSING_TIMEOUT_MS);
+      if (!claim) return;
+      const { current, startedAt, deadline } = claim;
+      try {
+        const shop = await recipeShop(deps, data.shopId);
+        if (!shop) return;
+        const captured = captureGroupSources(deps, current);
+        const save = await prepareReceipt({ ...deps, getObjectBytes: captured.getObjectBytes }, current, job,
+          startedAt, deadline, shop.countryCode);
+        const sources = await captured.previews();
+        await processGroup(deps, data, save, { current, sources, receiptStartedAt: startedAt });
+      } catch (error) {
+        throw new ReceiptAttemptFailure(startedAt, error);
+      }
     } else {
       throw new Error('Unsupported document kind');
     }

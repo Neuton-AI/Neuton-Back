@@ -889,11 +889,18 @@ test('runJob: routes supported media kinds to their handlers', async () => {
   await assert.rejects(() => runJob(invalidRecipe.jobData, invalidRecipe.job, invalidRecipe.deps), /recipe extraction/);
 
   const receiptRun = groupedHarness({
-    responses: { 'select:receipts': [[]] },
     extractions: { receipt: receipt() },
   });
+  const receiptExtractor = receiptRun.deps.extractReceipt;
+  receiptRun.deps.extractReceipt = (...args) => {
+    assert.equal(receiptRun.db.inTransaction, false);
+    receiptRun.db.push('select', 'receipts', [{ status: 'processing',
+      processingStartedAt: receiptRun.db.callsTo('update', 'receipts')[0]?.set?.processingStartedAt }]);
+    return receiptExtractor(...args);
+  };
   await runJob(receiptRun.jobData, receiptRun.job, receiptRun.deps);
   assert.equal(receiptRun.extracted.length, 1, 'receipt jobs call the receipt extractor');
+  assert.equal(receiptRun.db.callsTo('update', 'receipts').at(-1)?.set?.status, 'unverified');
 });
 
 test('runJob: unsupported kinds are rejected before processing', async () => {
@@ -906,13 +913,15 @@ test('runJob: unsupported kinds are rejected before processing', async () => {
   assert.deepEqual(db.calls, []);
 });
 
-test('runJob: a foreign source in the stored group fails before reading any source', async () => {
+test('runJob: a foreign source in the stored group fails before reading any source', async (t) => {
   const source = harness().jobData.sources[0]!;
   const { db, deps, job, jobData } = groupedHarness({
     data: { sources: [source, { ...source, storagePath: 'foreign-shop/receipt.jpg' }] },
   });
   deps.getObjectBytes = async () => assert.fail('Validate all sources before downloading');
-  db.prepend('select', 'receipts', [{ id: jobData.documentId }]);
+  const startedAt = Date.now();
+  t.mock.method(Date, 'now', () => startedAt);
+  db.push('select', 'receipts', [{ status: 'processing', processingStartedAt: new Date(startedAt) }]);
 
   await assert.rejects(() => runJob(jobData, job, deps), UnrecoverableError);
   assert.equal(db.callsTo('update', 'receipts').at(-1)?.set?.status, 'failed');
@@ -922,7 +931,8 @@ test('runJob: a permanent upstream failure stops retrying and records the receip
   const error = Object.assign(new Error('quota'), { status: 402 });
   const { db, deps, job, jobData } = groupedHarness();
   deps.extractReceipt = async () => {
-    db.prepend('select', 'receipts', [{ id: jobData.documentId }]);
+    db.push('select', 'receipts', [{ status: 'processing',
+      processingStartedAt: db.callsTo('update', 'receipts')[0]?.set?.processingStartedAt }]);
     throw error;
   };
 
@@ -940,14 +950,14 @@ test('runJob: a permanent upstream failure stops retrying and records the receip
   assert.equal((failureUpdate.set as Record<string, unknown>).status, 'failed');
 });
 
-test('runJob: a transient failure is rethrown untouched and records nothing', async () => {
+test('runJob: a transient failure retains its cause and records nothing', async () => {
   const error = new Error('ECONNRESET');
   const { db, deps, job, jobData } = groupedHarness();
   deps.extractReceipt = async () => {
     throw error;
   };
 
-  await assert.rejects(() => runJob(jobData, job, deps), (thrown: unknown) => thrown === error);
+  await assert.rejects(() => runJob(jobData, job, deps), (thrown: unknown) => thrown instanceof Error && thrown.cause === error);
   // Progress tracking updates happen before the failure, but no terminal failure is recorded
   assert.equal(db.callsTo('update', 'receipts').filter((c) => c.set?.status === 'failed').length, 0);
 });
@@ -959,7 +969,7 @@ test('runJob: a model-not-found 404 advances to the next model instead of killin
     throw error;
   };
 
-  await assert.rejects(() => runJob(jobData, job, deps), (thrown: unknown) => thrown === error);
+  await assert.rejects(() => runJob(jobData, job, deps), (thrown: unknown) => thrown instanceof Error && thrown.cause === error);
   // Progress tracking updates happen before the failure, but no terminal failure is recorded
   assert.equal(db.callsTo('update', 'receipts').filter((c) => c.set?.status === 'failed').length, 0);
 });
