@@ -108,7 +108,8 @@ export async function saveReceipt(
   for (const { item } of itemsWithUnitsAmounts) {
     checkDeadline(deadline);
 
-    let { quantity, unitPrice, totalPrice } = item;
+    const quantity = item.ocrQuantityText ? null : item.quantity;
+    let { unitPrice, totalPrice } = item;
     if (totalPrice === null && quantity !== null && unitPrice !== null) {
       totalPrice = quantity * unitPrice;
     } else if (
@@ -126,6 +127,7 @@ export async function saveReceipt(
       rawName: item.rawName,
       rawMaterialName: item.rawMaterialName,
       quantity: quantity === null ? null : qty(quantity),
+      ...(item.ocrQuantityText ? { ocrQuantityText: item.ocrQuantityText } : {}),
       unitPrice: unitPrice === null ? null : unitCost(unitPrice),
       totalPrice: totalPrice === null ? null : money(totalPrice),
       rawSrcUnit: item.rawSrcUnit,

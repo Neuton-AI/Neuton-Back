@@ -216,6 +216,7 @@ export const recipeIngredients = pgTable('recipe_ingredients', {
   extractedName: text('extracted_name').notNull(),
   rawMaterialName: text('raw_material_name').notNull(),
   quantity: numeric('quantity', { precision: 12, scale: 3 }).notNull(),
+  ocrQuantityText: text('ocr_quantity_text'),
   rawSrcUnit: text('raw_src_unit').notNull(),
   baseUnit: text('base_unit'),
   baseUnitAmount: numeric('base_unit_amount', { precision: 24, scale: 3 }),

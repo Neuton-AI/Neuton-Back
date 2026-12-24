@@ -44,7 +44,7 @@ export interface VerifyReceiptResult {
 }
 
 interface Decision {
-  stored: { id: string; rawName: string; srcUnit: string | null; quantity: string | null };
+  stored: typeof receiptItems.$inferSelect;
   submitted: VerifyLineInput;
   inventoryItemId: string | null;
   rawName: string;
@@ -101,7 +101,18 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
       const rawMaterialName = submitted.rawMaterialName ?? stored.rawMaterialName ?? rawName;
       const srcUnit = submitted.srcUnit ?? stored.srcUnit;
       const quantity = submitted.quantity ?? toNumber(stored.quantity);
-      const unitPrice = submitted.unitPrice ?? toNumber(stored.unitPrice);
+      const needsQuantityCorrection = Boolean(stored.ocrQuantityText && submitted.accepted);
+      if (needsQuantityCorrection && (
+        submitted.quantity === undefined || !Number.isFinite(quantity) ||
+        quantity <= 0 || quantity > 999999999.999 || Number(qty(quantity)) !== quantity
+      )) {
+        throw badRequest(`Enter a valid quantity for ${stored.rawName} before verifying this receipt`);
+      }
+      const lineTotal = submitted.totalPrice ?? stored.totalPrice;
+      const fallbackPrice = needsQuantityCorrection && lineTotal != null
+        ? toNumber(lineTotal) / quantity
+        : toNumber(stored.unitPrice);
+      const unitPrice = submitted.unitPrice ?? fallbackPrice;
       const baseUnit = submitted.baseUnit ?? stored.baseUnit;
       const baseUnitAmount = submitted.baseUnitAmount ??
         (stored.baseUnitAmount == null ? null : toNumber(stored.baseUnitAmount));
@@ -213,6 +224,12 @@ export async function verifyReceipt(input: VerifyReceiptInput): Promise<VerifyRe
       if (submitted.quantity !== undefined) patch.quantity = qty(decision.quantity);
       if (submitted.unitPrice !== undefined) patch.unitPrice = unitCost(decision.unitPrice);
       if (submitted.totalPrice !== undefined) patch.totalPrice = money(submitted.totalPrice);
+      if (submitted.accepted && stored.ocrQuantityText) {
+        patch.ocrQuantityText = null;
+        if (submitted.totalPrice !== undefined || stored.totalPrice != null) {
+          patch.unitPrice = unitCost(decision.unitPrice);
+        }
+      }
       if (submitted.baseUnit !== undefined) patch.baseUnit = decision.baseUnit;
       if (submitted.baseUnitAmount !== undefined) patch.baseUnitAmount = qty(submitted.baseUnitAmount);
       if (decision.inventoryItemId) {

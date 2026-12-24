@@ -81,6 +81,7 @@ export async function costRecipe(
       id: ingredient.id,
       retrievedName: ingredient.retrievedName ?? ingredient.extractedName,
       quantity: toNumber(ingredient.quantity),
+      ...(ingredient.ocrQuantityText ? { ocrQuantityText: ingredient.ocrQuantityText } : {}),
       rawSrcUnit: ingredient.rawSrcUnit,
       rawMaterialName: ingredient.rawMaterialName,
       baseUnit: ingredient.baseUnit,

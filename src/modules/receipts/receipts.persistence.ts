@@ -55,6 +55,7 @@ export function mapReceiptItem(row: ReceiptItem): ReceiptItemDto {
     rawMaterialName: row.rawMaterialName,
     rawSku: row.rawSku,
     quantity: row.quantity,
+    ...(row.ocrQuantityText ? { ocrQuantityText: row.ocrQuantityText } : {}),
     unitPrice: row.unitPrice,
     totalPrice: row.totalPrice,
     rawSrcUnit: row.rawSrcUnit,
