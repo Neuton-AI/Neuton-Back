@@ -17,6 +17,7 @@
     "typecheck:test": "node ./node_modules/typescript-7/bin/tsc -p tsconfig.test.json --noEmit",
     "compiler:version": "node ./node_modules/typescript-7/bin/tsc --version",
     "lint:biome": "biome check .",
+    "lint:eslint": "eslint --max-warnings 0",
     "verify": "npm run typecheck && npm run typecheck:test && npm test && npm run build",
     "test": "tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/*.test.ts",
     "test:postgres": "tsx scripts/support/testPostgres.ts",
@@ -57,16 +58,23 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
+    "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@eslint/js": "10.0.1",
     "@nestjs/testing": "^12.2.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.10.5",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "drizzle-kit": "^0.31.11",
+    "eslint": "10.14.0",
+    "eslint-plugin-import-x": "4.20.4",
+    "eslint-plugin-security": "4.2.1",
+    "eslint-plugin-sonarjs": "4.2.3",
     "libpg-query": "^18.1.5",
     "supertest": "^7.3.1",
     "tsx": "^4.19.2",
     "typescript": "6.0.3",
-    "typescript-7": "npm:typescript@7.0.2"
+    "typescript-7": "npm:typescript@7.0.2",
+    "typescript-eslint": "8.72.1"
   }
 }
