@@ -10,11 +10,12 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "dev:worker": "tsx watch src/worker.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node ./node_modules/typescript-7/bin/tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "start:worker": "node dist/worker.js",
-    "typecheck": "tsc --noEmit",
-    "typecheck:test": "tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "node ./node_modules/typescript-7/bin/tsc --noEmit",
+    "typecheck:test": "node ./node_modules/typescript-7/bin/tsc -p tsconfig.test.json --noEmit",
+    "compiler:version": "node ./node_modules/typescript-7/bin/tsc --version",
     "verify": "npm run typecheck && npm run typecheck:test && npm test && npm run build",
     "test": "tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/*.test.ts",
     "test:postgres": "tsx scripts/support/testPostgres.ts",
@@ -63,6 +64,7 @@
     "libpg-query": "^18.1.5",
     "supertest": "^7.3.1",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "typescript": "6.0.3",
+    "typescript-7": "npm:typescript@7.0.2"
   }
 }
