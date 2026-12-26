@@ -19,7 +19,7 @@ Both repositories use the local branch `feat/FB/n316-typescript-7-quality-gates`
 | App compiler | `typescript-7` aliases `typescript@7.0.2` | `typescript-7` aliases `typescript@7.0.2` |
 | Lint and AST compiler | `typescript@6.0.3` | `npm:@typescript/typescript6@6.0.2`. This package reports compiler API version `6.0.3`. |
 | Clean compiler install and app build | `npm ci`, `npm run typecheck`, `npm run typecheck:test` and `npm run build` passed. The emitted API booted and resolved the category controller, service and persistence providers. | `npm ci`, `npm run typecheck` and `npm run build` passed after splitting browser, Vite/Vitest and Pages Functions compiler projects. Vite emitted the HEIC worker and PWA service worker. |
-| Existing suite | `npm run verify` passed on base. After the compiler upgrade, `npm test` passed 541 tests and skipped 124 service-bound cases. Nine focused catalog tests passed after the first Nest conversion. | `npm run verify` on base and `npm test -- --maxWorkers=3` after the compiler switch each passed 884 tests and failed two. `RecipeEditPage.test.tsx` failed in both runs. The other failure was `SwitchShopSheet.test.tsx` on base and `Sheet.test.tsx` after the switch. |
+| Existing suite | `npm run verify` passed on base. After the compiler upgrade, `npm test` passed 541 tests and skipped 124 service-bound cases. Nine focused catalog tests passed after the first Nest conversion. A full local `test:postgres` + Redis run executed 665 tests (661 passed, 1 HEIC-fixture skip, 2 failed, 1 timeout; see [baseline.md](baseline.md)). | `npm run verify` on base and an early upgraded run had two dialog flakiness failures; the latest full Vitest run passed all 90 files (886/886 tests) and `npm run check:tokens` passed. |
 | Focused integration | The disposable PostgreSQL harness passed the Nest catalog test. Five tests passed with zero skips across catalog, billing retry and both sign-in limit suites when run with the pinned Redis container on a loopback port. | All 122 sync and Pages proxy tests passed after the ESLint update. The existing lint command passed with one pre-existing React Hooks warning, and the design-token check passed. |
 
 The category conversion retains the injection tokens, optional dependency, default database and parameter order. An emitted-app smoke test verified the injected instances and the unauthenticated categories route. The remaining constructor conversions and Scrapy compiler flags are tracked in the checklist.
@@ -28,24 +28,31 @@ The Front compiler required a config-relative alias and an explicit annotation u
 
 ## Local quality baselines
 
+Full per-rule and per-package cleanup tables are in [baseline.md](baseline.md). Summary at `3b47906` (Back) and `b84ccb3` (Front):
+
 | Command | Neuton-Back | Neuton-Front |
 | --- | --- | --- |
-| `npm run lint:biome` | 1,305 errors and 275 warnings | 925 errors and 65 warnings |
-| `npm run lint:eslint` | Initial scan found 2,963 errors and 22 warnings across 343 files, with zero parser errors. | Initial scan found 1,446 errors and 32 warnings across 391 files, with zero parser errors. This count preceded the three sync cause fixes. |
-| `npm run deadcode` | 2 unused files, 45 unused exports and 18 unused exported types | 1 unused file, 1 unused dev dependency, 41 unused exports and 25 unused exported types |
-| `npm audit --audit-level=high` | 5 high and 1 critical | 4 high and 4 critical |
-| `npm run check:all` | Stops at the Biome findings with exit code 1. | Stops at the Biome findings with exit code 1. |
+| `npm run typecheck:strict` | 114 errors (106 `TS1294`, 8 `TS7030`) | 177 errors (88 `TS18048`, 44 `TS2532`, 12 `TS2322`, 11 `TS2345`, 8 `TS1294`, 14 other) |
+| `npm run lint:biome` | 1,004 errors, 14 warnings, 15 informational | 924 errors, 65 warnings, 7 informational |
+| `npm run lint:eslint` | 2,963 errors and 22 warnings across 344 files, with zero parser errors | 1,443 errors and 32 warnings across 392 files, with zero parser errors |
+| `npm run deadcode` | 2 unused files, 45 unused exports, 18 unused exported types | 1 unused file, 41 unused exports, 25 unused exported types |
+| `npm audit --audit-level=high` | 1 critical and 5 high | 4 critical and 4 high |
+| Opengrep `2.2.0` (`quality-sast`) | 0 findings, 0 errors (344 files, interfile depth 8) | 1 finding (`functions/api-proxy.ts:63`), 0 errors (322 files, interfile depth 16 & 32) |
+| Orin `0.2.0` (`quality-diff-integrity`) | 0 weakened guardrails; 1 install-script review note (`lefthook@2.3.3`) | 0 weakened guardrails; 1 install-script review note (`lefthook@2.3.3`) |
+| `npm run check:all` | Stops at the Biome findings with exit code 1 | Stops at the Biome findings with exit code 1 |
 
-The scans use Biome `2.6.12` and Knip `6.57.0` in both repos. Back uses ESLint `10.14.0` with typescript-eslint `8.72.1`. Front uses ESLint `10.17.0` with typescript-eslint `8.77.0`, React Hooks `7.1.1` and TypeScript import resolver `4.4.6`. Both use the Scrapy pins for the ESLint comments, import, security and SonarJS plugins.
+The scans use Biome `2.6.12` and Knip `6.57.0` in both repos. Back enables Biome's Nest parameter-decorator parser option (`95aecda`, clearing 261 parse errors) and uses ESLint `10.14.0` with typescript-eslint `8.72.1`. Front uses ESLint `10.17.0` with typescript-eslint `8.77.0`, React Hooks `7.1.1` and TypeScript import resolver `4.4.6`. Both use the Scrapy pins for the ESLint comments, import, security and SonarJS plugins.
 
-Biome recognized the Tailwind directives in the Front stylesheet and preserved them during formatting. The three legacy `@tailwind` declarations in `src/index.css` have a file-specific allowance. Biome skips the vendored `public/flags` pack. Front keeps its existing ESLint and Prettier entry points during this rollout.
+Biome recognized the Tailwind directives in the Front stylesheet and preserved them during formatting. The three legacy `@tailwind` declarations in `src/index.css` have a file-specific allowance. Biome skips the vendored `public/flags` pack. After verifying identical HTML, inline script, and compiled Tailwind CSS output, Prettier was retired from Front (`118f841`) while keeping `lint`, `lint:fix`, and `format` intact.
 
 The typed ESLint fixtures distinguish production prose from test prose and catch explicit predicates, casts and TypeScript suppression directives. Front detected an import cycle across the `@/` alias using its TypeScript project references. Knip debug output confirmed the API, worker, migration, browser and Pages entry points. The unused-export fixture reported the unused symbol and followed the imported one. Back's Knip config accounts for the Poppler system binary and the HEIC module resolved through `createRequire`.
 
-`npm run verify:diff -- origin/main` ran on both branches. Isolated Git fixtures confirmed that changed lines, renamed paths with spaces and untracked files produce findings. Deleted files and pre-existing findings on untouched lines did not appear. Reports retained exit code 0.
+`npm run verify:diff -- origin/main` ran on both branches with 0 findings and exit code 0. Isolated Git fixtures confirmed that changed lines, renamed paths with spaces and untracked files produce findings while deleted files and pre-existing findings on untouched lines do not.
+
+Lefthook `2.3.3` passed `lefthook validate`, `hooks:install`, and Windows staging-safety tests in both repos (filenames with spaces, partial staging, formatting conflicts preserving both staged and unstaged versions, and preserving the existing `post-checkout` hook hash). The Antigravity workspace hook matches Scrapy's and passed synthetic allow/deny verification.
 
 ## GitHub reporting
 
-The committed workflows define `quality-js`, `quality-dependency-audit`, `quality-test`, `quality-build` and `quality-workflow-lint`. Actionlint `1.7.12` accepted both workflows and rejected an invalid-step fixture. The existing CI workflows still run on pushes and PRs. Clean installs, typechecks and production builds passed locally at the workflow commits `3352df0` in Back and `5eefb0c` in Front. Front's design-token check also passed. GitHub-hosted runs and required status verification are pending.
+Both repositories define all seven Scrapy-parity workflow jobs in `.github/workflows/quality-gates.yml`: `quality-js`, `quality-dependency-audit`, `quality-sast`, `quality-test`, `quality-build`, `quality-workflow-lint`, and `quality-diff-integrity`. Actionlint `1.7.12` accepted all workflows in both repos (exit 0) and rejected an invalid-step fixture. Opengrep `2.2.0` passed cross-file taint fixtures and failed on invalid rule configs; Orin `0.2.0` caught synthetic suppressions and weakened compiler configs and reported 0 weakened guardrails on both branches (`3b47906` in Back and `b84ccb3` in Front). Front's `quality-test` includes `npm run check:tokens`, and Back's `quality-test` requires the Redis service port for `npm run test:postgres`.
 
-Lefthook, Opengrep, Orin, the remaining strict compiler and lint remediation, dependency audit remediation and enforced checks are open in the [implementation checklist](todo.md).
+The existing CI workflows remain intact alongside `quality-gates.yml`. Remaining work in [todo.md](todo.md): strict compiler/lint/SAST cleanup (Tasks 11–13, 15–16), dependency audit remediation (Tasks 14, 17), GitHub-hosted workflow verification (Tasks 9, 18), and required-check branch protection on `main` (Task 19).

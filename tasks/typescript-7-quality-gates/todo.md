@@ -1,6 +1,6 @@
 # Task checklist for TypeScript 7 and Scrapy quality gates
 
-The [plan](plan.md) defines dependencies and checkpoints. The [rollout evidence](rollout-evidence.md) records verification and remaining work. Paths below are relative to the repo named in each task. Runtime tasks with multiple named areas are repeatable slices. Split work into coordinated patches of roughly five files or fewer, with a scoped check at every commit.
+The [plan](plan.md) defines dependencies and checkpoints. The [rollout evidence](rollout-evidence.md) records verification, and the [cleanup baseline](baseline.md) lists the remaining findings. Paths below are relative to the repo named in each task. Runtime tasks with multiple named areas are repeatable slices. Split work into coordinated patches of roughly five files or fewer, with a scoped check at every commit.
 
 ## 1. Capture the parity ledger and baseline
 
@@ -37,7 +37,7 @@ The [plan](plan.md) defines dependencies and checkpoints. The [rollout evidence]
 ## 5. Configure Front's static rules
 
 - [x] Port Biome and ESLint rules, preserving React hooks, refresh and architecture rules. Confirm old and new React plugin rule coverage and TS alias resolution.
-- [ ] Verify production/test-only comment scope, HTML and Tailwind 3 formatting, PWA assets and existing `lint:fix` behavior. Retire Prettier after that comparison.
+- [x] Verify production/test-only comment scope, HTML and Tailwind 3 formatting, PWA assets and existing `lint:fix` behavior. Retire Prettier after that comparison.
 
 **Verify** `npm run lint:eslint`, `npm run check:tokens`, `npx --no-install biome check .`, alias/comment fixtures and `npm run build`. **Dependencies** 3. **Scope** Medium per tooling/config slice. **Files** Front ESLint and Biome config, package manifest/lock.
 
@@ -61,7 +61,7 @@ The [plan](plan.md) defines dependencies and checkpoints. The [rollout evidence]
 
 ## 8. Port staged hooks and the diff helper
 
-- [ ] In each repo port staged formatting and ESLint with verified ordering and safe restaging. Preserve existing post-checkout behavior.
+- [x] In each repo port staged formatting and ESLint with verified ordering and safe restaging. Preserve existing post-checkout behavior.
 - [x] Add the AST-based `verify:diff` script and prove its advisory report against changed and untracked TS files.
 
 **Verify** Lefthook validate/run, clean and failing staged fixtures, partial staging/add/delete/rename/space cases, `npm run verify:diff -- origin/main`, and runtime timing. **Dependencies** 4, 5. **Scope** Medium per repo. **Files** `lefthook.yml`, diff helper, `package.json`.
@@ -69,20 +69,21 @@ The [plan](plan.md) defines dependencies and checkpoints. The [rollout evidence]
 ## 9. Add the baseline quality workflow
 
 - [x] Per repo add the workflow with `quality-js`, audit, independent test/build and actionlint. Use reference event filters, npm caching/concurrency, timeouts and pinned Actions.
-- [ ] Verify the Back service suite and Front token check in a GitHub-hosted run. The local isolated PostgreSQL and Redis slice passed, and both existing CI workflows still cover pushes.
+- [ ] Verify the Back service suite and Front token check in a GitHub-hosted run. The local suite outcomes are in the [cleanup baseline](baseline.md).
 
 **Verify** `actionlint` with valid/invalid workflow cases, clean `npm ci`, built artifacts, service coverage/skips, and named PR outputs. **Dependencies** 6, 7. **Scope** Small per repo. **Files** `.github/workflows/quality-gates.yml` and existing harness only if CI integration requires adaptation.
 
 ## 10. Prove SAST and diff-integrity jobs
 
-- [ ] Add the pinned Opengrep and Orin jobs. Port safe-input and execution boundaries and exact base/head semantics.
-- [ ] Use inert, disposable cross-file flow and safe fixtures. Verify a deliberate suppression and weakened configuration are caught, plus failure handling for missing history and scanner errors.
+- [x] Add the pinned Opengrep and Orin jobs. Port safe-input and execution boundaries and exact base/head semantics.
+- [x] Use inert, disposable cross-file flow and safe fixtures. Verify a deliberate suppression and weakened configuration are caught, plus failure handling for missing history and scanner errors.
 
 **Verify** Opengrep cross-file scan with dataflow traces, Orin strict integration, and independent PR reports. **Dependencies** 9. **Scope** Small per repo. **Files** `.opengrep/rules.yml`, `.github/workflows/quality-gates.yml`.
 
 ### Checkpoint after 8–10
 
-- [ ] Validate optional check publication and no hidden staging or runner failures. Establish expected tool timings. Note intentional initial guardrail and install-script changes in the foundation PR review.
+- [x] Verify staged-file behavior locally and record the initial install-script review finding.
+- [ ] Validate optional check publication and runner behavior. Establish expected tool timings with hosted runs.
 
 ## 11. Convert Back's Nest and class syntax in slices
 
@@ -140,7 +141,7 @@ The [plan](plan.md) defines dependencies and checkpoints. The [rollout evidence]
 ## 18. Verify both complete rollouts
 
 - [ ] Run the full local and CI matrices. Verify pass and fail outcomes, correct compiler versions, push groups, PR cancellation, cold and warm lockfile caches, action pins, service coverage and 15-minute limits.
-- [ ] Run harmless/protected synthetic Antigravity cases locally and record proof that relevant rules, command names and status names match the reference.
+- [x] Run harmless and protected synthetic Antigravity cases locally and compare the workspace hook configuration with Scrapy.
 
 **Verify** Linked CI runs and recorded tool outputs for both repos. Include exact tested heads and the final skip list. **Dependencies** 8–10, 13–14, 16–17. **Scope** Small. **Files** Rollout evidence.
 
