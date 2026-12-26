@@ -8,10 +8,16 @@ export const CATEGORIES_COMMIT_EFFECTS = Symbol('CATEGORIES_COMMIT_EFFECTS');
 type AfterCommit = (effect: () => Promise<void>) => void;
 @Injectable()
 export class CategoriesService {
+  private readonly persistence: CategoriesPersistence;
+  private readonly afterCommit: AfterCommit | undefined;
+
   constructor(
-    @Inject(CategoriesPersistence) private readonly persistence: CategoriesPersistence,
-    @Optional() @Inject(CATEGORIES_COMMIT_EFFECTS) private readonly afterCommit?: AfterCommit,
-  ) {}
+    @Inject(CategoriesPersistence) persistence: CategoriesPersistence,
+    @Optional() @Inject(CATEGORIES_COMMIT_EFFECTS) afterCommit?: AfterCommit,
+  ) {
+    this.persistence = persistence;
+    this.afterCommit = afterCommit;
+  }
   inTransaction(transaction: DatabaseTransaction, afterCommit: AfterCommit): CategoriesService {
     return new CategoriesService(new CategoriesPersistence(transaction), afterCommit);
   }

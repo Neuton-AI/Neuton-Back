@@ -7,7 +7,11 @@ import { CategoriesService } from './categories.service.js';
 @Controller('api/v1')
 @UseGuards(ShopGuard)
 export class CategoriesController {
-  constructor(@Inject(CategoriesService) private readonly categoriesService: CategoriesService) {}
+  private readonly categoriesService: CategoriesService;
+
+  constructor(@Inject(CategoriesService) categoriesService: CategoriesService) {
+    this.categoriesService = categoriesService;
+  }
 
   @Get('categories')
   categories(@CurrentActor() actor: ActorContext) {

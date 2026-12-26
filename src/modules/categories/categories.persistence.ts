@@ -15,7 +15,11 @@ function mapCategory(category: Category): CategoryDto {
 }
 @Injectable()
 export class CategoriesPersistence {
-  constructor(@Inject(CATEGORIES_DATABASE) readonly database: TransactionalDatabase = db) {}
+  readonly database: TransactionalDatabase;
+
+  constructor(@Inject(CATEGORIES_DATABASE) database: TransactionalDatabase = db) {
+    this.database = database;
+  }
 
   async listCategories(shopId: string): Promise<CategoryDto[]> {
     const rows = await this.database.select().from(categories)
