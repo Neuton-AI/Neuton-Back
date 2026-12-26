@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["check_*.ts", "scripts/test-*.ts", "scripts/**/*.test.ts"],
+  "project": ["src/**/*.ts", "scripts/**/*.ts", "*.ts"],
+  "ignoreDependencies": ["libheif-js"],
+  "ignoreBinaries": ["pdftoppm"]
+}
