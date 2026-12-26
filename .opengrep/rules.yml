@@ -44,7 +44,7 @@ rules:
                   }
           - metavariable-regex:
               metavariable: $DECORATOR
-              regex: '^(Body|Param|Query|Headers)$'
+              regex: "^(Body|Param|Query|Headers)$"
           - focus-metavariable: $INPUT
     pattern-sanitizers:
       - pattern: parseInt(...)
@@ -53,7 +53,7 @@ rules:
       - patterns:
           - pattern-either:
               - pattern: $DB.query($SQL, ...)
-              - pattern: '$DB.query({ ..., text: $SQL, ... }, ...)'
+              - pattern: "$DB.query({ ..., text: $SQL, ... }, ...)"
               - pattern: sql.raw($SQL)
           - focus-metavariable: $SQL
 
