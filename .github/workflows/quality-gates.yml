@@ -45,6 +45,9 @@ jobs:
       - name: Knip
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run deadcode
+      - name: Typecheck with Scrapy strict compiler options
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck:strict
 
   quality-dependency-audit:
     name: quality-dependency-audit
@@ -63,6 +66,42 @@ jobs:
         run: npm ci
       - name: Audit npm dependencies
         run: npm audit --audit-level=high
+
+  quality-sast:
+    name: quality-sast
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Opengrep
+        shell: bash
+        run: |
+          set -euo pipefail
+          scanner="${RUNNER_TEMP}/opengrep"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            https://github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_x86 \
+            --output "$scanner"
+          echo "c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74  $scanner" | sha256sum --check
+          chmod +x "$scanner"
+      - name: Run Opengrep cross-file SAST
+        shell: bash
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/opengrep" scan \
+            --config .opengrep/rules.yml \
+            --enable-interfile \
+            --interfile-depth=8 \
+            --dataflow-traces \
+            --strict \
+            --error \
+            --exclude=node_modules \
+            --exclude=dist \
+            --exclude=coverage \
+            --exclude=Temp \
+            --exclude=.agents \
+            .
 
   quality-test:
     name: quality-test
@@ -144,3 +183,31 @@ jobs:
           rm --force Temp/actionlint.tar.gz
       - name: Lint GitHub Actions workflows
         run: Temp/bin/actionlint -color
+
+  quality-diff-integrity:
+    name: quality-diff-integrity
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Check PR diff for weakened guardrails
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse --verify "${PR_BASE_SHA}^{commit}"
+          git rev-parse --verify "${PR_HEAD_SHA}^{commit}"
+          git checkout --detach "${PR_HEAD_SHA}"
+          npx --yes github:keesjanlv/orin#a1f759b58d5debeb840b02040c797ff4139d36a0 \
+            --strict \
+            --no-color \
+            --base "${PR_BASE_SHA}"
