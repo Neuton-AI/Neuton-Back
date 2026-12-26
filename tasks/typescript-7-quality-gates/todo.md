@@ -1,75 +1,75 @@
 # Task checklist for TypeScript 7 and Scrapy quality gates
 
-The [plan](plan.md) defines dependencies and checkpoints. Paths below are relative to the repo named in each task. Runtime tasks with multiple named areas are repeatable slices. Split work into coordinated patches of roughly five files or fewer, with a scoped check at every commit.
+The [plan](plan.md) defines dependencies and checkpoints. The [rollout evidence](rollout-evidence.md) records verification and remaining work. Paths below are relative to the repo named in each task. Runtime tasks with multiple named areas are repeatable slices. Split work into coordinated patches of roughly five files or fewer, with a scoped check at every commit.
 
 ## 1. Capture the parity ledger and baseline
 
-- [ ] Record the two Scrapy reference SHAs, both Neuton base SHAs, tool pins, exact command outcomes, and per-repo entry points.
-- [ ] Verify current builds, test counts/skips, audit counts, and existing Actions checks. Flag tool errors separately from rule findings.
+- [x] Record the two Scrapy reference SHAs, both Neuton base SHAs, tool pins, exact command outcomes, and per-repo entry points.
+- [x] Verify current builds, test counts/skips, audit counts, and existing Actions checks. Flag tool errors separately from rule findings.
 
 **Dependencies** None. **Scope** Small. **Files** Rollout evidence in the initiative docs.
 
 ## 2. Prove Back's dual compiler
 
-- [ ] Reproduce TS 7 emits and TS 6 parser support using the exact Back pins and confirm the TS 7 build and both typecheck scripts address the aliased bin.
-- [ ] Compile a representative Nest injection conversion and execute it via the emitted artifact. Keep NodeNext ESM, source maps, and app/worker entry points.
+- [x] Reproduce TS 7 emits and TS 6 parser support using the exact Back pins and confirm the TS 7 build and both typecheck scripts address the aliased bin.
+- [x] Compile a representative Nest injection conversion and execute it via the emitted artifact. Keep NodeNext ESM, source maps, and app/worker entry points.
 
 **Verify** `npm ci`, `npm run compiler:version`, `npm run typecheck`, `npm run typecheck:test`, `npm run build`, and emitted-app smoke in a disposable environment. Record known code diagnostics before landing the final config. **Dependencies** 1. **Scope** Medium. **Files** `package*.json`, `tsconfig*.json`.
 
 ## 3. Prove Front's dual compiler
 
-- [ ] Resolve the TS 7 `baseUrl` error, assign browser, Node and auxiliary projects, and verify the TS 6 lint API reads its assigned project files.
-- [ ] Confirm browser, proxy, alias, test and worker resolution, and route the build and typecheck scripts through TS 7.
+- [x] Resolve the TS 7 `baseUrl` error, assign browser, Node and auxiliary projects, and verify the TS 6 lint API reads its assigned project files.
+- [x] Confirm browser, proxy, alias, test and worker resolution, and route the build and typecheck scripts through TS 7.
 
 **Verify** `npm ci`, `npm run compiler:version`, `npm run typecheck`, `npm test`, and `npm run build`. Record code diagnostics from the converted graph. **Dependencies** 1. **Scope** Medium per config or lock slice. **Files** `package*.json`, `tsconfig*.json`, Vite/Vitest config if needed.
 
 ### Checkpoint after 1–3
 
-- [ ] Confirm both actual compiler binaries and TS 6 parser working sets. Record which trial failures still need code cleanup and maintain the existing build on mergeable heads.
+- [x] Confirm both actual compiler binaries and TS 6 parser working sets. Record which trial failures still need code cleanup and maintain the existing build on mergeable heads.
 
 ## 4. Configure Back's static rules
 
-- [ ] Port Biome and ESLint rules. Give app, test, scripts and root tools explicit project coverage with the correct comment policy.
-- [ ] Keep the narrow `node:test` registration behavior and verify runtime value imports used by Nest.
+- [x] Port Biome and ESLint rules. Give app, test, scripts and root tools explicit project coverage with the correct comment policy.
+- [x] Keep the narrow `node:test` registration behavior and verify runtime value imports used by Nest.
 
 **Verify** `npm run lint:eslint`, `npx --no-install biome check .`, and passing/failing rule fixtures. **Dependencies** 2. **Scope** Medium. **Files** `eslint.config.mjs`, `biome.jsonc`, supporting lint project config if needed.
 
 ## 5. Configure Front's static rules
 
-- [ ] Port Biome and ESLint rules, preserving React hooks, refresh and architecture rules. Confirm old and new React plugin rule coverage and TS alias resolution.
+- [x] Port Biome and ESLint rules, preserving React hooks, refresh and architecture rules. Confirm old and new React plugin rule coverage and TS alias resolution.
 - [ ] Verify production/test-only comment scope, HTML and Tailwind 3 formatting, PWA assets and existing `lint:fix` behavior. Retire Prettier after that comparison.
 
 **Verify** `npm run lint:eslint`, `npm run check:tokens`, `npx --no-install biome check .`, alias/comment fixtures and `npm run build`. **Dependencies** 3. **Scope** Medium per tooling/config slice. **Files** Front ESLint and Biome config, package manifest/lock.
 
 ## 6. Map Back's entries and combined commands
 
-- [ ] Configure Knip for Nest server, worker, Drizzle/migrations, retained CLI and Node test entries. Capture true findings and preserve framework-owned files.
-- [ ] Wire `lint`, `lint:eslint`, `deadcode`, and `check:all` while preserving both existing typechecks and `verify`.
+- [x] Configure Knip for Nest server, worker, Drizzle/migrations, retained CLI and Node test entries. Capture true findings and preserve framework-owned files.
+- [x] Wire `lint`, `lint:eslint`, `deadcode`, and `check:all` while preserving both existing typechecks and `verify`.
 
 **Verify** `npm run deadcode` with known-entry and unused-export fixtures, plus `npm run check:all`. **Dependencies** 4. **Scope** Small. **Files** `knip.json`, `package.json`.
 
 ## 7. Map Front's entries and combined commands
 
-- [ ] Configure Knip for app, Pages route, Vite/Vitest, workers/PWA and tooling. Preserve use of the design-token checker.
-- [ ] Wire `lint:eslint`, `deadcode`, `check:all`, and `format`, while retaining existing `verify` and `lint:fix`.
+- [x] Configure Knip for app, Pages route, Vite/Vitest, workers/PWA and tooling. Preserve use of the design-token checker.
+- [x] Wire `lint:eslint`, `deadcode`, `check:all`, and `format`, while retaining existing `verify` and `lint:fix`.
 
 **Verify** `npm run deadcode` with known-entry and unused-export fixtures, `npm run check:tokens`, and `npm run check:all`. **Dependencies** 5. **Scope** Small. **Files** `knip.json`, `package.json`.
 
 ### Checkpoint after 4–7
 
-- [ ] Confirm parity fixtures detect real violations. Capture independent baseline results with exit codes, project scopes and counts, even when the combined check stops at its first failure.
+- [x] Confirm parity fixtures detect real violations. Capture independent baseline results with exit codes, project scopes and counts, even when the combined check stops at its first failure.
 
 ## 8. Port staged hooks and the diff helper
 
 - [ ] In each repo port staged formatting and ESLint with verified ordering and safe restaging. Preserve existing post-checkout behavior.
-- [ ] Add the AST-based `verify:diff` script and prove its advisory report against changed and untracked TS files.
+- [x] Add the AST-based `verify:diff` script and prove its advisory report against changed and untracked TS files.
 
 **Verify** Lefthook validate/run, clean and failing staged fixtures, partial staging/add/delete/rename/space cases, `npm run verify:diff -- origin/main`, and runtime timing. **Dependencies** 4, 5. **Scope** Medium per repo. **Files** `lefthook.yml`, diff helper, `package.json`.
 
 ## 9. Add the baseline quality workflow
 
-- [ ] Per repo add the workflow with `quality-js`, audit, independent test/build and actionlint. Use reference event filters, npm caching/concurrency, timeouts and pinned Actions.
-- [ ] Exercise the Back harness on disposable Postgres with loopback Redis and the Front token check in CI. Preserve existing push coverage.
+- [x] Per repo add the workflow with `quality-js`, audit, independent test/build and actionlint. Use reference event filters, npm caching/concurrency, timeouts and pinned Actions.
+- [ ] Verify the Back service suite and Front token check in a GitHub-hosted run. The local isolated PostgreSQL and Redis slice passed, and both existing CI workflows still cover pushes.
 
 **Verify** `actionlint` with valid/invalid workflow cases, clean `npm ci`, built artifacts, service coverage/skips, and named PR outputs. **Dependencies** 6, 7. **Scope** Small per repo. **Files** `.github/workflows/quality-gates.yml` and existing harness only if CI integration requires adaptation.
 
