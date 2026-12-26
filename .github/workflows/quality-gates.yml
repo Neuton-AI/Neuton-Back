@@ -139,9 +139,13 @@ jobs:
           fi
           pg_config --bindir >> "$GITHUB_PATH"
       - name: Run tests with disposable PostgreSQL and Redis
+        shell: bash
         env:
-          NEUTON_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
-        run: npm run test:postgres
+          NEUTON_TEST_REDIS_PORT: ${{ job.services.redis.ports['6379'] }}
+        run: |
+          set -euo pipefail
+          export NEUTON_TEST_REDIS_URL="redis://127.0.0.1:${NEUTON_TEST_REDIS_PORT:?Redis service port is missing}"
+          npm run test:postgres
 
   quality-build:
     name: quality-build
