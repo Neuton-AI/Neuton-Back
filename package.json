@@ -22,6 +22,7 @@
     "deadcode": "knip",
     "check:all": "npm run lint && npm run typecheck && npm run typecheck:test && npm run deadcode",
     "verify": "npm run typecheck && npm run typecheck:test && npm test && npm run build",
+    "verify:diff": "tsx scripts/verify-type-hardening-diff.ts",
     "test": "tsx --tsconfig tsconfig.test.json --import ./scripts/support/testEnv.ts --test scripts/*.test.ts",
     "test:postgres": "tsx scripts/support/testPostgres.ts",
     "db:generate": "drizzle-kit generate",
