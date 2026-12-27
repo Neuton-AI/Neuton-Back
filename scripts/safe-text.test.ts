@@ -47,7 +47,9 @@ test('isHtmlSafe: any angle bracket fails, however small', () => {
 
 test('htmlFree: a plain value parses and comes back trimmed, not rewritten', () => {
   const schema = htmlFree(z.string().trim().max(160));
-  assert.equal(schema.parse("  Dana O'Brien & Sons  "), "Dana O'Brien & Sons");
+  const parsed = schema.safeParse("  Dana O'Brien & Sons  ");
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data, "Dana O'Brien & Sons");
 });
 
 test('htmlFree: payloads fail with the shared message on the offending path', () => {
@@ -61,14 +63,10 @@ test('htmlFree: payloads fail with the shared message on the offending path', ()
     }),
   );
   assert.equal(issues.length, 1);
-  assert.deepEqual(
-    issues.map((issue) => issue.path),
-    [['customerName']],
-  );
-  assert.deepEqual(
-    issues.map((issue) => issue.message),
-    [HTML_SAFE_MESSAGE],
-  );
+  const issue = issues[0];
+  assert.ok(issue, 'a single customerName issue is expected');
+  assert.deepEqual(issue.path, ['customerName']);
+  assert.equal(issue.message, HTML_SAFE_MESSAGE);
 });
 
 test('htmlFree: null and undefined still pass through the wrappers the DTOs chain', () => {
