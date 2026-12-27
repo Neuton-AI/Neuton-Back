@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { recordAudit, type AuditInput } from '../../lib/audit.js';
+import { type AuditInput, recordAudit } from '../../lib/audit.js';
 import type { ActorContext } from '../identity/contracts.js';
 @Injectable()
 export class OrdersAudit {
@@ -7,9 +7,14 @@ export class OrdersAudit {
     try {
       await recordAudit(input);
     } catch {
-      actor.log.error({
-        event: 'order_audit_failed', eventType: input.eventType, resourceId: input.resourceId
-      }, 'audit write failed');
+      actor.log.error(
+        {
+          event: 'order_audit_failed',
+          eventType: input.eventType,
+          resourceId: input.resourceId,
+        },
+        'audit write failed',
+      );
     }
   }
 }

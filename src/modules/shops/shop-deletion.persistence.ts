@@ -11,8 +11,8 @@ import {
   shopMembers,
   shops,
 } from '../../db/schema/index.js';
-import { conflict, forbidden, notFound } from '../../lib/errors.js';
 import { sourceStoragePaths } from '../../lib/documentPreviews.js';
+import { conflict, forbidden, notFound } from '../../lib/errors.js';
 import { scheduleObjectDeletions } from '../../lib/storageCleanup.js';
 import { shopNameMatches } from './contracts.js';
 
@@ -51,7 +51,12 @@ export async function deleteOwnedShop(
     const [membership] = await tx
       .select({ role: shopMembers.role })
       .from(shopMembers)
-      .where(and(eq(shopMembers.shopId, shop.id), eq(shopMembers.userId, input.userId)))
+      .where(
+        and(
+          eq(shopMembers.shopId, shop.id),
+          eq(shopMembers.userId, input.userId),
+        ),
+      )
       .limit(1);
     if (!membership) throw notFound('Shop not found');
     if (membership.role !== 'owner') {
@@ -66,11 +71,21 @@ export async function deleteOwnedShop(
       paths: await storagePaths(tx, shop.id),
     });
     await tx.delete(finishedStock).where(eq(finishedStock.shopId, shop.id));
-    await tx.delete(orderPayments).where(inArray(orderPayments.orderId,
-      tx.select({ id: orders.id }).from(orders).where(eq(orders.shopId, shop.id)),
-    ));
+    await tx
+      .delete(orderPayments)
+      .where(
+        inArray(
+          orderPayments.orderId,
+          tx
+            .select({ id: orders.id })
+            .from(orders)
+            .where(eq(orders.shopId, shop.id)),
+        ),
+      );
     await tx.delete(orderItems).where(eq(orderItems.shopId, shop.id));
-    await tx.delete(recipeIngredients).where(eq(recipeIngredients.shopId, shop.id));
+    await tx
+      .delete(recipeIngredients)
+      .where(eq(recipeIngredients.shopId, shop.id));
     await tx.delete(shops).where(eq(shops.id, shop.id));
   });
 }

@@ -26,19 +26,19 @@ Neuton-Back uses Nest/Express, Drizzle/PostgreSQL, BullMQ/Redis, Zod, and the No
 
 Run these from the relevant Git root after the tooling is added.
 
-| Purpose | Command |
-| --- | --- |
-| Reproduce the package tree | `npm ci` |
-| Confirm application compiler | `npm run compiler:version` |
-| Run combined quality checks | `npm run check:all` |
-| Check style and lint | `npx --no-install biome check .` and `npm run lint:eslint` |
-| Check types and project assignment | `npm run typecheck`, plus `npm run typecheck:test` in Back |
-| Check entry points and dead code | `npm run deadcode` |
-| Review changed type expressions | `npm run verify:diff -- origin/main` |
-| Run existing app checks | `npm test` and `npm run build` in both. Also `npm run check:tokens` in Front. |
-| Run Back integration tests | `npm run test:postgres` with disposable PostgreSQL tools and optional isolated loopback Redis |
-| Check dependencies | `npm audit --audit-level=high` |
-| Install and test staged checks | `npx --no-install lefthook validate`, `npx --no-install lefthook install`, `npx --no-install lefthook run pre-commit` |
+| Purpose                            | Command                                                                                                               |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Reproduce the package tree         | `npm ci`                                                                                                              |
+| Confirm application compiler       | `npm run compiler:version`                                                                                            |
+| Run combined quality checks        | `npm run check:all`                                                                                                   |
+| Check style and lint               | `npx --no-install biome check .` and `npm run lint:eslint`                                                            |
+| Check types and project assignment | `npm run typecheck`, plus `npm run typecheck:test` in Back                                                            |
+| Check entry points and dead code   | `npm run deadcode`                                                                                                    |
+| Review changed type expressions    | `npm run verify:diff -- origin/main`                                                                                  |
+| Run existing app checks            | `npm test` and `npm run build` in both. Also `npm run check:tokens` in Front.                                         |
+| Run Back integration tests         | `npm run test:postgres` with disposable PostgreSQL tools and optional isolated loopback Redis                         |
+| Check dependencies                 | `npm audit --audit-level=high`                                                                                        |
+| Install and test staged checks     | `npx --no-install lefthook validate`, `npx --no-install lefthook install`, `npx --no-install lefthook run pre-commit` |
 
 ## Project structure
 

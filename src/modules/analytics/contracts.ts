@@ -19,14 +19,19 @@ export type DashboardSummary = {
     netProfit: number;
     orderCount: number;
     profitMarginPercent: number;
- undatedExpenses:{count:number;amount:number};
+    undatedExpenses: { count: number; amount: number };
   };
   trend: {
     revenuePercent: number;
     profitPercent: number;
     expensesPercent: number;
   };
-  graph: { date: string; revenue: number; expenses: number; netProfit: number }[];
+  graph: {
+    date: string;
+    revenue: number;
+    expenses: number;
+    netProfit: number;
+  }[];
   topItem: {
     recipeId: string | null;
     name: string;
