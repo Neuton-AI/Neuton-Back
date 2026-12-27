@@ -1,4 +1,4 @@
-import { env, type Env } from '../../env.js';
+import { type Env, env } from '../../env.js';
 import {
   createTransports,
   type Transport,
@@ -6,8 +6,8 @@ import {
 } from './transports/index.js';
 import type {
   LogContext,
-  LoggerFactory,
   Logger,
+  LoggerFactory,
   LoggerService,
   LogLevel,
   LogMeta,
@@ -25,13 +25,16 @@ const environment =
   env.LOG_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development');
 const version = env.APP_VERSION ?? env.GIT_SHA ?? 'dev';
 
-function isLogMeta(value: unknown): value is LogMeta {
-  return (
+function toLogMeta(value: unknown): LogMeta | undefined {
+  if (
     typeof value === 'object' &&
     value !== null &&
     !(value instanceof Error) &&
     !Array.isArray(value)
-  );
+  ) {
+    return Object.fromEntries(Object.entries(value));
+  }
+  return undefined;
 }
 
 interface NormalizedArgs {
@@ -43,30 +46,35 @@ function normalizeArgs(first: unknown, second: unknown): NormalizedArgs {
   if (first instanceof Error) {
     return {
       message: first.message,
-      meta: { ...(isLogMeta(second) ? second : {}), err: first },
+      meta: { ...(toLogMeta(second) ?? {}), err: first },
     };
   }
-  return {
-    message:
-      typeof first === 'string'
-        ? first
-        : typeof second === 'string'
-          ? second
-          : undefined,
-    meta: isLogMeta(first) ? first : isLogMeta(second) ? second : {},
-  };
+  let message: string | undefined;
+  if (typeof first === 'string') {
+    message = first;
+  } else if (typeof second === 'string') {
+    message = second;
+  }
+  const meta = toLogMeta(first) ?? toLogMeta(second) ?? {};
+  return { message, meta };
 }
 
 export class LoggerImpl implements Logger {
   #minLevel: LogLevel | null;
+  private readonly transport: Transport;
+  private readonly context: LogContext;
+  private readonly dynamic: (() => LogContext) | undefined;
 
   constructor(
-    private readonly transport: Transport,
-    private readonly context: LogContext,
+    transport: Transport,
+    context: LogContext,
     minLevel: LogLevel | null,
-    private readonly dynamic?: () => LogContext,
+    dynamic?: () => LogContext,
   ) {
     this.#minLevel = minLevel;
+    this.transport = transport;
+    this.context = context;
+    this.dynamic = dynamic;
   }
 
   get level(): LogLevel | null {
@@ -93,37 +101,32 @@ export class LoggerImpl implements Logger {
     }
   }
 
-  debug(message: string, meta?: LogMeta): void;
+  debug(messageOrError: string | Error, meta?: LogMeta): void;
   debug(meta: LogMeta, message?: string): void;
-  debug(error: Error, meta?: LogMeta): void;
   debug(first?: unknown, second?: unknown): void {
     this.write('debug', first, second);
   }
 
-  info(message: string, meta?: LogMeta): void;
+  info(messageOrError: string | Error, meta?: LogMeta): void;
   info(meta: LogMeta, message?: string): void;
-  info(error: Error, meta?: LogMeta): void;
   info(first?: unknown, second?: unknown): void {
     this.write('info', first, second);
   }
 
-  warn(message: string, meta?: LogMeta): void;
+  warn(messageOrError: string | Error, meta?: LogMeta): void;
   warn(meta: LogMeta, message?: string): void;
-  warn(error: Error, meta?: LogMeta): void;
   warn(first?: unknown, second?: unknown): void {
     this.write('warn', first, second);
   }
 
-  error(message: string, meta?: LogMeta): void;
+  error(messageOrError: string | Error, meta?: LogMeta): void;
   error(meta: LogMeta, message?: string): void;
-  error(error: Error, meta?: LogMeta): void;
   error(first?: unknown, second?: unknown): void {
     this.write('error', first, second);
   }
 
-  fatal(message: string, meta?: LogMeta): void;
+  fatal(messageOrError: string | Error, meta?: LogMeta): void;
   fatal(meta: LogMeta, message?: string): void;
-  fatal(error: Error, meta?: LogMeta): void;
   fatal(first?: unknown, second?: unknown): void {
     this.write('fatal', first, second);
   }
@@ -149,15 +152,19 @@ export class LoggerImpl implements Logger {
 
 class LazyTransport implements Transport {
   #target?: Transport;
+  private readonly create: () => Transport;
 
-  constructor(private readonly create: () => Transport) {}
+  constructor(create: () => Transport) {
+    this.create = create;
+  }
 
   write(
     level: LogLevel,
     message: string | undefined,
     meta: Record<string, unknown>,
   ): void {
-    (this.#target ??= this.create()).write(level, message, meta);
+    this.#target ??= this.create();
+    this.#target.write(level, message, meta);
   }
 
   async flush(): Promise<void> {

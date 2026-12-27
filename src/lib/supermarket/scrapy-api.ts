@@ -37,12 +37,18 @@ const errorCodeSchema = z.object({
 });
 
 export class ScrapyApiError extends AppError {
+  readonly reason: 'http' | 'timeout' | 'network' | 'response';
+  readonly upstreamStatus: number | undefined;
+  readonly retryAfterSeconds: number | undefined;
+  readonly requestId: string | undefined;
+  readonly upstreamCode: string | undefined;
+
   constructor(
-    readonly reason: 'http' | 'timeout' | 'network' | 'response',
-    readonly upstreamStatus?: number,
-    readonly retryAfterSeconds?: number,
-    readonly requestId?: string,
-    readonly upstreamCode?: string,
+    reason: 'http' | 'timeout' | 'network' | 'response',
+    upstreamStatus?: number,
+    retryAfterSeconds?: number,
+    requestId?: string,
+    upstreamCode?: string,
   ) {
     super(
       503,
@@ -50,6 +56,11 @@ export class ScrapyApiError extends AppError {
       'Supermarket search is temporarily unavailable',
     );
     this.name = 'ScrapyApiError';
+    this.reason = reason;
+    this.upstreamStatus = upstreamStatus;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.requestId = requestId;
+    this.upstreamCode = upstreamCode;
   }
 }
 

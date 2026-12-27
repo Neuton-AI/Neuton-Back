@@ -57,12 +57,19 @@ export class CircuitBreaker {
   }
 
   private maybeTransitionFromOpen(): void {
-    if (this.state === 'open' && Date.now() - this.lastFailureTime >= this.resetTimeoutMs) {
+    if (
+      this.state === 'open' &&
+      Date.now() - this.lastFailureTime >= this.resetTimeoutMs
+    ) {
       this.state = 'half-open';
     }
   }
 
-  getStatus(): { state: CircuitState; failureCount: number; threshold: number } {
+  getStatus(): {
+    state: CircuitState;
+    failureCount: number;
+    threshold: number;
+  } {
     return {
       state: this.getState(),
       failureCount: this.failureCount,
@@ -74,10 +81,11 @@ export class CircuitBreaker {
 export const geminiCircuitBreaker = new CircuitBreaker();
 
 export class CircuitOpenError extends Error {
-  constructor(
-    public readonly retryAfterMs: number,
-  ) {
+  public readonly retryAfterMs: number;
+
+  constructor(retryAfterMs: number) {
     super(`Circuit breaker open, retry after ${retryAfterMs}ms`);
     this.name = 'CircuitOpenError';
+    this.retryAfterMs = retryAfterMs;
   }
 }
