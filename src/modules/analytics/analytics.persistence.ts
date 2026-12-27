@@ -1,8 +1,6 @@
-import type {DashboardSummary} from './contracts.js';
-import { and, desc, eq, ne, sql, type SQL } from 'drizzle-orm';
 import { Inject, Injectable } from '@nestjs/common';
-import { mapOrder } from '../orders/orders.persistence.js';
-import { db, type Database } from '../../db/client.js';
+import { and, desc, eq, ne, type SQL, sql } from 'drizzle-orm';
+import { type Database, db } from '../../db/client.js';
 import {
   inventoryItems,
   orderItems,
@@ -10,9 +8,10 @@ import {
   receipts,
   recipes,
 } from '../../db/schema/index.js';
-
 import { round, toNumber } from '../../lib/money.js';
 import { average, median } from '../../lib/pricing.js';
+import { mapOrder } from '../orders/orders.persistence.js';
+import type { DashboardSummary } from './contracts.js';
 
 export type Period = '7d' | '30d' | '90d' | '12m';
 
@@ -27,7 +26,6 @@ export interface AnalyticsDeps {
   db: Database;
   now: () => Date;
 }
-
 
 export const defaultAnalyticsDeps: AnalyticsDeps = {
   db,
@@ -82,11 +80,15 @@ const totalOrderProfit = sql<string>`coalesce(sum(${orders.profitSnapshot}),0)`;
 export const ANALYTICS_DEPS = Symbol('ANALYTICS_DEPS');
 @Injectable()
 export class AnalyticsPersistence {
+  private readonly deps: AnalyticsDeps;
+
   constructor(
     @Inject(ANALYTICS_DEPS)
-    private readonly deps: AnalyticsDeps = defaultAnalyticsDeps,
-  ) {}
-  async dashboard(shopId: string, period: Period):Promise<DashboardSummary> {
+    deps: AnalyticsDeps = defaultAnalyticsDeps,
+  ) {
+    this.deps = deps;
+  }
+  async dashboard(shopId: string, period: Period): Promise<DashboardSummary> {
     const deps = this.deps,
       shop = { id: shopId };
     const now = deps.now();
@@ -152,10 +154,16 @@ export class AnalyticsPersistence {
     const productionCost = toNumber(orderTotals[0]?.cost);
     const expenses = toNumber(expenseTotals[0]?.expenses);
 
-    const netProfit = round(toNumber(orderTotals[0]?.orderProfit) - expenses, 2);
+    const netProfit = round(
+      toNumber(orderTotals[0]?.orderProfit) - expenses,
+      2,
+    );
     const previousRevenue = toNumber(previousOrderTotals[0]?.revenue);
     const previousExpenses = toNumber(previousExpenseTotals[0]?.expenses);
-    const previousProfit = round(toNumber(previousOrderTotals[0]?.orderProfit) - previousExpenses, 2);
+    const previousProfit = round(
+      toNumber(previousOrderTotals[0]?.orderProfit) - previousExpenses,
+      2,
+    );
 
     const [topItem, orderStats, lowStock, graph] = await Promise.all([
       topPerformingItem(deps, shop.id, start),
