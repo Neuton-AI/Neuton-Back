@@ -55,6 +55,73 @@ Back and Front compiler, ESLint, and baseline measurement can proceed independen
 
 Complete the [checklist](todo.md) and the standing Neuton Definition of Done. The rollout evidence includes exact commands, compiler versions, run links, the baseline and final counts, any intentional framework conversion, and the live required-status state in both repositories.
 
+## Scrapy #42 hardening plan
+
+The remaining #316 work follows the actual hardening sequence in [Scrapy-API #42](https://github.com/ScrapyInc/Scrapy-API/issues/42) and [merged PR #43](https://github.com/ScrapyInc/Scrapy-API/pull/43). Scrapy locked its checks, proved shared decoders, moved through production from boundaries to callers, migrated typed tests, and then cleared Knip and the full PR gate. [Scrapy-Dev PR #16](https://github.com/ScrapyInc/Scrapy-Dev/pull/16) supplies the browser and Pages reference. The detailed Neuton work list stays in [this repo’s checklist](todo.md#scrapy-42-hardening-tasks), with [#316](https://github.com/Neuton-AI/Neuton-Back/issues/316) as the single cross-repo tracker.
+
+### Starting point
+
+- Back at `8033f08` last measured 98 strict compiler errors, of which 90 were erasability errors and 8 were billing return-path errors. Analytics, inventory, orders and some sync constructors are already converted.
+- Front at `6275e61` last measured 163 strict compiler errors. The fixed-origin Pages proxy passed the pinned Opengrep scan. Dialog, Sheet, error-boundary and sparse-form fixes are already committed.
+- These are local branch heads. Re-measure ESLint, Biome, Knip, audit and test results per head rather than using the original counts as current figures. The earlier [baseline](baseline.md) and [rollout evidence](rollout-evidence.md) remain the historical comparison.
+
+### Implementation decisions
+
+- Keep the pinned TS 7 build and TS 6 ESLint lanes, strict compiler projects, production comment policy, allowed test prose, and the configured lint, audit, test, SAST and diff checks. Review any genuine tool compatibility change with a minimal reproduction and keep policy changes isolated from remediation.
+- Back starts with its existing Zod schemas, HTTP failure mapping and a typed test fixture. Use Neuton’s Nest/Express controller and exception contracts, Drizzle result types, BullMQ queues and PostgreSQL event behavior. Validate raw query results, messages, upstream responses and stored JSON where their shapes are untrusted. Preserve injection metadata, error envelopes, persisted records, transaction scope and retry/idempotency behavior.
+- Front starts with one schema-backed HTTP response and tested no-content handling. Extend that contract through auth, sync, IndexedDB, uploads and each remaining endpoint. Preserve cookies, session/shop request scoping, retry, cancellation, cached records and browser/worker behavior. Decode success and error payloads according to the current contracts.
+- Introduce reusable test helpers at their first real use. Preserve direct assertions and scenario coverage. Run Orin against each batch and the real PR base. Keep focused lint and safe formatting changes with their owning path. Complete Knip after callers and fixtures settle.
+- Use existing tests as the contract oracle. Record and test any intentionally changed handling of malformed data. If a proven defect has ambiguous product semantics, record the failing scenario and exact owner, then continue independent work. Production schema changes and changes to public HTTP contracts are outside the scheduled hardening.
+- Keep package and lockfile updates isolated by dependency family. Verify manifest changes with a clean install. Use the current app contracts and runners in each repo. Scrapy's Fastify helpers, `ENDPOINTS.md` generation and raw `pg` wrappers are specific to its own stack.
+
+### Execution order
+
+```text
+20 Back baseline ── 23 Zod ── 24 HTTP validation ── 25 test fixture
+                              ├─ 26–27 sync
+                              ├─ 28–30 billing
+                              └─ 31–32 identity and other production paths
+                        42 tests + 43 audit ── 44 Knip and local gate
+
+21 Front baseline ── 33 JSON transport ── 34 no-content + 35 test fixture
+                                    └─ 36–39 auth, sync and uploads
+                                       └─ 40–41 endpoints and UI
+                        45 tests + 46 audit ── 47 Knip and local gate
+
+20 + 21 ── 22 full PR diff evidence
+22 resolved + 44 + 47 ── 48 hosted verification ── 49 required checks
+```
+
+Back and Front can proceed independently after their respective baseline. Coordinate a shared response case only when the consumer’s expected behavior is unclear. Within each repo, keep shared transport and lockfile edits sequential. Independent UI, service or test cohorts can proceed once their required contract is stable. The checklist specifies the dependency per task.
+
+### Task index
+
+- **Refresh the evidence.** [20. Refresh the Back baseline](todo.md#task-20-refresh-the-back-baseline) · [21. Refresh the Front baseline](todo.md#task-21-refresh-the-front-baseline) · [22. Reproduce the full diff check](todo.md#task-22-reproduce-the-full-diff-check)
+- **Back validation foundation.** [23. Migrate Back schemas to Zod 4](todo.md#task-23-migrate-back-schemas-to-zod-4) · [24. Harden Back HTTP validation](todo.md#task-24-harden-back-http-validation) · [25. Prove a typed Back test fixture](todo.md#task-25-prove-a-typed-back-test-fixture)
+- **Back sync and billing.** [26. Harden Back sync mutation](todo.md#task-26-harden-back-sync-mutation) · [27. Harden Back sync events](todo.md#task-27-harden-back-sync-events) · [28. Harden the Paddle HTTP boundary](todo.md#task-28-harden-the-paddle-http-boundary) · [29. Verify billing settlement behavior](todo.md#task-29-verify-billing-settlement-behavior) · [30. Clear Back billing return gaps](todo.md#task-30-clear-back-billing-return-gaps)
+- **Back remaining production paths.** [31. Harden Back identity contracts](todo.md#task-31-harden-back-identity-contracts) · [32. Finish Back domain production findings](todo.md#task-32-finish-back-domain-production-findings)
+- **Front HTTP transport.** [33. Prove Front JSON response decoding](todo.md#task-33-prove-front-json-response-decoding) · [34. Make Front no-content calls explicit](todo.md#task-34-make-front-no-content-calls-explicit) · [35. Prove a typed Front test fixture](todo.md#task-35-prove-a-typed-front-test-fixture)
+- **Front auth and offline data.** [36. Harden Front session responses](todo.md#task-36-harden-front-session-responses) · [37. Decode Front sync document responses](todo.md#task-37-decode-front-sync-document-responses) · [38. Harden Front persisted sync data](todo.md#task-38-harden-front-persisted-sync-data) · [39. Harden Front upload responses](todo.md#task-39-harden-front-upload-responses)
+- **Front remaining production paths.** [40. Finish Front endpoint decoding](todo.md#task-40-finish-front-endpoint-decoding) · [41. Finish Front production diagnostics](todo.md#task-41-finish-front-production-diagnostics)
+- **Finish Back static checks and audit.** [42. Clear remaining Back test diagnostics](todo.md#task-42-clear-remaining-back-test-diagnostics) · [43. Clear Back dependency advisories](todo.md#task-43-clear-back-dependency-advisories) · [44. Prune Back unused exports](todo.md#task-44-prune-back-unused-exports)
+- **Finish Front static checks and audit.** [45. Clear remaining Front test diagnostics](todo.md#task-45-clear-remaining-front-test-diagnostics) · [46. Clear Front dependency advisories](todo.md#task-46-clear-front-dependency-advisories) · [47. Prune Front unused exports](todo.md#task-47-prune-front-unused-exports)
+- **Hosted verification and enforcement.** [48. Verify both PR matrices](todo.md#task-48-verify-both-pr-matrices) · [49. Require validated merge checks](todo.md#task-49-require-validated-merge-checks)
+
+### Risks and proof points
+
+| Risk | Evidence required |
+| --- | --- |
+| The Zod major upgrade changes coercion, defaults, accepted input or public validation details | Verify representative input matrices and exact existing HTTP responses before shipping new decoders. |
+| Hardening changes recovery behavior or loses offline data | Test older supported records, retries, optimistic changes, conflict paths, and route/request cancellation. |
+| Nest starts with broken token or constructor metadata | Exercise emitted controller/worker startup with the existing tokens and parameter positions, plus disposable-service integration tests. |
+| A helper or fixture weakens a test while making lint pass | Preserve each existing test condition, exercise malformed input, and run strict Orin per batch and on the full PR. |
+| Existing rollout changes introduce a strict Orin install-script finding | Reproduce against the real PR base, record the exact rule and a verified resolution. Any unresolved finding blocks the final hosted checkpoint. |
+| A service-bound case passes only by skipping or times out on Windows | Use disposable PostgreSQL and isolated loopback Redis, repeat the settlement/migration/catalog tests on Linux, and record each intentional fixture skip. |
+
+### Completion
+
+Both repos pass `npm run check:all`, the full applicable test suite, `npm run build`, `npm audit --audit-level=high`, `verify:diff`, Opengrep and strict Orin. Back additionally proves emitted Nest and service-backed behavior. Front additionally proves Pages, design tokens and Vite/worker output. All seven hosted jobs pass at the recorded heads before becoming required on `main`. Complete the original [rollout checklist](todo.md) and the standing Definition of Done.
+
 ## Open questions
 
 The [decision record](../../docs/spec/typescript-7-quality-gates/decisions.md) resolves the planning choices. Remaining proof points concern deployed runtime compatibility, exact audit resolutions, CI service isolation, and ruleset verification. They are assigned to checklist tasks.
