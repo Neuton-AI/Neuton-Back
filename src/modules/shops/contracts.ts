@@ -1,8 +1,12 @@
 import { z } from 'zod';
-import { existingPasswordSchema, newPasswordSchema } from '../identity/password-policy.js';
 import { htmlFree } from '../../lib/safeText.js';
+import { urlSchema } from '../../lib/urlSchema.js';
 import type { ShopPermission } from '../identity/authorization.js';
 import type { ShopRole } from '../identity/contracts.js';
+import {
+  existingPasswordSchema,
+  newPasswordSchema,
+} from '../identity/password-policy.js';
 export const shopSettingsSchema = z.object({
   name: htmlFree(z.string().trim().min(2).max(120)).optional(),
   slug: z
@@ -23,9 +27,11 @@ export const shopSettingsSchema = z.object({
   timezone: htmlFree(z.string().trim().min(1).max(80)).optional(),
 });
 
-export const deleteShopSchema = z.object({
-  name: z.string(),
-}).strict();
+export const deleteShopSchema = z
+  .object({
+    name: z.string(),
+  })
+  .strict();
 
 export function shopNameMatches(storedName: string, typedName: string) {
   return storedName === typedName;
@@ -33,7 +39,11 @@ export function shopNameMatches(storedName: string, typedName: string) {
 
 export const createShopSchema = z.object({
   name: htmlFree(z.string().trim().min(2).max(120)),
-  countryCode: z.string().trim().regex(/^[A-Za-z]{2}$/, 'Enter a two-letter country code').toUpperCase(),
+  countryCode: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{2}$/, 'Enter a two-letter country code')
+    .toUpperCase(),
   storeAddress: htmlFree(z.string().trim().max(300)).optional(),
   targetProfitMargin: z.coerce.number().min(0).max(999).default(35),
   hourlyLaborCost: z.coerce.number().min(0).max(100_000).default(18),
@@ -42,7 +52,7 @@ export const createShopSchema = z.object({
 
 export const updateProfileSchema = z.object({
   fullName: htmlFree(z.string().trim().min(1).max(120)).nullable().optional(),
-  avatarUrl: z.string().trim().url().max(500).nullable().optional(),
+  avatarUrl: z.string().trim().check(urlSchema).max(500).nullable().optional(),
 });
 
 export const passwordSchema = z.object({
@@ -72,7 +82,10 @@ export interface ProfileDto {
   updatedAt: string;
 }
 
-export type ShopOperatingDefaults = Pick<ShopDto, 'id' | 'name' | 'currency' | 'timezone' | 'deliveryBaseFee'>;
+export type ShopOperatingDefaults = Pick<
+  ShopDto,
+  'id' | 'name' | 'currency' | 'timezone' | 'deliveryBaseFee'
+>;
 
 export interface SessionMembershipDto {
   shop: ShopDto | ShopOperatingDefaults;

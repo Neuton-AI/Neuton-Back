@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { parseRequest } from '../../http/parse-request.js';
 import {
   inventoryAdjustmentKeySchema,
   inventoryAdjustmentSchema,
@@ -25,8 +26,8 @@ export class InventoryService {
     return this.persistence.adjust({
       shopId: actor.shop.id,
       userId: actor.user.id,
-      key: inventoryAdjustmentKeySchema.parse(key),
-      adjustments: inventoryAdjustmentSchema.parse(body).adjustments,
+      key: parseRequest(inventoryAdjustmentKeySchema, key),
+      adjustments: parseRequest(inventoryAdjustmentSchema, body).adjustments,
     });
   }
 

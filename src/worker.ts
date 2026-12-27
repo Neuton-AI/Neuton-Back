@@ -1,46 +1,55 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { Job, Worker, UnrecoverableError } from 'bullmq';
+import { Job, UnrecoverableError, Worker } from 'bullmq';
 import { z } from 'zod';
 import { db, sql as sqlClient } from './db/client.js';
-import {
-  createRedisConnection,
-  mediaJobId,
-  QUEUE_NAME,
-  type MediaJobData,
-  type ReceivedMediaJob,
-} from './lib/queue.js';
 import { MEDIA_KINDS } from './db/schema/enums.js';
 import { env } from './env.js';
-import { workerLogger, loggerFactory } from './lib/logger/index.js';
 import {
-  geminiCircuitBreaker,
   CircuitOpenError,
+  geminiCircuitBreaker,
 } from './lib/circuitBreaker.js';
-import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
 import { getSafeErrorDiagnostics } from './lib/dbErrors.js';
 import { AppError } from './lib/errors.js';
+import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
+import { loggerFactory, workerLogger } from './lib/logger/index.js';
+import {
+  createRedisConnection,
+  type MediaJobData,
+  mediaJobId,
+  QUEUE_NAME,
+  type ReceivedMediaJob,
+} from './lib/queue.js';
 import { reportBillingSignals } from './modules/billing/billingSignals.js';
-import { deferQueuedUploadExpiry, findExpiredQueuedUploads, releaseAbandonedUploads } from './modules/billing/quota.persistence.js';
+import { configuredPaddleCheckoutApi } from './modules/billing/checkout.js';
 import { configuredPaddleReaders } from './modules/billing/paddleReader.js';
 import { PaddleBillingWorker } from './modules/billing/paddleWorker.js';
-import { configuredPaddleCheckoutApi } from './modules/billing/checkout.js';
+import {
+  deferQueuedUploadExpiry,
+  findExpiredQueuedUploads,
+  releaseAbandonedUploads,
+} from './modules/billing/quota.persistence.js';
+import {
+  type ProcessingJob,
+  ReceiptAttemptFailure,
+} from './modules/processing/contracts.js';
 import {
   DocumentProcessingService,
   defaultWorkerDeps,
-  type WorkerDeps,
   recordTerminalFailure,
+  type WorkerDeps,
 } from './modules/processing/processing.service.js';
-import { ReceiptAttemptFailure, type ProcessingJob } from './modules/processing/contracts.js';
+
 export {
+  defaultWorkerDeps,
+  findOrCreateInventoryItem,
+  loadDocumentInput,
   processReceipt,
   processRecipe,
-  loadDocumentInput,
-  findOrCreateInventoryItem,
   recordTerminalFailure,
-  defaultWorkerDeps,
   type WorkerDeps,
 } from './modules/processing/processing.service.js';
+
 function jobLogContext(data: ReceivedMediaJob, job: ProcessingJob) {
   return {
     entryPoint: 'worker',
@@ -53,16 +62,13 @@ function jobLogContext(data: ReceivedMediaJob, job: ProcessingJob) {
   };
 }
 
-const groupId = z.string().uuid();
-
-function hasCurrentKind(data: ReceivedMediaJob): data is ReceivedMediaJob & Pick<MediaJobData, 'kind'> {
-  return MEDIA_KINDS.some((kind) => kind === data.kind);
-}
-
-function hasJobIdentity(data: ReceivedMediaJob): data is ReceivedMediaJob & Pick<MediaJobData, 'uploadId' | 'quotaLeaseToken'> {
-  return groupId.safeParse(data.uploadId).success && groupId.safeParse(data.shopId).success &&
-    groupId.safeParse(data.quotaLeaseToken).success;
-}
+const groupId = z.guid();
+const jobIdentitySchema = z.object({
+  uploadId: groupId,
+  shopId: groupId,
+  quotaLeaseToken: groupId,
+});
+const mediaKindSchema = z.enum(MEDIA_KINDS);
 
 export async function runJob(
   data: ReceivedMediaJob,
@@ -73,12 +79,17 @@ export async function runJob(
     throw new UnrecoverableError('Order document processing has been retired');
   }
   const jobLogger = workerLogger.child(jobLogContext(data, job));
-  if (!hasCurrentKind(data)) {
-    throw new UnrecoverableError(`Unsupported job kind: ${String(data.kind)}`);
+  const kind = mediaKindSchema.safeParse(data.kind);
+  if (!kind.success) {
+    throw new UnrecoverableError(`Unsupported job kind: ${data.kind}`);
   }
-  if (!hasJobIdentity(data)) {
-    throw new UnrecoverableError('Media jobs require a valid upload ID, shop ID, and quota reservation');
+  const identity = jobIdentitySchema.safeParse(data);
+  if (!identity.success) {
+    throw new UnrecoverableError(
+      'Media jobs require a valid upload ID, shop ID, and quota reservation',
+    );
   }
+  const validJob = { ...data, ...identity.data, kind: kind.data };
   jobLogger.info('job started');
 
   if (!geminiCircuitBreaker.canExecute()) {
@@ -101,19 +112,25 @@ export async function runJob(
 
   try {
     checkDeadline();
-    await new DocumentProcessingService(deps).run(data, job);
+    await new DocumentProcessingService(deps).run(validJob, job);
     geminiCircuitBreaker.recordSuccess();
   } catch (error) {
     const reason = error instanceof ReceiptAttemptFailure ? error.cause : error;
-    const permanent = isPermanentError(reason) || (reason instanceof AppError && reason.statusCode < 500);
+    const permanent =
+      isPermanentError(reason) ||
+      (reason instanceof AppError && reason.statusCode < 500);
     if (!(reason instanceof CircuitOpenError) && !permanent) {
       geminiCircuitBreaker.recordFailure();
     }
 
-    const deadlineExceeded = reason instanceof Error && reason.message.includes('deadline exceeded');
+    const deadlineExceeded =
+      reason instanceof Error && reason.message.includes('deadline exceeded');
     if (permanent || deadlineExceeded) {
-      await recordTerminalFailure(deps, data, error);
-      throw Object.assign(new UnrecoverableError(publicFailureMessage(reason)), { cause: error });
+      await recordTerminalFailure(deps, validJob, error);
+      throw Object.assign(
+        new UnrecoverableError(publicFailureMessage(reason)),
+        { cause: error },
+      );
     }
     throw error;
   }
@@ -121,23 +138,52 @@ export async function runJob(
   jobLogger.info('job completed');
 }
 
-export async function recordFinalJobFailure(deps: WorkerDeps, job: Pick<Job<ReceivedMediaJob>, 'data' | 'getState'>, error: Error) {
+export async function recordFinalJobFailure(
+  deps: WorkerDeps,
+  job: Pick<Job<ReceivedMediaJob>, 'data' | 'getState'>,
+  error: Error,
+) {
   const data = job.data;
-  if (!hasCurrentKind(data) || !hasJobIdentity(data)) return;
-  const failure = error instanceof UnrecoverableError && error.cause ? error.cause : error;
-  if (await job.getState() === 'failed') await recordTerminalFailure(deps, data, failure);
+  const kind = mediaKindSchema.safeParse(data.kind);
+  if (!kind.success) return;
+  const identity = jobIdentitySchema.safeParse(data);
+  if (!identity.success) return;
+  const failure =
+    error instanceof UnrecoverableError && error.cause ? error.cause : error;
+  if ((await job.getState()) === 'failed') {
+    await recordTerminalFailure(
+      deps,
+      { ...data, ...identity.data, kind: kind.data },
+      failure,
+    );
+  }
 }
 
 export async function recoverExpiredQueuedUploads(
-  deps: WorkerDeps, getState: (jobId: string) => ReturnType<Job<MediaJobData>['getState']>, now = new Date(),
+  deps: WorkerDeps,
+  getState: (jobId: string) => ReturnType<Job<MediaJobData>['getState']>,
+  now = new Date(),
 ) {
   const expired = await findExpiredQueuedUploads(deps.db, now);
   for (const data of expired) {
-    const state = await getState(mediaJobId(data.uploadId, data.quotaLeaseToken));
+    const state = await getState(
+      mediaJobId(data.uploadId, data.quotaLeaseToken),
+    );
     if (state === 'unknown' || state === 'failed' || state === 'completed') {
-      await recordTerminalFailure(deps, { ...data, uploadedBy: null }, new Error('Processing stopped. Submit the document to try again.'), now);
+      await recordTerminalFailure(
+        deps,
+        { ...data, uploadedBy: null },
+        new Error('Processing stopped. Submit the document to try again.'),
+        now,
+      );
     } else {
-      await deferQueuedUploadExpiry(deps.db, data.shopId, data.uploadId, data.quotaLeaseToken, now);
+      await deferQueuedUploadExpiry(
+        deps.db,
+        data.shopId,
+        data.uploadId,
+        data.quotaLeaseToken,
+        now,
+      );
     }
   }
 }
@@ -163,12 +209,12 @@ function startWorker(): void {
     },
   );
 
-  worker.on('completed', (job) =>
+  worker.on('completed', (job) => {
     workerLogger.info(
       { jobId: job.id, traceId: job.data.traceId, shopId: job.data.shopId },
       'job done',
-    ),
-  );
+    );
+  });
   worker.on('failed', (job, error) => {
     workerLogger.error(
       {
@@ -180,16 +226,21 @@ function startWorker(): void {
       'job failed',
     );
     if (!job) return;
-    void recordFinalJobFailure(defaultWorkerDeps, job, error).catch((stateError: unknown) => {
-      workerLogger.error({
-        jobId: job.id,
-        ...getSafeErrorDiagnostics(stateError),
-      }, 'could not check failed job state');
-    });
+    void recordFinalJobFailure(defaultWorkerDeps, job, error).catch(
+      (stateError: unknown) => {
+        workerLogger.error(
+          {
+            jobId: job.id,
+            ...getSafeErrorDiagnostics(stateError),
+          },
+          'could not check failed job state',
+        );
+      },
+    );
   });
-  worker.on('error', (error) =>
-    workerLogger.error(getSafeErrorDiagnostics(error), 'worker error'),
-  );
+  worker.on('error', (error) => {
+    workerLogger.error(getSafeErrorDiagnostics(error), 'worker error');
+  });
 
   workerLogger.info(
     { queue: QUEUE_NAME, concurrency: env.RECEIPT_WORKER_CONCURRENCY },
@@ -198,38 +249,84 @@ function startWorker(): void {
 
   let sweep: Promise<void> | undefined;
   const expireHolds = () => {
-    sweep ??= releaseAbandonedUploads(db).then(async (released) => {
-      if (released.length) workerLogger.info({ count: released.length }, 'abandoned upload holds released');
-      await reportBillingSignals(db, workerLogger.child({ entryPoint: 'scheduler', requestId: randomUUID() }));
-      await recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
-        const job = await Job.fromId<ReceivedMediaJob>(worker, id);
-        return job ? job.getState() : 'unknown';
+    sweep ??= releaseAbandonedUploads(db)
+      .then(async (released) => {
+        if (released.length)
+          workerLogger.info(
+            { count: released.length },
+            'abandoned upload holds released',
+          );
+        await reportBillingSignals(
+          db,
+          workerLogger.child({
+            entryPoint: 'scheduler',
+            requestId: randomUUID(),
+          }),
+        );
+        await recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
+          const job = await Job.fromId<ReceivedMediaJob>(worker, id);
+          return job ? job.getState() : 'unknown';
+        });
+      })
+      .catch((error: unknown) => {
+        workerLogger.error(
+          getSafeErrorDiagnostics(error),
+          'upload hold cleanup failed',
+        );
+      })
+      .finally(() => {
+        sweep = undefined;
       });
-    }).catch((error: unknown) => {
-      workerLogger.error(getSafeErrorDiagnostics(error), 'upload hold cleanup failed');
-    }).finally(() => { sweep = undefined; });
   };
   expireHolds();
   const sweepTimer = setInterval(expireHolds, 60_000);
   sweepTimer.unref();
 
-  const billingWorkers = configuredPaddleReaders().map(({ environment, reader }) =>
-    new PaddleBillingWorker(db, environment, reader, (context, error) => {
-      workerLogger.warn({ ...context, errorType: error instanceof Error ? error.name : typeof error }, 'Paddle billing read will retry');
-    }, undefined, configuredPaddleCheckoutApi(environment)));
+  const billingWorkers = configuredPaddleReaders().map(
+    ({ environment, reader }) =>
+      new PaddleBillingWorker(
+        db,
+        environment,
+        reader,
+        (context, error) => {
+          workerLogger.warn(
+            {
+              ...context,
+              errorType: error instanceof Error ? error.name : typeof error,
+            },
+            'Paddle billing read will retry',
+          );
+        },
+        undefined,
+        configuredPaddleCheckoutApi(environment),
+      ),
+  );
   let billingRun: Promise<void> | undefined;
   const syncBilling = () => {
-    billingRun ??= Promise.allSettled(billingWorkers.map(async (billing) => {
-      for (let count = 0; count < 10 && await billing.processEvent(); count++) {
-        if (stopping) return;
-      }
-      if (!stopping) await billing.reconcileDue();
-    })).then((results) => {
-      if (results.some(({ status }) => status === 'rejected')) workerLogger.error('Paddle billing sweep failed');
-    }).finally(() => { billingRun = undefined; });
+    billingRun ??= Promise.allSettled(
+      billingWorkers.map(async (billing) => {
+        for (
+          let count = 0;
+          count < 10 && (await billing.processEvent());
+          count++
+        ) {
+          if (stopping) return;
+        }
+        if (!stopping) await billing.reconcileDue();
+      }),
+    )
+      .then((results) => {
+        if (results.some(({ status }) => status === 'rejected'))
+          workerLogger.error('Paddle billing sweep failed');
+      })
+      .finally(() => {
+        billingRun = undefined;
+      });
   };
   let stopping = false;
-  const billingTimer = billingWorkers.length ? setInterval(syncBilling, 5000) : undefined;
+  const billingTimer = billingWorkers.length
+    ? setInterval(syncBilling, 5000)
+    : undefined;
   billingTimer?.unref();
   if (billingTimer) syncBilling();
   const shutdown = async (signal: string) => {
@@ -253,8 +350,12 @@ function startWorker(): void {
     }
   };
 
-  process.on('SIGTERM', () => void shutdown('SIGTERM'));
-  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => {
+    shutdown('SIGTERM').catch(() => process.exit(1));
+  });
+  process.on('SIGINT', () => {
+    shutdown('SIGINT').catch(() => process.exit(1));
+  });
 }
 
 if (isEntrypoint()) {

@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { parseRequest } from '../../http/parse-request.js';
 import type { HttpRequest } from '../../http/request-context.js';
 import { sendMutation, syncMutation } from '../../http/sync-mutation.js';
 import type { ActorContext } from '../identity/contracts.js';
@@ -40,7 +41,7 @@ export class ReceiptsController {
     this.sync = sync;
   }
   @Get() list(@CurrentActor() actor: ActorContext, @Query() query: unknown) {
-    return this.receipts.list(actor, receiptQuerySchema.parse(query));
+    return this.receipts.list(actor, parseRequest(receiptQuerySchema, query));
   }
   @Get('queue/pending-count') pending(@CurrentActor() actor: ActorContext) {
     return this.receipts.pending(actor);
@@ -49,14 +50,17 @@ export class ReceiptsController {
     @CurrentActor() actor: ActorContext,
     @Param() params: unknown,
   ) {
-    return this.receipts.status(actor, receiptIdSchema.parse(params).id);
+    return this.receipts.status(
+      actor,
+      parseRequest(receiptIdSchema, params).id,
+    );
   }
   @Get(':id') detail(
     @CurrentActor() actor: ActorContext,
     @Param() params: unknown,
     @Req() request: HttpRequest,
   ) {
-    const id = receiptIdSchema.parse(params).id;
+    const id = parseRequest(receiptIdSchema, params).id;
     const read = () => this.receipts.detail(actor, id);
     return request.headers['x-sync-snapshot'] === 'true'
       ? this.sync.snapshot(actor, 'receipt', id, read)
@@ -69,8 +73,8 @@ export class ReceiptsController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = receiptIdSchema.parse(params).id;
-    const input = receiptPatchSchema.parse(body);
+    const id = parseRequest(receiptIdSchema, params).id;
+    const input = parseRequest(receiptPatchSchema, body);
     const result = await this.sync.mutate(
       actor,
       syncMutation(request, 'receipt', id, 'receipts.edit_draft'),
@@ -89,8 +93,8 @@ export class ReceiptsController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = receiptIdSchema.parse(params).id;
-    const input = verifySchema.parse(body);
+    const id = parseRequest(receiptIdSchema, params).id;
+    const input = parseRequest(verifySchema, body);
     const result = await this.sync.mutate(
       actor,
       syncMutation(request, 'receipt', id, 'receipts.verify'),

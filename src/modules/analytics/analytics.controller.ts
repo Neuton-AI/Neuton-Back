@@ -6,6 +6,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { parseRequest } from '../../http/parse-request.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import { ShopGuard } from '../identity/shop.guard.js';
@@ -22,12 +23,18 @@ export class AnalyticsController {
   @Get('dashboard')
   @Header('Cache-Control', 'no-store')
   dashboard(@CurrentActor() actor: ActorContext, @Query() query: unknown) {
-    return this.analytics.dashboard(actor, dashboardSchema.parse(query).period);
+    return this.analytics.dashboard(
+      actor,
+      parseRequest(dashboardSchema, query).period,
+    );
   }
   @Get('recent-orders')
   @Header('Cache-Control', 'no-store')
   recent(@CurrentActor() actor: ActorContext, @Query() query: unknown) {
-    return this.analytics.recent(actor, recentSchema.parse(query).limit);
+    return this.analytics.recent(
+      actor,
+      parseRequest(recentSchema, query).limit,
+    );
   }
   @Get('low-stock')
   @Header('Cache-Control', 'no-store')

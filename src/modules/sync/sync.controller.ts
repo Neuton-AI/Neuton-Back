@@ -6,6 +6,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { parseRequest } from '../../http/parse-request.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import { ShopGuard } from '../identity/shop.guard.js';
@@ -23,6 +24,6 @@ export class SyncController {
     @CurrentActor() actor: ActorContext,
     @Body() body: unknown,
   ) {
-    return this.sync.changes(actor, changesSchema.parse(body));
+    return this.sync.changes(actor, parseRequest(changesSchema, body));
   }
 }

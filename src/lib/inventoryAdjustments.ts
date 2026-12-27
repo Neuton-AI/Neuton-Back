@@ -9,13 +9,13 @@ import {
 import type { TransactionalDatabase } from '../db/types.js';
 import { conflict, forbidden } from './errors.js';
 
-export const inventoryAdjustmentKeySchema = z.string().uuid();
+export const inventoryAdjustmentKeySchema = z.guid();
 export const inventoryAdjustmentSchema = z.object({
   adjustments: z
     .array(
       z.object({
-        inventoryItemId: z.string().uuid(),
-        deltaQuantity: z.coerce.number().finite(),
+        inventoryItemId: z.guid(),
+        deltaQuantity: z.coerce.number(),
       }),
     )
     .min(1)

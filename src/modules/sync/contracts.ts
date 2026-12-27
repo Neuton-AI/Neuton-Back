@@ -1,20 +1,32 @@
 import { z } from 'zod';
-import { hasShopPermission, type ShopPermission } from '../identity/authorization.js';
+import {
+  hasShopPermission,
+  type ShopPermission,
+} from '../identity/authorization.js';
 import type { ActorContext, ShopRole } from '../identity/contracts.js';
+
 const documentKind = z.enum(['receipt', 'recipe', 'order']);
 export type DocumentKind = z.infer<typeof documentKind>;
-const revision = z.string().regex(/^(0|[1-9][0-9]{0,18})$/)
+const revision = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,18})$/)
   .refine((value) => value.length < 19 || value <= '9223372036854775807');
 const changePosition = z.object({
   revision,
   kind: documentKind,
-  id: z.string().uuid(),
+  id: z.guid(),
 });
-export const changesSchema = z.object({
-  cursor: revision.optional(),
-  accessKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-  page: z.object({ through: revision, after: changePosition }).optional(),
-}).strict().refine(({ cursor, accessKey, page }) => !(cursor || page) || !!accessKey);
+export const changesSchema = z
+  .object({
+    cursor: revision.optional(),
+    accessKey: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    page: z.object({ through: revision, after: changePosition }).optional(),
+  })
+  .strict()
+  .refine(({ cursor, accessKey, page }) => !(cursor || page) || !!accessKey);
 export type ChangesRequest = z.infer<typeof changesSchema>;
 export const documentReadPermissions = {
   receipt: 'receipts.view',
@@ -28,8 +40,15 @@ export function readableDocumentKinds(role: ShopRole): DocumentKind[] {
   );
 }
 
-export const syncVersionSchema = z.union([z.string().regex(/^[1-9]\d*$/).transform(Number), z.number()])
-  .pipe(z.number().int().positive().safe());
+export const syncVersionSchema = z
+  .union([
+    z
+      .string()
+      .regex(/^[1-9]\d*$/)
+      .transform(Number),
+    z.number(),
+  ])
+  .pipe(z.number().int().positive());
 export interface SyncMutation {
   action: { permission: ShopPermission };
   projectResponse?: (actor: ActorContext, body: unknown) => unknown;
@@ -46,10 +65,13 @@ export interface SyncMutation {
   transactionIsolation?: 'serializable';
 }
 
-export type ParsedSyncMutation = Omit<SyncMutation, 'mutationId' | 'version' | 'baseVersion' | 'documentId'> & {
+export type ParsedSyncMutation = Omit<
+  SyncMutation,
+  'mutationId' | 'version' | 'baseVersion' | 'documentId'
+> & {
   id: string;
   parsedVersion: number;
 } & (
-  | { documentId: string; baseVersion: number }
-  | { documentId: null; baseVersion?: never }
-);
+    | { documentId: string; baseVersion: number }
+    | { documentId: null; baseVersion?: never }
+  );

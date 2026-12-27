@@ -43,6 +43,25 @@ test('signed downloads preserve the URL, expiry and validation envelope', async 
         traceId: 'download-contract',
       },
     });
+
+    const missing = await post({}).expect(400);
+    const missingBody: unknown = missing.body;
+    assert.deepEqual(missingBody, {
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid request',
+        details: [
+          {
+            code: 'invalid_type',
+            expected: 'string',
+            received: 'undefined',
+            path: ['path'],
+            message: 'Required',
+          },
+        ],
+        traceId: 'download-contract',
+      },
+    });
     assert.equal(download.mock.callCount(), 0);
 
     const path = `${SHOP_ID}/receipts/a.jpg`;

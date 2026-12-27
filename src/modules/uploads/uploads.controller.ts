@@ -6,6 +6,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { parseRequest } from '../../http/parse-request.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import { ShopGuard } from '../identity/shop.guard.js';
@@ -35,6 +36,9 @@ export class UploadsController {
     @CurrentActor() actor: ActorContext,
     @Body() body: unknown,
   ) {
-    return this.uploads.download(actor, downloadSchema.parse(body).path);
+    return this.uploads.download(
+      actor,
+      parseRequest(downloadSchema, body).path,
+    );
   }
 }

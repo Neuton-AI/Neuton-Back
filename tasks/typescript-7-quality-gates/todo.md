@@ -234,11 +234,11 @@ Pin Zod 4.6.7 and keep compatibility edits scoped to the schemas that need them.
 **Acceptance criteria**
 
 - [ ] Existing accepted inputs, defaults, coercions and environment startup still work; rejected inputs retain their public status/code/message/details where applicable.
-- [ ] The lockfile installs cleanly and the Zod advisory is gone or its remaining path is recorded.
+- [x] The lockfile installs cleanly and the Zod advisory is gone or its remaining path is recorded.
 
 **Verification**
 
-- [ ] `npm ci`, `npm run typecheck:test`, `npm test`, `npm run build`, `npm audit --audit-level=high`. Run the affected HTTP contract suites if schema behavior changes.
+- [x] `npm ci`, `npm run typecheck:test`, `npm test`, `npm run build`, `npm audit --audit-level=high`. Run the affected HTTP contract suites if schema behavior changes. See [rollout evidence](rollout-evidence.md) for the remaining audit and integration findings.
 
 **Dependencies** 20
 

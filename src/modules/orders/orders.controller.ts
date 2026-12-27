@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { parseRequest } from '../../http/parse-request.js';
 import type { HttpRequest } from '../../http/request-context.js';
 import { sendMutation, syncMutation } from '../../http/sync-mutation.js';
 import { AppError, conflict } from '../../lib/errors.js';
@@ -62,7 +63,7 @@ export class OrdersController {
 
   @Get()
   list(@CurrentActor() actor: ActorContext, @Query() query: unknown) {
-    return this.orders.list(actor, listOrdersSchema.parse(query));
+    return this.orders.list(actor, parseRequest(listOrdersSchema, query));
   }
 
   @Get(':id')
@@ -71,7 +72,7 @@ export class OrdersController {
     @Param() params: unknown,
     @Req() request: HttpRequest,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const read = () => this.orders.detail(actor, id);
     return request.headers['x-sync-snapshot'] === 'true'
       ? this.sync.snapshot(actor, 'order', id, read)
@@ -95,7 +96,10 @@ export class OrdersController {
       try {
         return projectOrderResponse(
           actor,
-          await this.orders.create(actor, createOrderSchema.parse(body)),
+          await this.orders.create(
+            actor,
+            parseRequest(createOrderSchema, body),
+          ),
         );
       } catch (error) {
         if (error instanceof AppError && error.details !== undefined) {
@@ -113,7 +117,7 @@ export class OrdersController {
       actor,
       { ...mutation, transactionIsolation: 'serializable' },
       async (tx, afterCommit) => {
-        const input = createOrderSchema.parse(body);
+        const input = parseRequest(createOrderSchema, body);
         return this.orders.inTransaction(tx, afterCommit).create(actor, input);
       },
     );
@@ -128,9 +132,9 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'orders.edit');
-    const input = updateOrderSchema.parse(body);
+    const input = parseRequest(updateOrderSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, transactionIsolation: 'serializable' },
@@ -161,7 +165,7 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const result = await this.sync.mutate(
       actor,
       orderMutation(request, id, 'orders.mark_delivered'),
@@ -181,9 +185,9 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'orders.undo_delivery');
-    undoDeliverySchema.parse(body);
+    parseRequest(undoDeliverySchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },
@@ -213,9 +217,9 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'payments.record');
-    const input = recordPaymentSchema.parse(body);
+    const input = parseRequest(recordPaymentSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },
@@ -247,9 +251,9 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'payments.record_refund');
-    const input = recordRefundSchema.parse(body);
+    const input = parseRequest(recordRefundSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },
@@ -281,9 +285,9 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'orders.cancel');
-    const decision = cancelOrderSchema.parse(body);
+    const decision = parseRequest(cancelOrderSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },

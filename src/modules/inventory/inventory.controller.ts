@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { parseRequest } from '../../http/parse-request.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import { ShopGuard } from '../identity/shop.guard.js';
@@ -37,7 +38,7 @@ export class InventoryController {
   inventory(@CurrentActor() actor: ActorContext, @Query() query: unknown) {
     return this.inventoryService.inventory(
       actor,
-      inventoryQuerySchema.parse(query),
+      parseRequest(inventoryQuerySchema, query),
     );
   }
 }

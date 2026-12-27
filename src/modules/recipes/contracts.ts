@@ -1,12 +1,16 @@
-import type { SourcePreview } from '../../db/schema/uploads.js';
-import type { IngredientConversionSource, RecipeConversionMode } from '../../db/schema/enums.js';
-import type { OrderPricingResult } from '../../lib/pricing.js';
 import { z } from 'zod';
+import type {
+  IngredientConversionSource,
+  RecipeConversionMode,
+} from '../../db/schema/enums.js';
+import type { SourcePreview } from '../../db/schema/uploads.js';
+import type { OrderPricingResult } from '../../lib/pricing.js';
 import { htmlFree } from '../../lib/safeText.js';
+import { urlSchema } from '../../lib/urlSchema.js';
 import {
-  recipeGalleryPatchSchema,
   type RecipeGalleryPatchInput,
   type RecipePhotoDto,
+  recipeGalleryPatchSchema,
 } from './recipe-photos.contracts.js';
 
 export type { RecipeGalleryPatchInput, RecipePhotoDto };
@@ -24,7 +28,7 @@ export const recipeQuerySchema = z
     includeUnverified: queryBoolean,
   })
   .strict();
-export const recipeIdSchema = z.object({ id: z.string().uuid() });
+export const recipeIdSchema = z.object({ id: z.guid() });
 export type RecipeQuery = z.infer<typeof recipeQuerySchema>;
 
 export interface RecipeCostingInput {
@@ -104,8 +108,8 @@ export interface RecipeCostingDto {
 
 export const recipeIngredientSchema = z
   .object({
-    inventoryItemId: z.string().uuid().nullable().optional(),
-    generalPriceId: z.string().uuid().nullable().optional(),
+    inventoryItemId: z.guid().nullable().optional(),
+    generalPriceId: z.guid().nullable().optional(),
     extractedName: htmlFree(z.string().trim().min(1).max(160)),
     rawMaterialName: htmlFree(z.string().trim().min(1).max(160)),
     quantity: z.coerce.number().positive(),
@@ -113,7 +117,6 @@ export const recipeIngredientSchema = z
     baseUnit: z.enum(['g', 'ml', 'each']).nullable().optional(),
     baseUnitAmount: z
       .number()
-      .finite()
       .positive()
       .max(999999999999.999)
       .nullable()
@@ -124,19 +127,16 @@ export const recipeIngredientSchema = z
     'Choose one ingredient price source',
   );
 
-export const recipeSchema = z.object({
+const recipeFields = z.object({
   name: htmlFree(z.string().trim().min(1).max(160)),
   description: htmlFree(z.string().trim().max(2_000)).nullable().optional(),
-  imageUrl: z.string().trim().url().max(500).nullable().optional(),
-  categoryId: z.string().uuid().nullable().optional(),
-  prepTimeMinutes: z.coerce.number().int().min(0).max(10_000).default(0),
-  yieldQuantity: z.coerce.number().positive().max(100_000).default(1),
-  yieldUnit: htmlFree(z.string().trim().min(1).max(24)).default('portion'),
+  imageUrl: z.string().trim().check(urlSchema).max(500).nullable().optional(),
+  categoryId: z.guid().nullable().optional(),
+  prepTimeMinutes: z.coerce.number().int().min(0).max(10_000),
+  yieldQuantity: z.coerce.number().positive().max(100_000),
+  yieldUnit: htmlFree(z.string().trim().min(1).max(24)),
   targetMarginPct: z.coerce.number().min(0).max(999).nullable().optional(),
-  allergens: z
-    .array(htmlFree(z.string().trim().min(1).max(40)))
-    .max(20)
-    .default([]),
+  allergens: z.array(htmlFree(z.string().trim().min(1).max(40))).max(20),
   steps: z
     .array(
       z.object({
@@ -153,7 +153,14 @@ export const recipeSchema = z.object({
   ingredients: z.array(recipeIngredientSchema).min(1),
 });
 
-export const recipePatchSchema = recipeSchema.partial().extend({
+export const recipeSchema = recipeFields.extend({
+  prepTimeMinutes: recipeFields.shape.prepTimeMinutes.default(0),
+  yieldQuantity: recipeFields.shape.yieldQuantity.default(1),
+  yieldUnit: recipeFields.shape.yieldUnit.default('portion'),
+  allergens: recipeFields.shape.allergens.default([]),
+});
+
+export const recipePatchSchema = recipeFields.partial().extend({
   gallery: recipeGalleryPatchSchema.optional(),
 });
 
@@ -180,7 +187,7 @@ export const barcodePriceSchema = z.object({
     .trim()
     .regex(/^\d{4,64}$/),
   rawMaterialName: htmlFree(z.string().trim().min(1).max(160)),
-  quantity: z.number().finite().positive().max(999999999.999),
+  quantity: z.number().positive().max(999999999.999),
   rawSrcUnit: htmlFree(z.string().trim().min(1).max(24)),
 });
 export type BarcodePriceInput = z.infer<typeof barcodePriceSchema>;
