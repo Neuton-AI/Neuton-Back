@@ -23,6 +23,31 @@ interface ErrorResponse {
   details?: unknown;
 }
 
+function describeBodyParserStatus(status: unknown): ErrorResponse | undefined {
+  switch (status) {
+    case 413:
+      return {
+        status: 413,
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request body too large',
+      };
+    case 400:
+      return {
+        status: 400,
+        code: 'BAD_REQUEST',
+        message: 'Invalid request body',
+      };
+    case 415:
+      return {
+        status: 415,
+        code: 'UNSUPPORTED_MEDIA_TYPE',
+        message: 'Unsupported request encoding',
+      };
+    default:
+      return undefined;
+  }
+}
+
 function describeError(error: unknown): ErrorResponse {
   if (error instanceof ZodError) {
     return {
@@ -50,30 +75,19 @@ function describeError(error: unknown): ErrorResponse {
   }
   if (error instanceof HttpException && error.getStatus() < 500) {
     const status = error.getStatus();
-    if (status === 404)
+    if (status === 404) {
       return { status, code: 'NOT_FOUND', message: 'Route not found' };
+    }
+    const mapped = describeBodyParserStatus(status);
+    if (mapped) {
+      return mapped;
+    }
     return { status, code: 'REQUEST_ERROR', message: error.message };
   }
   if (error instanceof Error && 'status' in error) {
-    switch (error.status) {
-      case 413:
-        return {
-          status: 413,
-          code: 'PAYLOAD_TOO_LARGE',
-          message: 'Request body too large',
-        };
-      case 400:
-        return {
-          status: 400,
-          code: 'BAD_REQUEST',
-          message: 'Invalid request body',
-        };
-      case 415:
-        return {
-          status: 415,
-          code: 'UNSUPPORTED_MEDIA_TYPE',
-          message: 'Unsupported request encoding',
-        };
+    const mapped = describeBodyParserStatus(error.status);
+    if (mapped) {
+      return mapped;
     }
   }
   return {
