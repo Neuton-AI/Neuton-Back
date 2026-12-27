@@ -56,3 +56,21 @@ Lefthook `2.3.3` passed `lefthook validate`, `hooks:install`, and Windows stagin
 Both repositories define all seven Scrapy-parity workflow jobs in `.github/workflows/quality-gates.yml`: `quality-js`, `quality-dependency-audit`, `quality-sast`, `quality-test`, `quality-build`, `quality-workflow-lint`, and `quality-diff-integrity`. Actionlint `1.7.12` accepted all workflows in both repos (exit 0) and rejected an invalid-step fixture. Opengrep `2.2.0` passed cross-file taint fixtures and failed on invalid rule configs; Orin `0.2.0` caught synthetic suppressions and weakened compiler configs and reported 0 weakened guardrails on both branches (`3b47906` in Back and `b84ccb3` in Front). Front's `quality-test` includes `npm run check:tokens`, and Back's `quality-test` requires the Redis service port for `npm run test:postgres`.
 
 The existing CI workflows remain intact alongside `quality-gates.yml`. Remaining work in [todo.md](todo.md): strict compiler/lint/SAST cleanup (Tasks 11–13, 15–16), dependency audit remediation (Tasks 14, 17), GitHub-hosted workflow verification (Tasks 9, 18), and required-check branch protection on `main` (Task 19).
+
+## Scrapy #42 hardening increments
+
+| Repository | Commits | Verification |
+| --- | --- | --- |
+| Neuton-Back | `f443484` converts upload injection fields and pins the signed-download HTTP response. `1611617` converts the receipt controller and service fields while retaining the optional providers. | Test typecheck and build passed. The local suite passed 542 tests with 124 skips before the receipt increment. The final focused disposable-PostgreSQL run passed all 10 tests with zero skips. |
+| Neuton-Front | `d2ab411` pins Zod 4.6.7 and decodes the signed-download response. `ca30d15` verifies 204 responses for shop-team role changes, member removals, and invitation cancellation. | Build, design tokens, and all 903 tests passed. Two UI timing tests failed with default Vitest concurrency and passed in both focused and full runs with `--maxWorkers=2`. |
+
+Both repositories passed the staged Biome and ESLint hooks for these increments and `npm run verify:diff -- origin/main`. Strict Orin still exits 1 on both full branch diffs for the Lefthook 2.3.3 install script.
+
+| Remaining local gate | Neuton-Back | Neuton-Front |
+| --- | --- | --- |
+| Strict compiler | 90 errors, down from 98. There are 82 non-erasable syntax diagnostics and 8 missing return-path diagnostics. | 163 errors. These include 124 possibly undefined values, 22 assignment or argument type errors, and 8 non-erasable syntax diagnostics. |
+| Audit at high threshold | 5 high and 1 critical | 4 high and 4 critical |
+
+The Back Zod 4 trial built after adapting the shared string refinement types. Fourteen focused tests failed in the order and HTML-validation suites when Zod 4's UUID validator rejected IDs that Zod 3 accepted. A direct comparison confirmed that `z.guid()` still accepts those IDs. Zod 4 also omits the old `received` field and changes the message for a wrong-typed string. Back retains Zod 3 while Task 23 works through accepted inputs and the exact public error details now covered by the signed-download test.
+
+Front's response helpers use the existing transport for cookie and request scoping, cancellation, and recovery. The JSON helper requires a present response body. The no-content helper relies on the transport's existing behavior of returning `undefined` for 204. Three explicitly typed no-content callers remain in shop deletion, invitation read, and invitation decline. The remaining generic JSON callers can be enumerated with `rg -n 'apiFetch<' src --glob '*.ts' --glob '!*.test.ts'`.
