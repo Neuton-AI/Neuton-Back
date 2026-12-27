@@ -22,9 +22,11 @@ type MutationOperation<T> = (
 ) => Promise<T>;
 @Injectable()
 export class SyncService {
-  constructor(
-    @Inject(SyncPersistence) private readonly persistence: SyncPersistence,
-  ) {}
+  private readonly persistence: SyncPersistence;
+
+  constructor(@Inject(SyncPersistence) persistence: SyncPersistence) {
+    this.persistence = persistence;
+  }
   changes(actor: ActorContext, request: ChangesRequest) {
     return this.persistence.changes(actor.shop.id, actor.user.id, request);
   }
