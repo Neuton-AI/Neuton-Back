@@ -712,7 +712,7 @@ Clear the four dependency paths responsible for the five high and critical npm a
 **Acceptance criteria**
 
 - [x] From a clean install of the final dependency revision, `npm audit --audit-level=high` passes. Record any remaining moderate entries and the installed versions for all four dependency paths.
-- [ ] Build, test typecheck and migration validation pass. Run the complete test suite against disposable PostgreSQL with isolated loopback Redis and capture test counts, skips, and any failures. (PostgreSQL suite completed; 4 Redis-backed cases skipped locally because Docker/Redis was unavailable and remain to be exercised with loopback Redis or CI `quality-test`.)
+- [x] Build, test typecheck and migration validation pass. Run the complete test suite against disposable PostgreSQL with isolated loopback Redis and capture test counts, skips, and any failures.
 - [x] Run `npm run verify:diff -- a0c7187` and strict Orin on the same dependency diff. If the known worker-settlement assertion recurs, record the result and its pre-upgrade reproduction separately from any new failures. Identify which Redis cases ran so a skipped service check cannot count as a pass.
 
 **Verification sequence** Run `npm ci`, `npm audit --audit-level=high`, `npm run typecheck:test`, `npm run build`, `npm run db:validate`, and `npm run test:postgres` with `NEUTON_TEST_REDIS_URL` set to the isolated loopback service. The PostgreSQL runner already includes the standard tests. Run the two diff checks and record the final revision, command outcomes and exceptions in `rollout-evidence.md`.
