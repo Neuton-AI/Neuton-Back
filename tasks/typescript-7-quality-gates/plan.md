@@ -107,6 +107,21 @@ Back and Front can proceed independently after their respective baseline. Coordi
 - **Finish Front static checks and audit.** [45. Clear remaining Front test diagnostics](todo.md#task-45-clear-remaining-front-test-diagnostics) · [46. Clear Front dependency advisories](todo.md#task-46-clear-front-dependency-advisories) · [47. Prune Front unused exports](todo.md#task-47-prune-front-unused-exports)
 - **Hosted verification and enforcement.** [48. Verify both PR matrices](todo.md#task-48-verify-both-pr-matrices) · [49. Require validated merge checks](todo.md#task-49-require-validated-merge-checks)
 
+### Back dependency upgrade and final sanity run
+
+This extends [Task 43](todo.md#task-43-clear-back-dependency-advisories) on `feat/FB/n316-typescript-7-quality-gates`. It covers the five high and critical audit entries across four dependency paths. The initial baseline was `a0c7187`. The interrupted update already resolved `cross-spawn` 7.1.2 and `ws` 8.23.4 in the working lockfile. That diff is uncommitted and its focused checks still need confirmation.
+
+| Order | Upgrade | Compatibility checks |
+| --- | --- | --- |
+| 43a | Verify the lockfile refresh for `cross-spawn` 7.1.2 and `ws` 8.23.4. Both fit the installed parent ranges. | Windows Argon2 install, password hashing, ESLint and Gemini boundary tests. |
+| 43b | Align Nest `common`, `core`, `platform-express` and `testing` on 12.7.6. The adapter brings Multer 2.5.0. | Nest startup, HTTP contracts and presigned uploads. |
+| 43c | Move `drizzle-orm` to 0.45.4. Retain the current Drizzle Kit version if migration validation and execution pass. | Build, test typecheck, migration validation and PostgreSQL-backed persistence. |
+| 43d | Run the combined sanity check from a clean install at the final dependency revision. | Record audit, build, migrations, unit and service-backed results, with each skip and failure accounted for. |
+
+Apply the dependency updates sequentially because they share the lockfile. Run focused checks before moving to the next update. Run the broad sanity check once after the updates converge. Use an isolated checkout for `npm ci` if Windows processes still hold the working checkout’s native modules open. Use disposable PostgreSQL and loopback Redis for integration tests, following the existing quality workflow. Docker was unavailable during the initial local probe. Verify Redis availability before counting queue tests as exercised.
+
+Completion requires zero high or critical audit entries, successful install/build/migration validation, and no new failures in the combined run. Report the existing worker-settlement assertion separately if it reproduces at the unchanged baseline. The moderate advisories, strict TypeScript backlog and worker behavior investigation remain tracked independently.
+
 ### Risks and proof points
 
 | Risk | Evidence required |

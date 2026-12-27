@@ -76,3 +76,19 @@ Back pins Zod 4.6.7. GUID validation retains the existing UUID-shaped IDs, and t
 The build and test typecheck passed. The standard suite passed 545 tests with 124 skips. The disposable PostgreSQL suite exposed a password regression, which passed after restoring UTF-16 limits, and a worker settlement assertion that also fails on pre-upgrade commit `feaa380` with Zod 3. Four Redis tests and one HEIC fixture test were skipped in the PostgreSQL suite. The final focused checks passed, including startup validation, signed downloads, and URL parsing that retains the supplied text.
 
 Front's response helpers use the existing transport for cookie and request scoping, cancellation, and recovery. The JSON helper requires a present response body. The no-content helper relies on the transport's existing behavior of returning `undefined` for 204. Three explicitly typed no-content callers remain in shop deletion, invitation read, and invitation decline. The remaining generic JSON callers can be enumerated with `rg -n 'apiFetch<' src --glob '*.ts' --glob '!*.test.ts'`.
+
+## Back dependency audit remediation (Task 43)
+
+Completed on `feat/FB/n316-typescript-7-quality-gates` across commits `e54a31b`, `ea9280e`, and `8c77628` (base `a0c7187`):
+
+| Dependency path | Final version | Notes |
+| --- | --- | --- |
+| `cross-spawn` (via `eslint@10.14.0`, `argon2@0.44.0` → `cross-env@10.1.0`) | `7.1.2` | Cleared critical Windows command/argument injection advisories; parent versions unchanged. |
+| `ws` (via `@google/genai@1.52.0`) | `8.23.4` | Cleared high WebSocket memory-exhaustion advisory; parent version unchanged. |
+| `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express`, `@nestjs/testing` → `multer` | `12.7.6` → `multer@2.5.0` | Cleared Nest adapter and Multer high advisories. Updated `src/http/exception-filter.ts` to map Nest 12.7.6 `HttpException` body-parser 413/415/400 statuses to `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE`, and `BAD_REQUEST`. |
+| `drizzle-orm` (with `drizzle-kit@0.31.11`) | `0.45.4` | Cleared high SQL identifier escaping advisory. Production error handling already unwraps `.cause` via `getDatabaseErrorCode`. Updated `scripts/processing-commit.test.ts` and `scripts/recipe-conversion.integration.test.ts` to check `getDatabaseErrorCode(error) === '22003'` for Drizzle 0.45 `DrizzleQueryError`. |
+
+- **Clean install & audit:** Isolated `npm ci` (Windows working checkout held `@msgpackr-extract` `.node` lock) and `npm audit --audit-level=high` exited `0` with **0 critical, 0 high, and 15 moderate** vulnerabilities (`cron-parser`/`semver` via `bullmq`, `esbuild` via `drizzle-kit`, and `minimatch` via `eslint`/`typescript-eslint`).
+- **Build, typecheck, migrations & diff gates:** `npm run typecheck:test`, `npm run build`, `npm run db:validate` (4 migrations), `npm run verify:diff -- a0c7187`, and strict Orin (`orin v0.2.0 --strict --no-color --base a0c7187`: `No loosened guardrails`) all passed.
+- **Disposable PostgreSQL suite (`npm run test:postgres`):** Ran 670 tests: 661 passed in the full run; 2 Drizzle `DrizzleQueryError` rollback assertions were fixed in `8c77628` and passed 9/9 on `test:postgres`; `scripts/nest-catalog.integration.test.ts` hit the known Windows full-suite 30s timeout and passed 1/1 standalone in 9.9s; 1 pre-existing baseline failure (`scripts/billing-worker-settlement.integration.test.ts`, previously reproduced on `feaa380` with Zod 3) recurred unchanged.
+- **Skipped tests (5):** Docker Desktop was not running and no local loopback Redis was available (`NEUTON_TEST_REDIS_URL` unset), so the 4 Redis-backed tests skipped (`scripts/bullmq-order-retire.integration.test.ts` / BullMQ worker drain, BullMQ receipt reservation retry, and both sign-in rate-limit Redis tests) alongside 1 optional `RECIPE_PHOTO_IPHONE_HEIC` fixture test. The Redis-backed cases remain to be exercised once loopback Redis or CI `quality-test` runs.

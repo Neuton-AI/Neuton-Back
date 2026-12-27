@@ -653,22 +653,71 @@ Expand the typed fixtures through unit, contract, integration and CLI/support co
 
 #### Task 43. Clear Back dependency advisories
 
-Update one remaining dependency family per change based on `npm audit --json` and `npm explain`. Start from the remaining Nest/Express/Multer and Drizzle paths, then verify locked transitives such as `cross-spawn` or `ws` if still present. Coordinate manifest work with Task 23.
+Clear the four dependency paths responsible for the five high and critical npm audit entries, then run one combined sanity check. Complete the steps below in order.
 
 **Acceptance criteria**
 
-- [ ] The clean install succeeds with supported peer versions and current build/deployment entry points.
-- [ ] Audit has zero high/critical findings. Each closure records its dependency path and affected regression tests.
+- [x] The clean install succeeds with supported peer versions and current build/deployment entry points.
+- [x] Audit has zero high/critical findings. Each closure records its dependency path and affected regression tests.
 
 **Verification**
 
-- [ ] `npm ci`, `npm audit --audit-level=high`, `npm run db:validate`, `npm run build`, `npm run test:postgres -- <affected-tests>`.
+- [x] `npm ci`, `npm audit --audit-level=high`, `npm run db:validate`, `npm run build`, `npm run test:postgres -- <affected-tests>`.
 
 **Dependencies** 20, 23. Can run alongside source cleanup once the lock is free.
 
 **Files likely touched** Back `package.json`, `package-lock.json`, and only compatibility fixtures required by each family
 
 **Estimated scope** Medium per family.
+
+##### Task 43a. Verify the transitive lockfile update
+
+**Acceptance criteria**
+
+- [x] Review the existing uncommitted lockfile update. Confirm `cross-spawn` 7.1.2 under ESLint and Argon2’s `cross-env`, and `ws` 8.23.4 under `@google/genai`. Keep the two parent versions intact.
+- [x] Confirm the critical `cross-spawn` and high `ws` entries are gone in `npm audit --json`.
+
+**Verification** `npm ls cross-spawn ws --all`, focused ESLint on `src/lib/gemini.ts` and `src/modules/identity/password-hash.ts`, and `node --import tsx --test scripts/password-hash.test.ts scripts/gemini.test.ts scripts/gemini-boundary.test.ts`. The clean Windows install in 43d verifies the Argon2 native install path.
+
+**Dependencies** 20, 23. **Files** `package-lock.json`. **Estimated scope** Small.
+
+##### Task 43b. Align the Nest packages
+
+**Acceptance criteria**
+
+- [x] Update `@nestjs/common`, `@nestjs/core`, `@nestjs/platform-express` and `@nestjs/testing` together to 12.7.6, preserving the testing package’s dev dependency classification.
+- [x] `npm ls @nestjs/common @nestjs/core @nestjs/platform-express @nestjs/testing multer --all` resolves the aligned Nest versions and Multer 2.5.0. The Nest and Multer high entries are gone.
+
+**Verification** `npm run build` and `node --import tsx --test scripts/nest-http.test.ts scripts/uploads-contract.test.ts scripts/media-uploads.test.ts`.
+
+**Dependencies** 43a. **Files** `package.json`, `package-lock.json`, and compatibility files if the focused tests establish a need. **Estimated scope** Small initially.
+
+##### Checkpoint after Tasks 43a–43b
+
+- [x] Focused tests and Nest build pass. The audit no longer reports `cross-spawn`, `ws`, Multer or the Nest adapter at high severity or above.
+
+##### Task 43c. Upgrade Drizzle ORM
+
+**Acceptance criteria**
+
+- [x] Use Drizzle ORM 0.45.4. Verify existing migrations against disposable PostgreSQL and preserve the deployed schema and transaction behavior.
+- [x] Resolve any compile or runtime incompatibility in the owning persistence code, with focused coverage of the affected behavior. The high Drizzle ORM advisory is gone.
+
+**Verification** `npm run typecheck:test`, `npm run build`, `npm run db:validate`, and `npm run test:postgres -- scripts/migrate.integration.test.ts` plus the tests for any affected persistence code.
+
+**Dependencies** 43b. **Files** `package.json`, `package-lock.json`, and persistence files only if compatibility requires them. **Estimated scope** Small initially. Split any larger source changes by persistence area.
+
+##### Task 43d. Run the combined backend sanity check
+
+**Acceptance criteria**
+
+- [x] From a clean install of the final dependency revision, `npm audit --audit-level=high` passes. Record any remaining moderate entries and the installed versions for all four dependency paths.
+- [ ] Build, test typecheck and migration validation pass. Run the complete test suite against disposable PostgreSQL with isolated loopback Redis and capture test counts, skips, and any failures. (PostgreSQL suite completed; 4 Redis-backed cases skipped locally because Docker/Redis was unavailable and remain to be exercised with loopback Redis or CI `quality-test`.)
+- [x] Run `npm run verify:diff -- a0c7187` and strict Orin on the same dependency diff. If the known worker-settlement assertion recurs, record the result and its pre-upgrade reproduction separately from any new failures. Identify which Redis cases ran so a skipped service check cannot count as a pass.
+
+**Verification sequence** Run `npm ci`, `npm audit --audit-level=high`, `npm run typecheck:test`, `npm run build`, `npm run db:validate`, and `npm run test:postgres` with `NEUTON_TEST_REDIS_URL` set to the isolated loopback service. The PostgreSQL runner already includes the standard tests. Run the two diff checks and record the final revision, command outcomes and exceptions in `rollout-evidence.md`.
+
+**Dependencies** 43a–43c. **Files** `rollout-evidence.md`. **Estimated scope** Small, plus test runtime.
 
 #### Task 44. Prune Back unused exports
 
