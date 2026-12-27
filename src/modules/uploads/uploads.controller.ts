@@ -6,17 +6,19 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { ShopGuard } from '../identity/shop.guard.js';
-import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { UploadsService } from './uploads.service.js';
+import { CurrentActor } from '../identity/current-actor.js';
+import { ShopGuard } from '../identity/shop.guard.js';
 import { downloadSchema } from './contracts.js';
+import { UploadsService } from './uploads.service.js';
 @Controller('api/v1/uploads')
 @UseGuards(ShopGuard)
 export class UploadsController {
-  constructor(
-    @Inject(UploadsService) private readonly uploads: UploadsService,
-  ) {}
+  private readonly uploads: UploadsService;
+
+  constructor(@Inject(UploadsService) uploads: UploadsService) {
+    this.uploads = uploads;
+  }
   @Post('presign') presign(
     @CurrentActor() actor: ActorContext,
     @Body() body: unknown,
