@@ -21,10 +21,11 @@ import { RecipePhotosService } from './recipe-photos.service.js';
 @Controller('api/v1')
 @UseGuards(ShopGuard)
 export class RecipePhotosController {
-  constructor(
-    @Inject(RecipePhotosService)
-    private readonly photos: RecipePhotosService,
-  ) {}
+  private readonly photos: RecipePhotosService;
+
+  constructor(@Inject(RecipePhotosService) photos: RecipePhotosService) {
+    this.photos = photos;
+  }
 
   @Post('recipes/:id/photos/presign')
   @HttpCode(200)

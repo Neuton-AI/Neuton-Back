@@ -1,35 +1,56 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { ActorContext } from '../identity/contracts.js';
-import { requireShopPermission } from '../identity/authorization.js';
-import { DomainAudit } from '../../lib/domainAudit.js';
-import { RecipePersistence } from './recipe.persistence.js';
-import type { DatabaseTransaction } from '../../db/types.js';
-import type { CommitEffect } from '../sync/sync.service.js';
-import { convertEditedIngredients } from '../../lib/recipeEdits.js';
-import { costRecipe } from './recipe.costing.js';
-import { prepareManualProduct, type manualProductSchema } from '../../lib/manualProduct.js';
-import { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
-import { searchProductForCountry } from '../../lib/supermarket/product-search.js';
 import type { z } from 'zod';
-import type { BarcodePriceInput, BarcodePriceDto, CreateRecipeInput, RecipePatchInput, VerifyRecipeInput,
-  RecipeQuery, CostedRecipeDto, RecipeDetailDto, RecipeDto } from './contracts.js';
+import type { DatabaseTransaction } from '../../db/types.js';
+import { DomainAudit } from '../../lib/domainAudit.js';
+import {
+  type manualProductSchema,
+  prepareManualProduct,
+} from '../../lib/manualProduct.js';
+import { prepareBarcodePrice } from '../../lib/recipeBarcodePrice.js';
+import { convertEditedIngredients } from '../../lib/recipeEdits.js';
+import { searchProductForCountry } from '../../lib/supermarket/product-search.js';
+import { requireShopPermission } from '../identity/authorization.js';
+import type { ActorContext } from '../identity/contracts.js';
+import type { CommitEffect } from '../sync/sync.service.js';
+import type {
+  BarcodePriceDto,
+  BarcodePriceInput,
+  CostedRecipeDto,
+  CreateRecipeInput,
+  RecipeDetailDto,
+  RecipeDto,
+  RecipePatchInput,
+  RecipeQuery,
+  VerifyRecipeInput,
+} from './contracts.js';
+import { costRecipe } from './recipe.costing.js';
+import { RecipePersistence } from './recipe.persistence.js';
 export const RECIPE_COMMIT_EFFECTS = Symbol('RECIPE_COMMIT_EFFECTS');
 export const RECIPE_SEARCH = Symbol('RECIPE_SEARCH');
 @Injectable()
 export class RecipeService {
+  private readonly persistence: RecipePersistence;
+  private readonly audit: DomainAudit;
+  private readonly afterCommit: CommitEffect | undefined;
+  private readonly searchForCountry: typeof searchProductForCountry;
 
   constructor(
     @Inject(RecipePersistence)
-    private readonly persistence: RecipePersistence,
+    persistence: RecipePersistence,
     @Inject(DomainAudit)
-    private readonly audit: DomainAudit = new DomainAudit(),
+    audit: DomainAudit = new DomainAudit(),
     @Optional()
     @Inject(RECIPE_COMMIT_EFFECTS)
-    private readonly afterCommit?: CommitEffect,
+    afterCommit?: CommitEffect,
     @Optional()
     @Inject(RECIPE_SEARCH)
-    private readonly searchForCountry: typeof searchProductForCountry = searchProductForCountry,
-  ) {}
+    searchForCountry: typeof searchProductForCountry = searchProductForCountry,
+  ) {
+    this.persistence = persistence;
+    this.audit = audit;
+    this.afterCommit = afterCommit;
+    this.searchForCountry = searchForCountry;
+  }
 
   inTransaction(
     transaction: DatabaseTransaction,
@@ -48,10 +69,7 @@ export class RecipeService {
     else await effect();
   }
 
-  async archiveRecipe(
-    actor: ActorContext,
-    id: string,
-  ): Promise<{ ok: true }> {
+  async archiveRecipe(actor: ActorContext, id: string): Promise<{ ok: true }> {
     requireShopPermission(actor, 'recipes.archive');
     const archived = await this.persistence.archiveRecipe(actor.shop.id, id);
     if (!archived) return { ok: true };
@@ -78,14 +96,23 @@ export class RecipeService {
   ) {
     requireShopPermission(actor, 'recipes.edit');
     await this.persistence.assertRecipe(actor.shop.id, id);
+    const [usage] = convertEditedIngredients([
+      {
+        extractedName: input.name,
+        rawMaterialName: input.rawMaterialName,
+        quantity: input.quantity,
+        rawSrcUnit: input.rawSrcUnit,
+      },
+    ]);
+    if (!usage) {
+      throw new Error('Ingredient conversion returned no entry');
+    }
     return {
       product: await this.persistence.manualProduct(
         actor.shop.id,
         prepareManualProduct(input),
       ),
-      usage: convertEditedIngredients([
-        { extractedName: input.name, rawMaterialName: input.rawMaterialName, quantity: input.quantity, rawSrcUnit: input.rawSrcUnit },
-      ])[0]!,
+      usage,
     };
   }
   async barcodePrice(
@@ -96,7 +123,10 @@ export class RecipeService {
     requireShopPermission(actor, 'recipes.edit');
     await this.persistence.assertRecipe(actor.shop.id, id);
     const countryCode = actor.shop.countryCode;
-    const { price, quantity } = await prepareBarcodePrice(input, this.searchForCountry(countryCode));
+    const { price, quantity } = await prepareBarcodePrice(
+      input,
+      this.searchForCountry(countryCode),
+    );
     const priceId = await this.persistence.barcodePrice(countryCode, price);
     return {
       price: {
@@ -215,7 +245,8 @@ export class RecipeService {
     return {
       recipes: await Promise.all(
         rows.map(async (recipe) => {
-          const { orderPricing, orderPricingError, ...costing } = await this.costing(actor, recipe);
+          const { orderPricing, orderPricingError, ...costing } =
+            await this.costing(actor, recipe);
           return { ...recipe, costing, orderPricing, orderPricingError };
         }),
       ),
@@ -228,8 +259,13 @@ export class RecipeService {
   ): Promise<{ recipe: RecipeDetailDto }> {
     requireShopPermission(actor, 'recipes.view');
     const recipe = await this.persistence.recipe(actor.shop.id, id);
-    const { orderPricing, orderPricingError, ...costing } = await this.costing(actor, recipe);
+    const { orderPricing, orderPricingError, ...costing } = await this.costing(
+      actor,
+      recipe,
+    );
     const sources = await this.persistence.recipeSources(actor.shop.id, id);
-    return { recipe: { ...recipe, costing, orderPricing, orderPricingError, sources } };
+    return {
+      recipe: { ...recipe, costing, orderPricing, orderPricingError, sources },
+    };
   }
 }

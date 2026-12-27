@@ -34,10 +34,16 @@ import { RecipeService } from './recipe.service.js';
 @Controller('api/v1')
 @UseGuards(ShopGuard)
 export class RecipeController {
+  private readonly recipeService: RecipeService;
+  private readonly sync: SyncService;
+
   constructor(
-    @Inject(RecipeService) private readonly recipeService: RecipeService,
-    @Inject(SyncService) private readonly sync: SyncService,
-  ) {}
+    @Inject(RecipeService) recipeService: RecipeService,
+    @Inject(SyncService) sync: SyncService,
+  ) {
+    this.recipeService = recipeService;
+    this.sync = sync;
+  }
 
   @Post('recipes/:id/archive')
   @HttpCode(200)
