@@ -1,5 +1,9 @@
 import { sql } from 'drizzle-orm';
-import { generalPrices, inventoryItems, recipeIngredients } from '../db/schema/index.js';
+import {
+  generalPrices,
+  inventoryItems,
+  recipeIngredients,
+} from '../db/schema/index.js';
 
 export const recipeIngredientUnitCost = sql<string | null>`case
   when ${recipeIngredients.baseUnitAmount} > 0

@@ -17,24 +17,31 @@ export async function resolveRecipeInventoryLinks(
   ingredients: readonly IngredientNames[],
 ): Promise<(string | null)[]> {
   if (ingredients.length === 0) return [];
-  const candidates = await db.select({
-    id: inventoryItems.id,
-    name: inventoryItems.name,
-    rawMaterialName: inventoryItems.rawMaterialName,
-  }).from(inventoryItems).where(eq(inventoryItems.shopId, shopId));
+  const candidates = await db
+    .select({
+      id: inventoryItems.id,
+      name: inventoryItems.name,
+      rawMaterialName: inventoryItems.rawMaterialName,
+    })
+    .from(inventoryItems)
+    .where(eq(inventoryItems.shopId, shopId));
   const materials = new Map<string, string>();
   const names = new Map<string, string>();
   for (const candidate of candidates) {
     for (const [lookupIdx, value] of [
-      [materials, candidate.rawMaterialName], [names, candidate.name],
+      [materials, candidate.rawMaterialName],
+      [names, candidate.name],
     ] as const) {
       const key = normalizeName(value);
       const previous = lookupIdx.get(key);
-      if (key && (!previous || candidate.id < previous)) lookupIdx.set(key, candidate.id);
+      if (key && (!previous || candidate.id < previous))
+        lookupIdx.set(key, candidate.id);
     }
   }
-  return ingredients.map((ingredient) =>
-    materials.get(normalizeName(ingredient.rawMaterialName)) ??
-    names.get(normalizeName(ingredient.extractedName)) ?? null,
+  return ingredients.map(
+    (ingredient) =>
+      materials.get(normalizeName(ingredient.rawMaterialName)) ??
+      names.get(normalizeName(ingredient.extractedName)) ??
+      null,
   );
 }

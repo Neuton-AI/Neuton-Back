@@ -8,7 +8,7 @@ export const sql = postgres(env.DATABASE_URL, {
   idle_timeout: 20,
   connect_timeout: 15,
   prepare: false,
-  onnotice: () => {},
+  onnotice: () => undefined,
 });
 
 export const db = drizzle(sql, { schema });

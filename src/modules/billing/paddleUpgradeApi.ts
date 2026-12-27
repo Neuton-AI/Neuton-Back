@@ -145,7 +145,7 @@ export function createPaddleUpgradeApi(
         .object({ data: preview })
         .parse(
           await request(
-            path(scope.subscriptionId) + '/preview',
+            `${path(scope.subscriptionId)}/preview`,
             'PATCH',
             payload,
           ),

@@ -3,7 +3,12 @@ export class AppError extends Error {
   readonly code: string;
   readonly details?: unknown;
 
-  constructor(statusCode: number, code: string, message: string, details?: unknown) {
+  constructor(
+    statusCode: number,
+    code: string,
+    message: string,
+    details?: unknown,
+  ) {
     super(message);
     this.name = 'AppError';
     this.statusCode = statusCode;
@@ -18,12 +23,15 @@ export const badRequest = (message: string, details?: unknown) =>
 export const unauthorized = (message = 'Authentication required') =>
   new AppError(401, 'UNAUTHORIZED', message);
 
-export const forbidden = (message = 'You do not have access to this resource') =>
-  new AppError(403, 'FORBIDDEN', message);
+export const forbidden = (
+  message = 'You do not have access to this resource',
+) => new AppError(403, 'FORBIDDEN', message);
 
 export const notFound = (message = 'Resource not found') =>
   new AppError(404, 'NOT_FOUND', message);
 
-export const conflict = (message: string) => new AppError(409, 'CONFLICT', message);
+export const conflict = (message: string) =>
+  new AppError(409, 'CONFLICT', message);
 
-export const tooLarge = (message: string) => new AppError(413, 'PAYLOAD_TOO_LARGE', message);
+export const tooLarge = (message: string) =>
+  new AppError(413, 'PAYLOAD_TOO_LARGE', message);

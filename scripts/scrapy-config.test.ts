@@ -4,11 +4,20 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 
 function loadConfig(overrides: NodeJS.ProcessEnv) {
-  return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval',
-    'import "./src/env.ts";'], {
-    env: { ...process.env, ...overrides },
-    encoding: 'utf8',
-  });
+  return spawnSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '--eval',
+      'import "./src/env.ts";',
+    ],
+    {
+      env: { ...process.env, ...overrides },
+      encoding: 'utf8',
+    },
+  );
 }
 
 test('Scrapy config starts without a deployment country', () => {

@@ -1,7 +1,8 @@
 import { and, eq, ilike, ne, sql } from 'drizzle-orm';
+import type { Database } from '../db/client.js';
 import { recipes } from '../db/schema/index.js';
 
-export type RecipeNamingDb = any;
+type RecipeNamingDb = Pick<Database, 'select'>;
 
 function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
@@ -22,15 +23,29 @@ export async function resolveUniqueRecipeName(
   const counted = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(recipes)
-    .where(and(eq(recipes.shopId, shopId), ilike(recipes.name, `${prefix}%`), ...selfFilter));
+    .where(
+      and(
+        eq(recipes.shopId, shopId),
+        ilike(recipes.name, `${prefix}%`),
+        ...selfFilter,
+      ),
+    );
   const existing = counted[0]?.count ?? 0;
   if (existing === 0) return name;
 
   const siblings = await db
     .select({ name: recipes.name })
     .from(recipes)
-    .where(and(eq(recipes.shopId, shopId), ilike(recipes.name, `${prefix} (%`), ...selfFilter));
-  const taken = new Set<string>(siblings.map((row: { name: string }) => row.name));
+    .where(
+      and(
+        eq(recipes.shopId, shopId),
+        ilike(recipes.name, `${prefix} (%`),
+        ...selfFilter,
+      ),
+    );
+  const taken = new Set<string>(
+    siblings.map((row: { name: string }) => row.name),
+  );
 
   let ordinal = existing + 1;
   while (taken.has(`${name} (${ordinal})`)) ordinal += 1;

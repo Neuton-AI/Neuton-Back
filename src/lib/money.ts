@@ -1,4 +1,3 @@
-
 export function toNumber(value: string | number | null | undefined): number {
   if (value === null || value === undefined) return 0;
   const parsed = typeof value === 'number' ? value : Number.parseFloat(value);
@@ -22,6 +21,8 @@ export function quantity(value: number): string {
   return round(value, 3).toFixed(3);
 }
 
-export function marginPercent(value: string | number | null | undefined): number {
+export function marginPercent(
+  value: string | number | null | undefined,
+): number {
   return round(toNumber(value), 2);
 }

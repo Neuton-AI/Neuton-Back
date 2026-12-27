@@ -10,7 +10,9 @@ process.env.PADDLE_SANDBOX_TEAM_PRICE_ID = sandboxTeam;
 process.env.PADDLE_LIVE_SOLO_PRICE_ID = liveSolo;
 process.env.PADDLE_LIVE_TEAM_PRICE_ID = '';
 
-const { paddlePriceForPlan, planForPaddlePrice } = await import('../src/modules/billing/paddlePrices.js');
+const { paddlePriceForPlan, planForPaddlePrice } = await import(
+  '../src/modules/billing/paddlePrices.js'
+);
 
 test('resolves configured paid prices only in their own Paddle environment', () => {
   assert.equal(paddlePriceForPlan('sandbox', 'solo'), sandboxSolo);
@@ -23,6 +25,9 @@ test('resolves configured paid prices only in their own Paddle environment', () 
   assert.equal(planForPaddlePrice('live', liveSolo), 'solo');
   assert.equal(planForPaddlePrice('sandbox', liveSolo), undefined);
   assert.equal(planForPaddlePrice('live', sandboxTeam), undefined);
-  assert.equal(planForPaddlePrice('live', 'pri_00000000000000000000000004'), undefined);
+  assert.equal(
+    planForPaddlePrice('live', 'pri_00000000000000000000000004'),
+    undefined,
+  );
   assert.equal(planForPaddlePrice('live', undefined), undefined);
 });

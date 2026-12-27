@@ -1,9 +1,13 @@
-import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import postgres from 'postgres';
 import { env, recipeConversionDiscrepancyPctSchema } from '../src/env.js';
+import { requireTestValue } from './support/requireTestValue.js';
+import {
+  skipWithoutDisposableDatabase,
+  testDatabaseUrl,
+} from './support/testEnv.js';
 
 const FORBIDDEN_SHARED_COLUMNS = [
   'shop_id',
@@ -19,7 +23,12 @@ const FORBIDDEN_SHARED_COLUMNS = [
 ];
 
 function isPgError(error: unknown, code: string): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === code
+  );
 }
 
 test('RECIPE_CONVERSION_DISCREPANCY_PCT defaults to 15 and validates positive finite percentages', () => {
@@ -33,14 +42,18 @@ test('RECIPE_CONVERSION_DISCREPANCY_PCT defaults to 15 and validates positive fi
 
   for (const invalid of ['0', '-5', 'NaN', 'Infinity', '-Infinity', 'abc']) {
     const result = recipeConversionDiscrepancyPctSchema.safeParse(invalid);
-    assert.equal(result.success, false, `Expected ${invalid} to fail validation`);
+    assert.equal(
+      result.success,
+      false,
+      `Expected ${invalid} to fail validation`,
+    );
   }
 });
 
 test('ingredient_conversions enforces constraints, active-key uniqueness, and soft-invalidation', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
-  const connection = postgres(testDatabaseUrl!, { max: 1 });
+  const connection = postgres(requireTestValue(testDatabaseUrl), { max: 1 });
   const key = {
     countryCode: 'IL',
     canonicalIngredient: `all_purpose_flour_${randomUUID()}`,
@@ -52,13 +65,15 @@ test('ingredient_conversions enforces constraints, active-key uniqueness, and so
 
   try {
     await connection.begin(async (tx) => {
-      const [first] = await tx<{
-        id: string;
-        status: string;
-        confirmation_count: number;
-        discrepancy_count: number;
-        updated_at: Date;
-      }[]>`
+      const [first] = await tx<
+        {
+          id: string;
+          status: string;
+          confirmation_count: number;
+          discrepancy_count: number;
+          updated_at: Date;
+        }[]
+      >`
         INSERT INTO ingredient_conversions (
           country_code, canonical_ingredient, preparation, from_unit, to_unit,
           measurement_convention, factor, source, model_version
@@ -76,8 +91,9 @@ test('ingredient_conversions enforces constraints, active-key uniqueness, and so
 
       // Duplicate active row for the exact same key must fail with unique violation (23505).
       await assert.rejects(
-        () => tx.savepoint(async (sp) => {
-          await sp`
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source
@@ -87,7 +103,7 @@ test('ingredient_conversions enforces constraints, active-key uniqueness, and so
               0.550000000000, 'gemini'
             )
           `;
-        }),
+          }),
         (error: unknown) => isPgError(error, '23505'),
       );
 
@@ -152,74 +168,84 @@ test('ingredient_conversions enforces constraints, active-key uniqueness, and so
 
       // Invalid country_code, non-positive/NaN factor, negative counters, invalid status, and same-unit rows fail CHECK constraints (23514).
       const invalidInserts = [
-        () => tx.savepoint(async (sp) => {
-          await sp`
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source
             ) VALUES ('il', 'flour', 'standard', 'ml', 'g', 'us_customary_ml', 0.5, 'gemini')
           `;
-        }),
-        () => tx.savepoint(async (sp) => {
-          await sp`
+          }),
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source
             ) VALUES ('IL', 'flour', 'standard', 'ml', 'g', 'us_customary_ml', 0, 'gemini')
           `;
-        }),
-        () => tx.savepoint(async (sp) => {
-          await sp`
+          }),
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source
             ) VALUES ('IL', 'flour', 'standard', 'ml', 'g', 'us_customary_ml', -0.5, 'gemini')
           `;
-        }),
-        () => tx.savepoint(async (sp) => {
-          await sp`
+          }),
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source
             ) VALUES ('IL', 'flour', 'standard', 'ml', 'g', 'us_customary_ml', 'NaN'::numeric, 'gemini')
           `;
-        }),
-        () => tx.savepoint(async (sp) => {
-          await sp`
+          }),
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source, confirmation_count
             ) VALUES ('IL', 'flour', 'standard', 'ml', 'g', 'us_customary_ml', 0.5, 'gemini', -1)
           `;
-        }),
-        () => tx.savepoint(async (sp) => {
-          await sp`
+          }),
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source, discrepancy_count
             ) VALUES ('IL', 'flour', 'standard', 'ml', 'g', 'us_customary_ml', 0.5, 'gemini', -1)
           `;
-        }),
-        () => tx.savepoint(async (sp) => {
-          await sp`
+          }),
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source, status
             ) VALUES ('IL', 'flour', 'standard', 'ml', 'g', 'us_customary_ml', 0.5, 'gemini', 'disabled')
           `;
-        }),
-        () => tx.savepoint(async (sp) => {
-          await sp`
+          }),
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO ingredient_conversions (
               country_code, canonical_ingredient, preparation, from_unit, to_unit,
               measurement_convention, factor, source
             ) VALUES ('IL', 'flour', 'standard', 'g', 'g', 'us_customary_ml', 1, 'gemini')
           `;
-        }),
+          }),
       ];
 
       for (const runInvalid of invalidInserts) {
-        await assert.rejects(runInvalid, (error: unknown) => isPgError(error, '23514'));
+        await assert.rejects(runInvalid, (error: unknown) =>
+          isPgError(error, '23514'),
+        );
       }
 
       await tx`DELETE FROM ingredient_conversions WHERE canonical_ingredient = ${key.canonicalIngredient}`;
@@ -232,7 +258,7 @@ test('ingredient_conversions enforces constraints, active-key uniqueness, and so
 test('shared conversion tables exclude shop data and RLS, while recipe_ingredients stores provenance with RLS', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
-  const connection = postgres(testDatabaseUrl!, { max: 1 });
+  const connection = postgres(requireTestValue(testDatabaseUrl), { max: 1 });
   const shopId = randomUUID();
   const recipeId = randomUUID();
   const canonicalIngredient = `all_purpose_flour_${randomUUID()}`;
@@ -246,12 +272,19 @@ test('shared conversion tables exclude shop data and RLS, while recipe_ingredien
         WHERE n.nspname = 'public'
           AND c.relname IN ('ingredient_conversions', 'ingredient_conversion_discrepancies', 'recipe_ingredients')
       `;
-      const rlsByTable = new Map(rlsRows.map((row) => [row.relname, row.relrowsecurity]));
+      const rlsByTable = new Map(
+        rlsRows.map((row) => [row.relname, row.relrowsecurity]),
+      );
       assert.equal(rlsByTable.get('ingredient_conversions'), false);
-      assert.equal(rlsByTable.get('ingredient_conversion_discrepancies'), false);
+      assert.equal(
+        rlsByTable.get('ingredient_conversion_discrepancies'),
+        false,
+      );
       assert.equal(rlsByTable.get('recipe_ingredients'), true);
 
-      const sharedColumns = await tx<{ table_name: string; column_name: string }[]>`
+      const sharedColumns = await tx<
+        { table_name: string; column_name: string }[]
+      >`
         SELECT table_name, column_name
         FROM information_schema.columns
         WHERE table_schema = 'public'
@@ -284,12 +317,14 @@ test('shared conversion tables exclude shop data and RLS, while recipe_ingredien
         ) VALUES (${shopId}, ${recipeId}, 'Salt', 'salt', 10, 'g', 'g', 10)
       `;
 
-      const [convertedLine] = await tx<{
-        conversion_factor_id: string | null;
-        conversion_source: string | null;
-        conversion_mode: string | null;
-        applied_conversion_factor: string | null;
-      }[]>`
+      const [convertedLine] = await tx<
+        {
+          conversion_factor_id: string | null;
+          conversion_source: string | null;
+          conversion_mode: string | null;
+          applied_conversion_factor: string | null;
+        }[]
+      >`
         INSERT INTO recipe_ingredients (
           shop_id, recipe_id, extracted_name, raw_material_name, quantity, raw_src_unit,
           base_unit, base_unit_amount,
@@ -309,25 +344,27 @@ test('shared conversion tables exclude shop data and RLS, while recipe_ingredien
 
       // Invalid conversion_mode or non-positive applied_conversion_factor must fail CHECK constraints.
       await assert.rejects(
-        () => tx.savepoint(async (sp) => {
-          await sp`
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO recipe_ingredients (
               shop_id, recipe_id, extracted_name, raw_material_name, quantity, raw_src_unit,
               conversion_mode
             ) VALUES (${shopId}, ${recipeId}, 'Flour', 'flour', 1, 'cup', 'manual_guess')
           `;
-        }),
+          }),
         (error: unknown) => isPgError(error, '23514'),
       );
       await assert.rejects(
-        () => tx.savepoint(async (sp) => {
-          await sp`
+        () =>
+          tx.savepoint(async (sp) => {
+            await sp`
             INSERT INTO recipe_ingredients (
               shop_id, recipe_id, extracted_name, raw_material_name, quantity, raw_src_unit,
               applied_conversion_factor
             ) VALUES (${shopId}, ${recipeId}, 'Flour', 'flour', 1, 'cup', 0)
           `;
-        }),
+          }),
         (error: unknown) => isPgError(error, '23514'),
       );
 

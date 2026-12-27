@@ -10,7 +10,11 @@ export function versionedMutationHeaders(baseVersion = 100) {
 }
 
 /** Script the sync guard for one request against an existing, current document. */
-export function queueVersionedMutation(db: FakeDb, documentId: string, baseVersion = 100) {
+export function queueVersionedMutation(
+  db: FakeDb,
+  documentId: string,
+  baseVersion = 100,
+) {
   db.push('execute', 'sql', []) // Shop advisory lock.
     .push('execute', 'sql', []) // No prior mutation to replay.
     .push('execute', 'sql', [{ id: documentId }]) // Scoped document lock.

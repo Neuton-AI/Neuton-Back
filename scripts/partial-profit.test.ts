@@ -4,9 +4,15 @@ import test from 'node:test';
 import { calculateOrderTotals } from '../src/lib/pricing.js';
 
 test('partial lines retain revenue and known cost while contributing exactly zero profit', () => {
-  const items = [{ quantity: 3, unitCost: 0.3333, unitPrice: 0.33, costComplete: false }];
+  const items = [
+    { quantity: 3, unitCost: 0.3333, unitPrice: 0.33, costComplete: false },
+  ];
   assert.deepEqual(calculateOrderTotals({ items, deliveryFee: 4 }), {
-    totalAmount: 4.99, totalCost: 1, deliveryFee: 4, netProfit: 0, profitMarginPercent: 0,
+    totalAmount: 4.99,
+    totalCost: 1,
+    deliveryFee: 4,
+    netProfit: 0,
+    profitMarginPercent: 0,
   });
 });
 

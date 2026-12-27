@@ -1,2 +1,2 @@
-export * from './scrapy-api.js';
 export * from './product-search.js';
+export * from './scrapy-api.js';

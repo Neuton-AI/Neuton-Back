@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { recordAudit, type AuditInput } from './audit.js';
 import type { ActorContext } from '../modules/identity/contracts.js';
+import { type AuditInput, recordAudit } from './audit.js';
 
 @Injectable()
 export class DomainAudit {
@@ -8,8 +8,14 @@ export class DomainAudit {
     try {
       await recordAudit(input);
     } catch {
-      actor.log.error({ event: 'catalog_audit_failed', eventType: input.eventType,
-        resourceId: input.resourceId }, 'audit write failed');
+      actor.log.error(
+        {
+          event: 'catalog_audit_failed',
+          eventType: input.eventType,
+          resourceId: input.resourceId,
+        },
+        'audit write failed',
+      );
     }
   }
 }

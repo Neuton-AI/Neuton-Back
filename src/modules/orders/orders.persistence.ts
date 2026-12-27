@@ -385,7 +385,7 @@ export class OrdersPersistence {
     for (const { itemId, baseUnit, amount } of requirements) {
       if (!itemId) continue;
       const item = stock.get(itemId);
-      if (!item || baseUnit !== item.baseUnit) continue;
+      if (!item || item.unit == null || baseUnit !== item.baseUnit) continue;
       const current = toNumber(item.currentQuantity);
       if (current <= 0) continue;
       const ratio = baseUnitsPerStockUnit(
