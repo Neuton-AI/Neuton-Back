@@ -1,10 +1,20 @@
-import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { db, type Database } from '../../db/client.js';
+import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { type Database, db } from '../../db/client.js';
+import {
+  type RecipePhoto,
+  recipePhotos,
+  recipes,
+} from '../../db/schema/index.js';
 import type { ReadDatabase, TransactionalDatabase } from '../../db/types.js';
-import { recipePhotos, recipes, type RecipePhoto } from '../../db/schema/index.js';
 import { env } from '../../env.js';
-import { AppError, badRequest, conflict, notFound, tooLarge } from '../../lib/errors.js';
+import {
+  AppError,
+  badRequest,
+  conflict,
+  notFound,
+  tooLarge,
+} from '../../lib/errors.js';
 import { normalizeRecipePhoto } from '../../lib/recipePhotoImage.js';
 import {
   buildRecipePhotoRenditionPath,
@@ -75,11 +85,15 @@ export function resolvePreviewPhotoId(
   photos: readonly Pick<RecipePhotoDto, 'id'>[],
   requestedPreviewId: string | null | undefined,
 ): string | null {
-  if (!photos.length) return null;
-  if (requestedPreviewId && photos.some((photo) => photo.id === requestedPreviewId)) {
+  const [first] = photos;
+  if (!first) return null;
+  if (
+    requestedPreviewId &&
+    photos.some((photo) => photo.id === requestedPreviewId)
+  ) {
     return requestedPreviewId;
   }
-  return photos[0]!.id;
+  return first.id;
 }
 
 export async function readCommittedRecipePhotos(
@@ -92,12 +106,18 @@ export async function readCommittedRecipePhotos(
   const rows = await database
     .select()
     .from(recipePhotos)
-    .where(and(
-      eq(recipePhotos.shopId, shopId),
-      inArray(recipePhotos.recipeId, [...recipeIds]),
-      eq(recipePhotos.status, 'committed'),
-    ))
-    .orderBy(asc(recipePhotos.recipeId), asc(recipePhotos.position), asc(recipePhotos.createdAt));
+    .where(
+      and(
+        eq(recipePhotos.shopId, shopId),
+        inArray(recipePhotos.recipeId, [...recipeIds]),
+        eq(recipePhotos.status, 'committed'),
+      ),
+    )
+    .orderBy(
+      asc(recipePhotos.recipeId),
+      asc(recipePhotos.position),
+      asc(recipePhotos.createdAt),
+    );
 
   for (const row of rows) {
     const list = byRecipe.get(row.recipeId) ?? [];
@@ -105,6 +125,43 @@ export async function readCommittedRecipePhotos(
     byRecipe.set(row.recipeId, list);
   }
   return byRecipe;
+}
+
+async function loadReadyStagedPhotos(
+  tx: TransactionalDatabase,
+  shopId: string,
+  recipeId: string,
+  newAddIds: readonly string[],
+): Promise<Map<string, RecipePhoto>> {
+  const stagedById = new Map<string, RecipePhoto>();
+  if (!newAddIds.length) {
+    return stagedById;
+  }
+  const stagedRows = await tx
+    .select()
+    .from(recipePhotos)
+    .where(
+      and(
+        eq(recipePhotos.shopId, shopId),
+        eq(recipePhotos.recipeId, recipeId),
+        inArray(recipePhotos.id, [...newAddIds]),
+      ),
+    )
+    .for('update');
+
+  for (const row of stagedRows) {
+    stagedById.set(row.id, row);
+  }
+  for (const id of newAddIds) {
+    const staged = stagedById.get(id);
+    if (!staged || staged.status !== 'ready' || !staged.storagePath) {
+      throw badRequest(
+        'One or more photos have not finished staging for this recipe.',
+        { photoId: id },
+      );
+    }
+  }
+  return stagedById;
 }
 
 export async function applyRecipeGalleryChange(
@@ -128,11 +185,13 @@ export async function applyRecipeGalleryChange(
   const committedRows = await tx
     .select()
     .from(recipePhotos)
-    .where(and(
-      eq(recipePhotos.shopId, input.shopId),
-      eq(recipePhotos.recipeId, input.recipeId),
-      eq(recipePhotos.status, 'committed'),
-    ))
+    .where(
+      and(
+        eq(recipePhotos.shopId, input.shopId),
+        eq(recipePhotos.recipeId, input.recipeId),
+        eq(recipePhotos.status, 'committed'),
+      ),
+    )
     .orderBy(asc(recipePhotos.position), asc(recipePhotos.createdAt))
     .for('update');
 
@@ -141,28 +200,12 @@ export async function applyRecipeGalleryChange(
   const keptRows = committedRows.filter((row) => !removeSet.has(row.id));
 
   const newAddIds = uniqueAddIds.filter((id) => !committedById.has(id));
-  let stagedRows: RecipePhoto[] = [];
-  if (newAddIds.length) {
-    stagedRows = await tx
-      .select()
-      .from(recipePhotos)
-      .where(and(
-        eq(recipePhotos.shopId, input.shopId),
-        eq(recipePhotos.recipeId, input.recipeId),
-        inArray(recipePhotos.id, newAddIds),
-      ))
-      .for('update');
-
-    const stagedById = new Map(stagedRows.map((row) => [row.id, row]));
-    for (const id of newAddIds) {
-      const staged = stagedById.get(id);
-      if (!staged || staged.status !== 'ready' || !staged.storagePath) {
-        throw badRequest('One or more photos have not finished staging for this recipe.', {
-          photoId: id,
-        });
-      }
-    }
-  }
+  const stagedById = await loadReadyStagedPhotos(
+    tx,
+    input.shopId,
+    input.recipeId,
+    newAddIds,
+  );
 
   const resultingCount = keptRows.length + newAddIds.length;
   if (resultingCount > uploadPolicy.maxFiles) {
@@ -184,41 +227,56 @@ export async function applyRecipeGalleryChange(
     input.gallery.previewPhotoId !== null &&
     !orderedIds.includes(input.gallery.previewPhotoId)
   ) {
-    throw badRequest('The selected preview photo must belong to the resulting gallery.');
+    throw badRequest(
+      'The selected preview photo must belong to the resulting gallery.',
+    );
   }
 
   if (removedRows.length) {
     const removedIds = removedRows.map((row) => row.id);
     await tx
       .delete(recipePhotos)
-      .where(and(
-        eq(recipePhotos.shopId, input.shopId),
-        eq(recipePhotos.recipeId, input.recipeId),
-        inArray(recipePhotos.id, removedIds),
-      ));
+      .where(
+        and(
+          eq(recipePhotos.shopId, input.shopId),
+          eq(recipePhotos.recipeId, input.recipeId),
+          inArray(recipePhotos.id, removedIds),
+        ),
+      );
     await scheduleObjectDeletions(tx, {
       shopId: input.shopId,
       traceId: input.traceId,
-      paths: removedRows.flatMap((row) => [row.storagePath, row.rawStoragePath]),
+      paths: removedRows.flatMap((row) => [
+        row.storagePath,
+        row.rawStoragePath,
+      ]),
     });
   }
 
   const now = new Date();
-  for (let index = 0; index < keptRows.length; index++) {
-    const row = keptRows[index]!;
+  for (const [index, row] of keptRows.entries()) {
     if (row.position !== index) {
       await tx
         .update(recipePhotos)
         .set({ position: index, updatedAt: now })
-        .where(and(eq(recipePhotos.id, row.id), eq(recipePhotos.shopId, input.shopId)));
+        .where(
+          and(
+            eq(recipePhotos.id, row.id),
+            eq(recipePhotos.shopId, input.shopId),
+          ),
+        );
     }
   }
 
-  const stagedById = new Map(stagedRows.map((row) => [row.id, row]));
-  for (let offset = 0; offset < newAddIds.length; offset++) {
-    const photoId = newAddIds[offset]!;
+  for (const [offset, photoId] of newAddIds.entries()) {
     const position = keptRows.length + offset;
-    const staged = stagedById.get(photoId)!;
+    const staged = stagedById.get(photoId);
+    if (!staged) {
+      throw badRequest(
+        'One or more photos have not finished staging for this recipe.',
+        { photoId },
+      );
+    }
     await tx
       .update(recipePhotos)
       .set({
@@ -228,17 +286,24 @@ export async function applyRecipeGalleryChange(
         committedAt: now,
         updatedAt: now,
       })
-      .where(and(eq(recipePhotos.id, staged.id), eq(recipePhotos.shopId, input.shopId)));
+      .where(
+        and(
+          eq(recipePhotos.id, staged.id),
+          eq(recipePhotos.shopId, input.shopId),
+        ),
+      );
   }
 
   const updatedRows = await tx
     .select()
     .from(recipePhotos)
-    .where(and(
-      eq(recipePhotos.shopId, input.shopId),
-      eq(recipePhotos.recipeId, input.recipeId),
-      eq(recipePhotos.status, 'committed'),
-    ))
+    .where(
+      and(
+        eq(recipePhotos.shopId, input.shopId),
+        eq(recipePhotos.recipeId, input.recipeId),
+        eq(recipePhotos.status, 'committed'),
+      ),
+    )
     .orderBy(asc(recipePhotos.position), asc(recipePhotos.createdAt));
 
   const photos = updatedRows.map(mapCommittedRecipePhoto);
@@ -268,10 +333,12 @@ export async function expireStagedRecipePhotos(
         storagePath: recipePhotos.storagePath,
       })
       .from(recipePhotos)
-      .where(and(
-        inArray(recipePhotos.status, ['uploading', 'ready']),
-        lte(recipePhotos.expiresAt, now),
-      ))
+      .where(
+        and(
+          inArray(recipePhotos.status, ['uploading', 'ready']),
+          lte(recipePhotos.expiresAt, now),
+        ),
+      )
       .orderBy(asc(recipePhotos.expiresAt))
       .limit(limit)
       .for('update', { skipLocked: true });
@@ -290,20 +357,29 @@ export async function expireStagedRecipePhotos(
       await scheduleObjectDeletions(tx, { shopId, traceId, paths });
     }
 
-    await tx
-      .delete(recipePhotos)
-      .where(inArray(recipePhotos.id, expired.map((row) => row.id)));
+    await tx.delete(recipePhotos).where(
+      inArray(
+        recipePhotos.id,
+        expired.map((row) => row.id),
+      ),
+    );
 
     return expired.length;
   });
 }
 
-function validatePresignInput(input: RecipePhotoPresignInput): RecipePhotoContentType {
+function validatePresignInput(
+  input: RecipePhotoPresignInput,
+): RecipePhotoContentType {
   if (input.byteSize <= 0) {
     throw badRequest('Choose a non-empty photo.');
   }
-  if (input.byteSize > Math.min(uploadPolicy.maxFileBytes, env.MAX_UPLOAD_BYTES)) {
-    throw tooLarge(`Choose a photo no larger than ${uploadPolicy.maxFileBytes / (1024 * 1024)} MiB.`);
+  if (
+    input.byteSize > Math.min(uploadPolicy.maxFileBytes, env.MAX_UPLOAD_BYTES)
+  ) {
+    throw tooLarge(
+      `Choose a photo no larger than ${uploadPolicy.maxFileBytes / (1024 * 1024)} MiB.`,
+    );
   }
   if (!isRecipePhotoContentType(input.contentType)) {
     throw badRequest('Choose a JPEG, PNG, WebP, or HEIC photo.');
@@ -311,18 +387,45 @@ function validatePresignInput(input: RecipePhotoPresignInput): RecipePhotoConten
   return input.contentType;
 }
 
+function requireStagedPhotoMetrics(photo: RecipePhoto): {
+  width: number;
+  height: number;
+  byteSize: number;
+} {
+  if (
+    photo.width === null ||
+    photo.height === null ||
+    photo.byteSize === null
+  ) {
+    throw new Error('Staged recipe photo is missing normalized dimensions');
+  }
+  return {
+    width: photo.width,
+    height: photo.height,
+    byteSize: photo.byteSize,
+  };
+}
+
 @Injectable()
 export class RecipePhotosPersistence {
+  readonly database: Database;
+  private readonly storage: RecipePhotoStorageDeps;
+  private readonly now: () => Date;
+
   constructor(
     @Inject(RECIPE_PHOTO_DATABASE)
-    readonly database: Database = db,
+    database: Database = db,
     @Optional()
     @Inject(RECIPE_PHOTO_STORAGE)
-    private readonly storage: RecipePhotoStorageDeps = defaultRecipePhotoStorage,
+    storage: RecipePhotoStorageDeps = defaultRecipePhotoStorage,
     @Optional()
     @Inject(RECIPE_PHOTO_CLOCK)
-    private readonly now: () => Date = () => new Date(),
-  ) {}
+    now: () => Date = () => new Date(),
+  ) {
+    this.database = database;
+    this.storage = storage;
+    this.now = now;
+  }
 
   async presign(input: {
     shopId: string;
@@ -338,7 +441,9 @@ export class RecipePhotosPersistence {
       const [recipe] = await tx
         .select({ id: recipes.id })
         .from(recipes)
-        .where(and(eq(recipes.id, input.recipeId), eq(recipes.shopId, input.shopId)))
+        .where(
+          and(eq(recipes.id, input.recipeId), eq(recipes.shopId, input.shopId)),
+        )
         .limit(1);
       if (!recipe) throw notFound('Recipe not found');
 
@@ -350,7 +455,10 @@ export class RecipePhotosPersistence {
         .limit(1);
 
       if (existing) {
-        if (existing.shopId !== input.shopId || existing.recipeId !== input.recipeId) {
+        if (
+          existing.shopId !== input.shopId ||
+          existing.recipeId !== input.recipeId
+        ) {
           throw conflict('This photo ID is not available for this recipe.');
         }
         if (existing.status === 'committed') {
@@ -372,7 +480,8 @@ export class RecipePhotosPersistence {
           const [refreshed] = await tx
             .update(recipePhotos)
             .set({
-              originalFilename: input.body.originalFilename ?? existing.originalFilename,
+              originalFilename:
+                input.body.originalFilename ?? existing.originalFilename,
               expiresAt,
               updatedAt: this.now(),
             })
@@ -444,8 +553,12 @@ export class RecipePhotosPersistence {
       };
     }
 
+    const rawStoragePath = record.row.rawStoragePath;
+    if (!rawStoragePath) {
+      throw new Error('Uploading recipe photo is missing raw storage path');
+    }
     const uploadUrl = await this.storage.createPresignedUploadUrl(
-      record.row.rawStoragePath!,
+      rawStoragePath,
       record.row.rawContentType,
     );
     return {
@@ -466,23 +579,24 @@ export class RecipePhotosPersistence {
     const [existing] = await this.database
       .select()
       .from(recipePhotos)
-      .where(and(
-        eq(recipePhotos.id, input.photoId),
-        eq(recipePhotos.shopId, input.shopId),
-        eq(recipePhotos.recipeId, input.recipeId),
-      ))
+      .where(
+        and(
+          eq(recipePhotos.id, input.photoId),
+          eq(recipePhotos.shopId, input.shopId),
+          eq(recipePhotos.recipeId, input.recipeId),
+        ),
+      )
       .limit(1);
 
     if (!existing) throw notFound('Staged photo not found');
 
     if (existing.status === 'committed') {
+      const metrics = requireStagedPhotoMetrics(existing);
       return {
         photoId: existing.id,
         status: 'committed',
         contentType: 'image/webp',
-        width: existing.width!,
-        height: existing.height!,
-        byteSize: existing.byteSize!,
+        ...metrics,
       };
     }
 
@@ -491,14 +605,18 @@ export class RecipePhotosPersistence {
       await this.database
         .update(recipePhotos)
         .set({ expiresAt, updatedAt: this.now() })
-        .where(and(eq(recipePhotos.id, existing.id), eq(recipePhotos.status, 'ready')));
+        .where(
+          and(
+            eq(recipePhotos.id, existing.id),
+            eq(recipePhotos.status, 'ready'),
+          ),
+        );
+      const metrics = requireStagedPhotoMetrics(existing);
       return {
         photoId: existing.id,
         status: 'ready',
         contentType: 'image/webp',
-        width: existing.width!,
-        height: existing.height!,
-        byteSize: existing.byteSize!,
+        ...metrics,
       };
     }
 
@@ -511,7 +629,9 @@ export class RecipePhotosPersistence {
     try {
       metadata = await this.storage.getObjectMetadata(rawPath);
     } catch {
-      throw badRequest('Photo upload has not completed yet.', { photoId: existing.id });
+      throw badRequest('Photo upload has not completed yet.', {
+        photoId: existing.id,
+      });
     }
 
     const discardFailedUpload = async () => {
@@ -519,11 +639,13 @@ export class RecipePhotosPersistence {
         const [locked] = await tx
           .select()
           .from(recipePhotos)
-          .where(and(
-            eq(recipePhotos.id, existing.id),
-            eq(recipePhotos.shopId, input.shopId),
-            eq(recipePhotos.status, 'uploading'),
-          ))
+          .where(
+            and(
+              eq(recipePhotos.id, existing.id),
+              eq(recipePhotos.shopId, input.shopId),
+              eq(recipePhotos.status, 'uploading'),
+            ),
+          )
           .for('update')
           .limit(1);
         if (!locked) return;
@@ -540,27 +662,47 @@ export class RecipePhotosPersistence {
       await discardFailedUpload();
       throw badRequest('Choose a non-empty photo.');
     }
-    if (metadata.byteSize > Math.min(uploadPolicy.maxFileBytes, env.MAX_UPLOAD_BYTES)) {
+    if (
+      metadata.byteSize >
+      Math.min(uploadPolicy.maxFileBytes, env.MAX_UPLOAD_BYTES)
+    ) {
       await discardFailedUpload();
-      throw tooLarge(`Choose a photo no larger than ${uploadPolicy.maxFileBytes / (1024 * 1024)} MiB.`);
+      throw tooLarge(
+        `Choose a photo no larger than ${uploadPolicy.maxFileBytes / (1024 * 1024)} MiB.`,
+      );
     }
     if (metadata.byteSize !== existing.rawByteSize) {
       await discardFailedUpload();
-      throw badRequest('Uploaded photo size does not match the requested upload.');
+      throw badRequest(
+        'Uploaded photo size does not match the requested upload.',
+      );
     }
-    if (metadata.contentType && metadata.contentType !== existing.rawContentType) {
+    if (
+      metadata.contentType &&
+      metadata.contentType !== existing.rawContentType
+    ) {
       await discardFailedUpload();
-      throw badRequest('Uploaded photo type does not match the requested upload.');
+      throw badRequest(
+        'Uploaded photo type does not match the requested upload.',
+      );
     }
 
     let normalized: Awaited<ReturnType<typeof normalizeRecipePhoto>>;
     try {
-      const rawBytes = await this.storage.getObjectBytes(rawPath, uploadPolicy.maxFileBytes);
-      normalized = await normalizeRecipePhoto(rawBytes, existing.rawContentType);
+      const rawBytes = await this.storage.getObjectBytes(
+        rawPath,
+        uploadPolicy.maxFileBytes,
+      );
+      normalized = await normalizeRecipePhoto(
+        rawBytes,
+        existing.rawContentType,
+      );
     } catch (error) {
       await discardFailedUpload();
       if (error instanceof AppError) throw error;
-      throw badRequest('This photo could not be read. Choose an uncorrupted JPEG, PNG, WebP, or HEIC photo.');
+      throw badRequest(
+        'This photo could not be read. Choose an uncorrupted JPEG, PNG, WebP, or HEIC photo.',
+      );
     }
 
     const renditionPath = buildRecipePhotoRenditionPath({
@@ -575,11 +717,13 @@ export class RecipePhotosPersistence {
       const [locked] = await tx
         .select()
         .from(recipePhotos)
-        .where(and(
-          eq(recipePhotos.id, existing.id),
-          eq(recipePhotos.shopId, input.shopId),
-          eq(recipePhotos.recipeId, input.recipeId),
-        ))
+        .where(
+          and(
+            eq(recipePhotos.id, existing.id),
+            eq(recipePhotos.shopId, input.shopId),
+            eq(recipePhotos.recipeId, input.recipeId),
+          ),
+        )
         .for('update')
         .limit(1);
 
@@ -625,16 +769,18 @@ export class RecipePhotosPersistence {
         paths: [rawPath],
       });
 
-      return updated!;
+      if (!updated) {
+        throw new Error('Staged recipe photo update returned no row');
+      }
+      return updated;
     });
 
+    const metrics = requireStagedPhotoMetrics(saved);
     return {
       photoId: saved.id,
       status: saved.status === 'committed' ? 'committed' : 'ready',
       contentType: 'image/webp',
-      width: saved.width!,
-      height: saved.height!,
-      byteSize: saved.byteSize!,
+      ...metrics,
     };
   }
 
@@ -646,16 +792,21 @@ export class RecipePhotosPersistence {
     const [photo] = await this.database
       .select({ storagePath: recipePhotos.storagePath })
       .from(recipePhotos)
-      .where(and(
-        eq(recipePhotos.id, input.photoId),
-        eq(recipePhotos.shopId, input.shopId),
-        eq(recipePhotos.recipeId, input.recipeId),
-        eq(recipePhotos.status, 'committed'),
-        sql`${recipePhotos.storagePath} IS NOT NULL`,
-      ))
+      .where(
+        and(
+          eq(recipePhotos.id, input.photoId),
+          eq(recipePhotos.shopId, input.shopId),
+          eq(recipePhotos.recipeId, input.recipeId),
+          eq(recipePhotos.status, 'committed'),
+          sql`${recipePhotos.storagePath} IS NOT NULL`,
+        ),
+      )
       .limit(1);
 
-    if (!photo?.storagePath || !photo.storagePath.startsWith(`${input.shopId}/`)) {
+    if (
+      !photo?.storagePath ||
+      !photo.storagePath.startsWith(`${input.shopId}/`)
+    ) {
       throw notFound('Photo not found');
     }
 
