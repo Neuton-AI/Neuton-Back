@@ -1,21 +1,28 @@
 import {
-  Controller,
   Body,
-  Post,
-  Inject,
+  Controller,
   HttpCode,
+  Inject,
+  Post,
   UseGuards,
 } from '@nestjs/common';
-import { ShopGuard } from '../identity/shop.guard.js';
-import { CurrentActor } from '../identity/current-actor.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { SyncService } from './sync.service.js';
+import { CurrentActor } from '../identity/current-actor.js';
+import { ShopGuard } from '../identity/shop.guard.js';
 import { changesSchema } from './contracts.js';
+import { SyncService } from './sync.service.js';
 @Controller('api/v1/sync')
 @UseGuards(ShopGuard)
 export class SyncController {
-  constructor(@Inject(SyncService) private readonly sync: SyncService) {}
-  @Post('changes') @HttpCode(200) changes(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
+  private readonly sync: SyncService;
+
+  constructor(@Inject(SyncService) sync: SyncService) {
+    this.sync = sync;
+  }
+  @Post('changes') @HttpCode(200) changes(
+    @CurrentActor() actor: ActorContext,
+    @Body() body: unknown,
+  ) {
     return this.sync.changes(actor, changesSchema.parse(body));
   }
 }

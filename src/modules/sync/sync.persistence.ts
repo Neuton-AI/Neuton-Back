@@ -1,11 +1,16 @@
-import { Inject, Injectable } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { db, type Database } from '../../db/client.js';
-import { readableDocumentKinds, type ChangesRequest, type DocumentKind, type ParsedSyncMutation } from './contracts.js';
+import { type Database, db } from '../../db/client.js';
+import { conflict, forbidden, notFound } from '../../lib/errors.js';
 import { getShopPermissions } from '../identity/authorization.js';
 import type { ShopRole } from '../identity/contracts.js';
-import { conflict, forbidden, notFound } from '../../lib/errors.js';
+import {
+  type ChangesRequest,
+  type DocumentKind,
+  type ParsedSyncMutation,
+  readableDocumentKinds,
+} from './contracts.js';
 export const SYNC_DATABASE = Symbol('SYNC_DATABASE');
 const changesPageSize = 500;
 export type SyncTransaction = Parameters<
@@ -13,57 +18,118 @@ export type SyncTransaction = Parameters<
 >[0];
 @Injectable()
 export class SyncPersistence {
-  constructor(@Inject(SYNC_DATABASE) readonly database: Database = db) {}
-  async version(shopId: string, kind: DocumentKind, id: string): Promise<number | undefined> {
-    const rows = await this.database.execute(sql`select updated_at from document_versions where shop_id=${shopId}::uuid and kind=${kind} and id=${id}::uuid`);
+  readonly database: Database;
+
+  constructor(@Inject(SYNC_DATABASE) database: Database = db) {
+    this.database = database;
+  }
+  async version(
+    shopId: string,
+    kind: DocumentKind,
+    id: string,
+  ): Promise<number | undefined> {
+    const rows = await this.database.execute(
+      sql`select updated_at from document_versions where shop_id=${shopId}::uuid and kind=${kind} and id=${id}::uuid`,
+    );
     return rows[0] ? Number(rows[0].updated_at) : undefined;
   }
-  async changes(shopId: string, userId: string, { cursor, accessKey, page }: ChangesRequest) {
-    return this.database.transaction(async (tx) => {
-      const [scope] = await tx.execute<{ revision: string; membership: string; role: ShopRole }>(sql`
+  async changes(
+    shopId: string,
+    userId: string,
+    { cursor, accessKey, page }: ChangesRequest,
+  ) {
+    return this.database.transaction(
+      async (tx) => {
+        const [scope] = await tx.execute<{
+          revision: string;
+          membership: string;
+          role: ShopRole;
+        }>(sql`
         select s.sync_revision::text as revision, m.id as membership, m.role
         from shops s join shop_members m on m.shop_id = s.id
         where s.id = ${shopId}::uuid and m.user_id = ${userId}::uuid
       `);
-      if (!scope) throw forbidden();
-      const kinds = readableDocumentKinds(scope.role);
-      if (!kinds.length) throw forbidden();
-      const currentKey = createHash('sha256')
-        .update(JSON.stringify([scope.membership, scope.role, getShopPermissions(scope.role).sort()]))
-        .digest('hex');
-      const through = page?.through ?? scope.revision;
-      if ((accessKey && accessKey !== currentKey) || BigInt(through) > BigInt(scope.revision) ||
-          (cursor && BigInt(cursor) > BigInt(through))) {
-        return { status: 'reset' as const, accessKey: currentKey, kinds };
-      }
-      const response = { status: 'changes' as const, accessKey: currentKey, kinds, cursor: through };
-      if (cursor === through) return { ...response, documents: [], page: null };
+        if (!scope) throw forbidden();
+        const kinds = readableDocumentKinds(scope.role);
+        if (!kinds.length) throw forbidden();
+        const currentKey = createHash('sha256')
+          .update(
+            JSON.stringify([
+              scope.membership,
+              scope.role,
+              getShopPermissions(scope.role).sort(),
+            ]),
+          )
+          .digest('hex');
+        const through = page?.through ?? scope.revision;
+        if (
+          (accessKey && accessKey !== currentKey) ||
+          BigInt(through) > BigInt(scope.revision) ||
+          (cursor && BigInt(cursor) > BigInt(through))
+        ) {
+          return { status: 'reset' as const, accessKey: currentKey, kinds };
+        }
+        const response = {
+          status: 'changes' as const,
+          accessKey: currentKey,
+          kinds,
+          cursor: through,
+        };
+        if (cursor === through)
+          return { ...response, documents: [], page: null };
 
-      const after = page?.after;
-      const lower = cursor === undefined ? sql`` : sql`and change_revision > ${cursor}::bigint`;
-      const position = after ? sql`and (change_revision, kind, id) >
-        (${after.revision}::bigint, ${after.kind}, ${after.id}::uuid)` : sql``;
-      const rows = await tx.execute<{
-        kind: DocumentKind; id: string; updated_at: string; deleted: boolean; revision: string;
-      }>(sql`
+        const after = page?.after;
+        const lower =
+          cursor === undefined
+            ? sql``
+            : sql`and change_revision > ${cursor}::bigint`;
+        const position = after
+          ? sql`and (change_revision, kind, id) >
+        (${after.revision}::bigint, ${after.kind}, ${after.id}::uuid)`
+          : sql``;
+        const rows = await tx.execute<{
+          kind: DocumentKind;
+          id: string;
+          updated_at: string;
+          deleted: boolean;
+          revision: string;
+        }>(sql`
         select kind, id, updated_at, deleted, change_revision::text as revision
         from document_versions
         where shop_id = ${shopId}::uuid and change_revision <= ${through}::bigint
-          and kind in (${sql.join(kinds.map((kind) => sql`${kind}`), sql`, `)})
+          and kind in (${sql.join(
+            kinds.map((kind) => sql`${kind}`),
+            sql`, `,
+          )})
           ${lower} ${position}
         order by change_revision, kind, id
         limit ${changesPageSize + 1}
       `);
-      const batch = rows.slice(0, changesPageSize);
-      const last = batch.at(-1);
-      return {
-        ...response,
-        documents: batch.map(({ kind, id, updated_at, deleted }) => ({ kind, id, updatedAt: Number(updated_at), deleted })),
-        page: rows.length > changesPageSize && last
-          ? { through, after: { revision: last.revision, kind: last.kind, id: last.id } }
-          : null,
-      };
-    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+        const batch = rows.slice(0, changesPageSize);
+        const last = batch.at(-1);
+        return {
+          ...response,
+          documents: batch.map(({ kind, id, updated_at, deleted }) => ({
+            kind,
+            id,
+            updatedAt: Number(updated_at),
+            deleted,
+          })),
+          page:
+            rows.length > changesPageSize && last
+              ? {
+                  through,
+                  after: {
+                    revision: last.revision,
+                    kind: last.kind,
+                    id: last.id,
+                  },
+                }
+              : null,
+        };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   async mutate(
@@ -109,11 +175,16 @@ export class SyncPersistence {
           sql`select * from document_versions where shop_id=${actor.shopId}::uuid and kind=${input.kind} and id=${input.documentId}::uuid`,
         );
         const current = versions[0];
-        if ((!locked[0] && !current) || (input.requireExistingDocument && (!locked[0] || current?.deleted))) {
+        if (
+          (!locked[0] && !current) ||
+          (input.requireExistingDocument && (!locked[0] || current?.deleted))
+        ) {
           throw notFound('Document not found');
         }
         if (
-          !locked[0] || !current || current.deleted ||
+          !locked[0] ||
+          !current ||
+          current.deleted ||
           Number(current.updated_at) !== input.baseVersion ||
           Number(current.updated_at) >= input.parsedVersion
         ) {
