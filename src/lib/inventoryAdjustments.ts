@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import type { Database } from '../db/client.js';
 import {
+  type InventoryAdjustmentResult,
   inventoryAdjustmentBatches,
   inventoryItems,
-  type InventoryAdjustmentResult,
 } from '../db/schema/index.js';
+import type { TransactionalDatabase } from '../db/types.js';
 import { conflict, forbidden } from './errors.js';
 
 export const inventoryAdjustmentKeySchema = z.string().uuid();
@@ -29,7 +29,7 @@ export const inventoryAdjustmentSchema = z.object({
 });
 
 export async function adjustInventory(
-  database: Database,
+  database: TransactionalDatabase,
   input: {
     shopId: string;
     userId: string;
