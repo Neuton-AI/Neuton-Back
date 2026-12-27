@@ -311,9 +311,6 @@ export const sessionOrigin = env.APP_ORIGIN;
 
 export type Env = typeof env;
 
-export const isProduction = env.NODE_ENV === 'production';
-export const isDevelopment = env.NODE_ENV === 'development';
-
 export const corsOrigins = env.CORS_ORIGINS.split(',')
   .map((o) => o.trim())
   .filter(Boolean);

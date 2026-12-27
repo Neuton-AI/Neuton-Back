@@ -31,9 +31,9 @@ import {
 } from './storage.js';
 import { uploadPolicy } from './uploadPolicy.js';
 
-export const MAX_DOCUMENT_SOURCES = uploadPolicy.maxFiles;
+const MAX_DOCUMENT_SOURCES = uploadPolicy.maxFiles;
 export const MAX_SOURCE_BYTES = uploadPolicy.maxFileBytes;
-export const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
+const MAX_DOCUMENT_BYTES = MAX_SOURCE_BYTES * MAX_DOCUMENT_SOURCES;
 const kinds = z.enum(MEDIA_KINDS);
 const uploadPermissions = {
   receipt: 'receipts.upload',
