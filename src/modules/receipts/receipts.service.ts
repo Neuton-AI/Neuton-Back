@@ -1,34 +1,46 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { ActorContext } from '../identity/contracts.js';
+import { type AuditInput, recordAudit } from '../../lib/audit.js';
 import { requireShopPermission } from '../identity/authorization.js';
-import { recordAudit, type AuditInput } from '../../lib/audit.js';
+import type { ActorContext } from '../identity/contracts.js';
+import type {
+  ReceiptPatchInput,
+  ReceiptQuery,
+  ReceiptStatusDto,
+  VerifyReceiptInput,
+} from './contracts.js';
 import {
   ReceiptsPersistence,
   type ReceiptTransaction,
 } from './receipts.persistence.js';
-import type {
-  ReceiptQuery,
-  ReceiptPatchInput,
-  ReceiptStatusDto,
-  VerifyReceiptInput,
-} from './contracts.js';
 
 export const RECEIPTS_COMMIT_EFFECTS = Symbol('RECEIPTS_COMMIT_EFFECTS');
 export const RECEIPTS_AUDIT = Symbol('RECEIPTS_AUDIT');
 export type ReceiptAfterCommit = (effect: () => Promise<void>) => void;
 @Injectable()
 export class ReceiptsService {
+  private readonly persistence: ReceiptsPersistence;
+  private readonly afterCommit?: ReceiptAfterCommit;
+  private readonly record: typeof recordAudit;
+
   constructor(
-    @Inject(ReceiptsPersistence)
-    private readonly persistence: ReceiptsPersistence,
+    @Inject(ReceiptsPersistence) persistence: ReceiptsPersistence,
     @Optional()
     @Inject(RECEIPTS_COMMIT_EFFECTS)
-    private readonly afterCommit?: ReceiptAfterCommit,
-    @Optional() @Inject(RECEIPTS_AUDIT)
-    private readonly record: typeof recordAudit = recordAudit,
-  ) {}
+    afterCommit?: ReceiptAfterCommit,
+    @Optional()
+    @Inject(RECEIPTS_AUDIT)
+    record: typeof recordAudit = recordAudit,
+  ) {
+    this.persistence = persistence;
+    this.afterCommit = afterCommit;
+    this.record = record;
+  }
   inTransaction(tx: ReceiptTransaction, afterCommit: ReceiptAfterCommit) {
-    return new ReceiptsService(new ReceiptsPersistence(tx), afterCommit, this.record);
+    return new ReceiptsService(
+      new ReceiptsPersistence(tx),
+      afterCommit,
+      this.record,
+    );
   }
   private async audit(
     actor: ActorContext,
