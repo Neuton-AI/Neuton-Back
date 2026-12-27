@@ -1,18 +1,48 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, lt, sql } from 'drizzle-orm';
-import { db, type Database } from '../../db/client.js';
-import { orders, orderItems, orderPayments, finishedStock, recipes, shops, recipeIngredients, inventoryItems, generalPrices } from '../../db/schema/index.js';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  sql,
+} from 'drizzle-orm';
+import { type Database, db } from '../../db/client.js';
+import {
+  finishedStock,
+  generalPrices,
+  inventoryItems,
+  orderItems,
+  orderPayments,
+  orders,
+  recipeIngredients,
+  recipes,
+  shops,
+} from '../../db/schema/index.js';
 import type { Order } from '../../db/schema/orders.js';
 import { priceAvailableToShop } from '../../lib/catalogLinks.js';
-import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
+import { conflict, notFound } from '../../lib/errors.js';
 import { lockInventoryRows } from '../../lib/inventory.js';
 import { baseUnitsPerStockUnit } from '../../lib/inventoryBaseUnits.js';
 import { money, quantity as qty, toNumber } from '../../lib/money.js';
+import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
-import { conflict, notFound } from '../../lib/errors.js';
-import type { CreateOrderInput, ListOrdersInput, OrderDto, PricedOrderItem, OrderTotals, UpdateOrderInput } from './contracts.js';
+import type {
+  CreateOrderInput,
+  ListOrdersInput,
+  OrderDto,
+  OrderTotals,
+  PricedOrderItem,
+  UpdateOrderInput,
+} from './contracts.js';
 export const ORDERS_DATABASE = Symbol('ORDERS_DATABASE');
-export type OrdersTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+export type OrdersTransaction = Parameters<
+  Parameters<Database['transaction']>[0]
+>[0];
 export function mapOrder(order: Order): OrderDto {
   return {
     id: order.id,
@@ -33,15 +63,29 @@ export function mapOrder(order: Order): OrderDto {
 }
 @Injectable()
 export class OrdersPersistence {
-  constructor(@Inject(ORDERS_DATABASE) readonly database: Database | OrdersTransaction = db) {}
-  async runSerializable<T>(operation: (tx: OrdersTransaction) => Promise<T>): Promise<T> {
-    return retryTransaction(() => this.database.transaction(async (tx) => {
-      await tx.setTransaction({ isolationLevel: 'serializable' });
-      return operation(tx);
-    }));
+  readonly database: Database | OrdersTransaction;
+
+  constructor(
+    @Inject(ORDERS_DATABASE) database: Database | OrdersTransaction = db,
+  ) {
+    this.database = database;
+  }
+  async runSerializable<T>(
+    operation: (tx: OrdersTransaction) => Promise<T>,
+  ): Promise<T> {
+    return retryTransaction(() =>
+      this.database.transaction(async (tx) => {
+        await tx.setTransaction({ isolationLevel: 'serializable' });
+        return operation(tx);
+      }),
+    );
   }
   async currentShop(shopId: string) {
-    const [shop] = await this.database.select().from(shops).where(eq(shops.id, shopId)).limit(1);
+    const [shop] = await this.database
+      .select()
+      .from(shops)
+      .where(eq(shops.id, shopId))
+      .limit(1);
     if (!shop) throw notFound('Shop not found');
     return shop;
   }
@@ -60,22 +104,36 @@ export class OrdersPersistence {
       })
       .from(recipeIngredients)
       .innerJoin(shops, eq(shops.id, recipeIngredients.shopId))
-      .leftJoin(inventoryItems, and(eq(inventoryItems.id, recipeIngredients.inventoryItemId), eq(inventoryItems.shopId, shopId)))
-      .leftJoin(generalPrices, and(eq(generalPrices.id, recipeIngredients.generalPriceId), priceAvailableToShop()))
-      .where(and(eq(recipeIngredients.shopId, shopId), inArray(recipeIngredients.recipeId, recipeIds)));
+      .leftJoin(
+        inventoryItems,
+        and(
+          eq(inventoryItems.id, recipeIngredients.inventoryItemId),
+          eq(inventoryItems.shopId, shopId),
+        ),
+      )
+      .leftJoin(
+        generalPrices,
+        and(
+          eq(generalPrices.id, recipeIngredients.generalPriceId),
+          priceAvailableToShop(),
+        ),
+      )
+      .where(
+        and(
+          eq(recipeIngredients.shopId, shopId),
+          inArray(recipeIngredients.recipeId, recipeIds),
+        ),
+      );
     return { recipeRows, ingredientRows };
   }
   async list(shopId: string, query: ListOrdersInput) {
     const conditions = [eq(orders.shopId, shopId)];
-    if (query.from)
-      conditions.push(sql`${orders.orderDate} >= ${query.from}`);
-    if (query.to)
-      conditions.push(sql`${orders.orderDate} <= ${query.to}`);
+    if (query.from) conditions.push(sql`${orders.orderDate} >= ${query.from}`);
+    if (query.to) conditions.push(sql`${orders.orderDate} <= ${query.to}`);
     if (query.search) {
       conditions.push(sql`${orders.customerName} ilike ${`%${query.search}%`}`);
     }
-    if (query.status)
-      conditions.push(eq(orders.status, query.status));
+    if (query.status) conditions.push(eq(orders.status, query.status));
     const rows = await this.database
       .select()
       .from(orders)
@@ -90,18 +148,30 @@ export class OrdersPersistence {
     return { rows, total: totalRows[0]?.count ?? 0 };
   }
   async find(shopId: string, id: string) {
-    const [order] = await this.database.select().from(orders)
-      .where(and(eq(orders.id, id), eq(orders.shopId, shopId))).limit(1);
-    if (!order)
-      throw notFound('Order not found');
+    const [order] = await this.database
+      .select()
+      .from(orders)
+      .where(and(eq(orders.id, id), eq(orders.shopId, shopId)))
+      .limit(1);
+    if (!order) throw notFound('Order not found');
     return order;
   }
   async paymentHistory(shopId: string, ids: string[]) {
-    if (!ids.length) return new Map<string, (typeof orderPayments.$inferSelect)[]>();
-    const rows = await this.database.select(getTableColumns(orderPayments)).from(orderPayments)
-      .innerJoin(orders, and(eq(orders.id, orderPayments.orderId), eq(orders.shopId, shopId)))
+    if (!ids.length)
+      return new Map<string, (typeof orderPayments.$inferSelect)[]>();
+    const rows = await this.database
+      .select(getTableColumns(orderPayments))
+      .from(orderPayments)
+      .innerJoin(
+        orders,
+        and(eq(orders.id, orderPayments.orderId), eq(orders.shopId, shopId)),
+      )
       .where(inArray(orderPayments.orderId, ids))
-      .orderBy(asc(orderPayments.occurredAt), asc(orderPayments.recordedAt), asc(orderPayments.id));
+      .orderBy(
+        asc(orderPayments.occurredAt),
+        asc(orderPayments.recordedAt),
+        asc(orderPayments.id),
+      );
     const history = new Map<string, typeof rows>();
     for (const row of rows) {
       const payments = history.get(row.orderId);
@@ -126,12 +196,23 @@ export class OrdersPersistence {
       .orderBy(asc(orderItems.id));
   }
   async stockAdded(shopId: string, orderId: string) {
-    return this.database.select({ ...getTableColumns(finishedStock) }).from(finishedStock)
+    return this.database
+      .select({ ...getTableColumns(finishedStock) })
+      .from(finishedStock)
       .innerJoin(orderItems, eq(orderItems.id, finishedStock.sourceOrderItemId))
-      .where(and(eq(finishedStock.shopId, shopId), eq(orderItems.orderId, orderId)))
+      .where(
+        and(eq(finishedStock.shopId, shopId), eq(orderItems.orderId, orderId)),
+      )
       .orderBy(asc(finishedStock.sourceOrderItemId));
   }
-  async create(shopId: string, userId: string, body: CreateOrderInput & { orderDate: Date }, priced: PricedOrderItem[], totals: OrderTotals, transaction?: OrdersTransaction) {
+  async create(
+    shopId: string,
+    userId: string,
+    body: CreateOrderInput & { orderDate: Date },
+    priced: PricedOrderItem[],
+    totals: OrderTotals,
+    transaction?: OrdersTransaction,
+  ) {
     const write = async (tx: OrdersTransaction) => {
       const [counter] = await tx
         .update(shops)
@@ -151,9 +232,10 @@ export class OrdersPersistence {
           deliveryDate: body.deliveryDate,
           destinationAddress: body.destinationAddress,
           deliveryFee: money(totals.deliveryFee),
-          appliedProfitMargin: priced[0]?.appliedProfitMargin !== undefined
-            ? priced[0].appliedProfitMargin.toFixed(2)
-            : null,
+          appliedProfitMargin:
+            priced[0]?.appliedProfitMargin !== undefined
+              ? priced[0].appliedProfitMargin.toFixed(2)
+              : null,
           totalCost: money(totals.totalCost),
           totalAmount: money(totals.totalAmount),
           profitSnapshot: money(totals.netProfit),
@@ -161,18 +243,19 @@ export class OrdersPersistence {
         })
         .returning();
       const order = inserted[0];
-      if (!order)
-        throw new Error('Order insert returned no row');
-      await tx.insert(orderItems).values(priced.map((item) => ({
-        shopId: shopId,
-        orderId: order.id,
-        recipeId: item.recipeId,
-        recipeName: item.name,
-        quantity: qty(item.quantity),
-        costComplete: item.costComplete,
-        unitCost: money(item.unitCost),
-        unitPrice: money(item.unitPrice),
-      })));
+      if (!order) throw new Error('Order insert returned no row');
+      await tx.insert(orderItems).values(
+        priced.map((item) => ({
+          shopId: shopId,
+          orderId: order.id,
+          recipeId: item.recipeId,
+          recipeName: item.name,
+          quantity: qty(item.quantity),
+          costComplete: item.costComplete,
+          unitCost: money(item.unitCost),
+          unitPrice: money(item.unitPrice),
+        })),
+      );
       return order;
     };
     return transaction ? write(transaction) : this.database.transaction(write);
@@ -186,94 +269,173 @@ export class OrdersPersistence {
     totals: OrderTotals,
     profitSnapshot: string,
   ) {
-    const changed = await this.database.update(orders).set({
-      customerName: body.customerName,
-      destinationAddress: body.destinationAddress,
-      orderDate: body.orderDate,
-      deliveryDate: body.deliveryDate,
-      deliveryFee: money(totals.deliveryFee),
-      totalAmount: money(totals.totalAmount),
-      totalCost: money(totals.totalCost),
-      profitSnapshot,
-    }).where(and(eq(orders.id, order.id), eq(orders.shopId, order.shopId),
-      eq(orders.status, 'processing'))).returning({ id: orders.id });
-    if (!changed.length) throw conflict('Only processing orders can be edited.');
+    const changed = await this.database
+      .update(orders)
+      .set({
+        customerName: body.customerName,
+        destinationAddress: body.destinationAddress,
+        orderDate: body.orderDate,
+        deliveryDate: body.deliveryDate,
+        deliveryFee: money(totals.deliveryFee),
+        totalAmount: money(totals.totalAmount),
+        totalCost: money(totals.totalCost),
+        profitSnapshot,
+      })
+      .where(
+        and(
+          eq(orders.id, order.id),
+          eq(orders.shopId, order.shopId),
+          eq(orders.status, 'processing'),
+        ),
+      )
+      .returning({ id: orders.id });
+    if (!changed.length)
+      throw conflict('Only processing orders can be edited.');
 
-    const lineScope = and(eq(orderItems.orderId, order.id), eq(orderItems.shopId, order.shopId));
+    const lineScope = and(
+      eq(orderItems.orderId, order.id),
+      eq(orderItems.shopId, order.shopId),
+    );
     if (removedIds.length) {
-      await this.database.delete(orderItems).where(and(lineScope, inArray(orderItems.id, removedIds)));
+      await this.database
+        .delete(orderItems)
+        .where(and(lineScope, inArray(orderItems.id, removedIds)));
     }
     for (const line of saved) {
-      await this.database.update(orderItems).set({ quantity: qty(line.quantity) })
+      await this.database
+        .update(orderItems)
+        .set({ quantity: qty(line.quantity) })
         .where(and(lineScope, eq(orderItems.id, line.id)));
     }
     if (added.length) {
-      await this.database.insert(orderItems).values(added.map(item => ({
-        shopId: order.shopId,
-        orderId: order.id,
-        recipeId: item.recipeId,
-        recipeName: item.name,
-        quantity: qty(item.quantity),
-        costComplete: item.costComplete,
-        unitCost: money(item.unitCost),
-        unitPrice: money(item.unitPrice),
-      })));
+      await this.database.insert(orderItems).values(
+        added.map((item) => ({
+          shopId: order.shopId,
+          orderId: order.id,
+          recipeId: item.recipeId,
+          recipeName: item.name,
+          quantity: qty(item.quantity),
+          costComplete: item.costComplete,
+          unitCost: money(item.unitCost),
+          unitPrice: money(item.unitPrice),
+        })),
+      );
     }
   }
   async verify(shopId: string, id: string) {
-    return this.database.transaction(async tx => {
-      const [updated] = await tx.update(orders)
+    return this.database.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(orders)
         .set({ status: 'delivered' })
-        .where(and(eq(orders.id, id), eq(orders.shopId, shopId), eq(orders.status, 'processing')))
+        .where(
+          and(
+            eq(orders.id, id),
+            eq(orders.shopId, shopId),
+            eq(orders.status, 'processing'),
+          ),
+        )
         .returning();
       if (updated) await this.deductRecipeInventory(tx, shopId, id);
       return updated;
     });
   }
-  private async deductRecipeInventory(tx: OrdersTransaction, shopId: string, orderId: string) {
-    const requirements = await tx.select({
-      itemId: recipeIngredients.inventoryItemId,
-      baseUnit: recipeIngredients.baseUnit,
-      amount: sql<string>`sum(${recipeIngredients.baseUnitAmount} * ${orderItems.quantity} / ${recipes.yieldQuantity})`,
-    }).from(orderItems)
-      .innerJoin(recipes, and(eq(recipes.id, orderItems.recipeId), eq(recipes.shopId, shopId)))
-      .innerJoin(recipeIngredients, and(eq(recipeIngredients.recipeId, recipes.id), eq(recipeIngredients.shopId, shopId)))
-      .where(and(
-        eq(orderItems.orderId, orderId), eq(orderItems.shopId, shopId),
-        isNotNull(recipeIngredients.inventoryItemId), isNotNull(recipeIngredients.baseUnit),
-        gt(recipeIngredients.baseUnitAmount, '0'), lt(recipeIngredients.baseUnitAmount, 'NaN'),
-        gt(orderItems.quantity, '0'), lt(orderItems.quantity, 'NaN'),
-        gt(recipes.yieldQuantity, '0'), lt(recipes.yieldQuantity, 'NaN'),
-      ))
+  private async deductRecipeInventory(
+    tx: OrdersTransaction,
+    shopId: string,
+    orderId: string,
+  ) {
+    const requirements = await tx
+      .select({
+        itemId: recipeIngredients.inventoryItemId,
+        baseUnit: recipeIngredients.baseUnit,
+        amount: sql<string>`sum(${recipeIngredients.baseUnitAmount} * ${orderItems.quantity} / ${recipes.yieldQuantity})`,
+      })
+      .from(orderItems)
+      .innerJoin(
+        recipes,
+        and(eq(recipes.id, orderItems.recipeId), eq(recipes.shopId, shopId)),
+      )
+      .innerJoin(
+        recipeIngredients,
+        and(
+          eq(recipeIngredients.recipeId, recipes.id),
+          eq(recipeIngredients.shopId, shopId),
+        ),
+      )
+      .where(
+        and(
+          eq(orderItems.orderId, orderId),
+          eq(orderItems.shopId, shopId),
+          isNotNull(recipeIngredients.inventoryItemId),
+          isNotNull(recipeIngredients.baseUnit),
+          gt(recipeIngredients.baseUnitAmount, '0'),
+          lt(recipeIngredients.baseUnitAmount, 'NaN'),
+          gt(orderItems.quantity, '0'),
+          lt(orderItems.quantity, 'NaN'),
+          gt(recipes.yieldQuantity, '0'),
+          lt(recipes.yieldQuantity, 'NaN'),
+        ),
+      )
       .groupBy(recipeIngredients.inventoryItemId, recipeIngredients.baseUnit);
-    const stock = await lockInventoryRows(tx, requirements.map(row => row.itemId).filter(id => id !== null), shopId);
+    const stock = await lockInventoryRows(
+      tx,
+      requirements.map((row) => row.itemId).filter((id) => id !== null),
+      shopId,
+    );
     for (const { itemId, baseUnit, amount } of requirements) {
       if (!itemId) continue;
       const item = stock.get(itemId);
       if (!item || baseUnit !== item.baseUnit) continue;
       const current = toNumber(item.currentQuantity);
       if (current <= 0) continue;
-      const ratio = baseUnitsPerStockUnit(item.unit, item.baseUnit, current, toNumber(item.baseUnitAmount));
+      const ratio = baseUnitsPerStockUnit(
+        item.unit,
+        item.baseUnit,
+        current,
+        toNumber(item.baseUnitAmount),
+      );
       if (ratio === null) continue;
       const remaining = Math.max(current * ratio - toNumber(amount), 0);
-      await tx.update(inventoryItems).set({
-        currentQuantity: qty(remaining / ratio),
-        baseUnitAmount: qty(remaining),
-        updatedAt: new Date(),
-      }).where(and(eq(inventoryItems.id, itemId), eq(inventoryItems.shopId, shopId)));
+      await tx
+        .update(inventoryItems)
+        .set({
+          currentQuantity: qty(remaining / ratio),
+          baseUnitAmount: qty(remaining),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(eq(inventoryItems.id, itemId), eq(inventoryItems.shopId, shopId)),
+        );
     }
   }
   async undoDelivery(shopId: string, id: string) {
-    const [updated] = await this.database.update(orders)
+    const [updated] = await this.database
+      .update(orders)
       .set({ status: 'processing' })
-      .where(and(eq(orders.id, id), eq(orders.shopId, shopId), eq(orders.status, 'delivered')))
+      .where(
+        and(
+          eq(orders.id, id),
+          eq(orders.shopId, shopId),
+          eq(orders.status, 'delivered'),
+        ),
+      )
       .returning({ id: orders.id });
-    if (!updated) throw conflict('Only a Delivered order can have its delivery undone.');
+    if (!updated)
+      throw conflict('Only a Delivered order can have its delivery undone.');
   }
-  async insertPayment(order: Order, payment: Pick<typeof orderPayments.$inferInsert,
-    'kind' | 'amount' | 'occurredAt' | 'recordedByUserId'>) {
-    await this.database.insert(orderPayments).values({ ...payment, orderId: order.id });
-    await this.database.update(orders).set({ status: order.status })
+  async insertPayment(
+    order: Order,
+    payment: Pick<
+      typeof orderPayments.$inferInsert,
+      'kind' | 'amount' | 'occurredAt' | 'recordedByUserId'
+    >,
+  ) {
+    await this.database
+      .insert(orderPayments)
+      .values({ ...payment, orderId: order.id });
+    await this.database
+      .update(orders)
+      .set({ status: order.status })
       .where(and(eq(orders.id, order.id), eq(orders.shopId, order.shopId)));
   }
 }
