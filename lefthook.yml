@@ -1,7 +1,7 @@
 pre-commit:
   jobs:
     - name: biome
-      glob: "*.{ts,tsx,js,jsx,json,jsonc}"
+      glob: "{src,drizzle,scripts}/{*,**/*}.{ts,tsx,js,jsx,json,jsonc}"
       run: npx --no-install biome check --write {staged_files}
       stage_fixed: true
       fail_text: "Fix all lint, type, and comment violations. Never bypass the hook with --no-verify or suppression comments."

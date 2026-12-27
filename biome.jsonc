@@ -2,7 +2,9 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
     "includes": [
-      "**",
+      "src/**",
+      "drizzle/**",
+      "scripts/**",
       "!!**/dist",
       "!!**/.next",
       "!!**/node_modules",
