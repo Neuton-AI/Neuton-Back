@@ -1,16 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
-import { db, type Database } from '../../db/client.js';
-import { receipts, receiptItems, mediaUploads } from '../../db/schema/index.js';
+import { type Database, db } from '../../db/client.js';
+import { mediaUploads, receiptItems, receipts } from '../../db/schema/index.js';
 import type { Receipt, ReceiptItem } from '../../db/schema/receipts.js';
 import { conflict, notFound } from '../../lib/errors.js';
 import { verifyReceipt } from '../../lib/verifyReceipt.js';
 import type {
+  ReceiptDetailDto,
   ReceiptDto,
   ReceiptItemDto,
-  ReceiptQuery,
   ReceiptPatchInput,
-  ReceiptDetailDto,
+  ReceiptQuery,
   ReceiptStatusDto,
   VerifyReceiptInput,
 } from './contracts.js';
@@ -70,18 +70,19 @@ export function mapReceiptItem(row: ReceiptItem): ReceiptItemDto {
 
 @Injectable()
 export class ReceiptsPersistence {
-  constructor(
-    @Inject(RECEIPTS_DATABASE) readonly database: ReceiptDatabase = db,
-  ) {}
+  readonly database: ReceiptDatabase;
+
+  constructor(@Inject(RECEIPTS_DATABASE) database: ReceiptDatabase = db) {
+    this.database = database;
+  }
   async list(shopId: string, query: ReceiptQuery): Promise<ReceiptDto[]> {
     const conditions = [eq(receipts.shopId, shopId)];
     if (query.status) conditions.push(eq(receipts.status, query.status));
     if (query.search) {
       const pattern = `%${query.search}%`;
-      conditions.push(
-        or(
-          ilike(receipts.merchantName, pattern),
-          sql`EXISTS (
+      const searchCondition = or(
+        ilike(receipts.merchantName, pattern),
+        sql`EXISTS (
             SELECT 1 FROM ${mediaUploads}
             CROSS JOIN LATERAL jsonb_array_elements(${mediaUploads.sources}) AS source
             WHERE ${mediaUploads.receiptId} = ${receipts.id}
@@ -89,8 +90,10 @@ export class ReceiptsPersistence {
               AND ${mediaUploads.kind} = 'receipt'
               AND source->>'originalFilename' ILIKE ${pattern}
           )`,
-        )!,
       );
+      if (searchCondition) {
+        conditions.push(searchCondition);
+      }
     }
     const rows = await this.database
       .select()
@@ -146,7 +149,11 @@ export class ReceiptsPersistence {
       .select({ sources: mediaUploads.sources })
       .from(mediaUploads)
       .where(
-        and(eq(mediaUploads.receiptId, id), eq(mediaUploads.shopId, shopId), eq(mediaUploads.kind, 'receipt')),
+        and(
+          eq(mediaUploads.receiptId, id),
+          eq(mediaUploads.shopId, shopId),
+          eq(mediaUploads.kind, 'receipt'),
+        ),
       )
       .limit(1);
     return {
@@ -174,19 +181,31 @@ export class ReceiptsPersistence {
       );
     return row?.count ?? 0;
   }
-  edit(shopId: string, id: string, input: ReceiptPatchInput): Promise<ReceiptDto> {
+  edit(
+    shopId: string,
+    id: string,
+    input: ReceiptPatchInput,
+  ): Promise<ReceiptDto> {
     return this.database.transaction(async (tx) => {
-      const [existing] = await tx.select({ status: receipts.status })
-        .from(receipts).where(and(eq(receipts.id, id), eq(receipts.shopId, shopId)))
-        .limit(1).for('update');
+      const [existing] = await tx
+        .select({ status: receipts.status })
+        .from(receipts)
+        .where(and(eq(receipts.id, id), eq(receipts.shopId, shopId)))
+        .limit(1)
+        .for('update');
       if (!existing) throw notFound('Receipt not found');
       if (existing.status !== 'unverified') {
         throw conflict('Only an unverified receipt can be edited');
       }
-      const [row] = await tx.update(receipts)
+      const [row] = await tx
+        .update(receipts)
         .set({ merchantName: input.merchantName, updatedAt: new Date() })
-        .where(and(eq(receipts.id, id), eq(receipts.shopId, shopId))).returning();
-      return mapReceipt(row!);
+        .where(and(eq(receipts.id, id), eq(receipts.shopId, shopId)))
+        .returning();
+      if (!row) {
+        throw notFound('Receipt not found');
+      }
+      return mapReceipt(row);
     });
   }
   verify(
@@ -196,7 +215,7 @@ export class ReceiptsPersistence {
     input: VerifyReceiptInput,
   ) {
     return verifyReceipt({
-      db: this.database as Database,
+      db: this.database,
       shopId,
       userId,
       receiptId: id,
