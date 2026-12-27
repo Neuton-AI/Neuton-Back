@@ -1,12 +1,16 @@
 import { GoogleGenAI, type Part } from '@google/genai';
+import type { MediaKind } from '../db/schema/enums.js';
 import { env } from '../env.js';
+import { asNumber } from './extractionNumbers.js';
+import {
+  ExtractionTimeoutError,
+  isPermanentError,
+  isUnknownModelError,
+} from './jobErrors.js';
 import { geminiLogger } from './logger/index.js';
 import type { LogContext } from './logger/types.js';
-import { ExtractionTimeoutError, isPermanentError, isUnknownModelError } from './jobErrors.js';
 import { stripHtml } from './safeText.js';
-import type { MediaKind } from '../db/schema/enums.js';
-import { VOLUME_UNIT_ML, type BaseUnits } from './supermarket/conversion.js';
-import { asNumber } from './extractionNumbers.js';
+import { type BaseUnits, VOLUME_UNIT_ML } from './supermarket/conversion.js';
 
 export { asNumber } from './extractionNumbers.js';
 
@@ -194,12 +198,27 @@ const PROMPTS: Record<MediaKind, { instruction: string; schema: string }> = {
 
 const client = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
 
-function extractionNumberReader(kind: 'receipt' | 'recipe', context?: LogContext) {
+function extractionNumberReader(
+  kind: 'receipt' | 'recipe',
+  context?: LogContext,
+) {
   const logger = geminiLogger.child({ ...context, kind });
   return (value: unknown, field: string): number | null => {
     const number = asNumber(value);
-    if (typeof value === 'string' && number !== null && value !== String(number)) {
-      logger.info({ event: 'extraction_number_normalized', field, before: value, after: number }, 'OCR numeric text normalized');
+    if (
+      typeof value === 'string' &&
+      number !== null &&
+      value !== String(number)
+    ) {
+      logger.info(
+        {
+          event: 'extraction_number_normalized',
+          field,
+          before: value,
+          after: number,
+        },
+        'OCR numeric text normalized',
+      );
     }
     return number;
   };
@@ -223,10 +242,13 @@ function extractionObject(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Expected an extraction object');
   }
-  return value as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(value));
 }
 
-function extractionItems(value: unknown, optional = false): Record<string, unknown>[] {
+function extractionItems(
+  value: unknown,
+  optional = false,
+): Record<string, unknown>[] {
   if (optional && value == null) return [];
   if (!Array.isArray(value)) throw new Error('Expected an extraction array');
   return value.map(extractionObject);
@@ -244,7 +266,7 @@ function parseEstimatedEquivalents(
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
-  const raw = value as Record<string, unknown>;
+  const raw = extractionObject(value);
   const equivalents: RecipeEstimatedEquivalents = {};
   for (const unit of ['g', 'ml', 'each'] as const) {
     const amount = readNumber(raw[unit], `${field}.${unit}`);
@@ -255,12 +277,14 @@ function parseEstimatedEquivalents(
 }
 
 class UnusableResponseError extends Error {
-  constructor(
-    readonly model: string,
-    readonly reason: string,
-  ) {
+  readonly model: string;
+  readonly reason: string;
+
+  constructor(model: string, reason: string) {
     super(`model ${model} ${reason}`);
     this.name = 'UnusableResponseError';
+    this.model = model;
+    this.reason = reason;
   }
 }
 
@@ -273,15 +297,18 @@ export async function walkModels<T>(
   let lastError: unknown;
   let everyFailureWasUnknownModel = true;
 
-  for (let attempt = 1; attempt <= models.length; attempt++) {
+  for (const [index, model] of models.entries()) {
     signal?.throwIfAborted();
-    const model = models[attempt - 1]!;
+    const attempt = index + 1;
     const attemptContext = geminiLogger.child({ ...context, model, attempt });
     const startedAt = Date.now();
     try {
       const result = await call(model);
       signal?.throwIfAborted();
-      attemptContext.info({ durationMs: Date.now() - startedAt }, 'gemini model call succeeded');
+      attemptContext.info(
+        { durationMs: Date.now() - startedAt },
+        'gemini model call succeeded',
+      );
       return result;
     } catch (error) {
       signal?.throwIfAborted();
@@ -291,7 +318,10 @@ export async function walkModels<T>(
       lastError = error;
       if (!isUnknownModelError(error)) everyFailureWasUnknownModel = false;
 
-      attemptContext.warn({ err: error }, 'gemini model failed, trying the next model');
+      attemptContext.warn(
+        { err: error },
+        'gemini model failed, trying the next model',
+      );
     }
   }
 
@@ -313,18 +343,22 @@ async function runStructured<T>(
   const controller = new AbortController();
   const { signal } = controller;
   const timeout = new ExtractionTimeoutError(env.EXTRACTION_TIMEOUT_MS);
-  const timer = setTimeout(() => controller.abort(timeout), env.EXTRACTION_TIMEOUT_MS);
+  const timer = setTimeout(() => {
+    controller.abort(timeout);
+  }, env.EXTRACTION_TIMEOUT_MS);
   try {
     return await walkModels(
       MODELS,
       async (model) => {
         const response = await client.models.generateContent({
           model,
-          contents: [{ role: 'user', parts: [...parts, { text: instruction }] }],
+          contents: [
+            { role: 'user', parts: [...parts, { text: instruction }] },
+          ],
           config: {
             abortSignal: signal,
             responseMimeType: 'application/json',
-            responseSchema: JSON.parse(schema) as unknown as Record<string, unknown>,
+            responseSchema: extractionObject(JSON.parse(schema)),
             temperature: 0.1,
           },
         });
@@ -335,7 +369,10 @@ async function runStructured<T>(
           return normalize(parseJson(text), model);
         } catch (error) {
           if (error instanceof UnusableResponseError) throw error;
-          throw new UnusableResponseError(model, 'returned invalid extraction JSON');
+          throw new UnusableResponseError(
+            model,
+            'returned invalid extraction JSON',
+          );
         }
       },
       context,
@@ -352,15 +389,19 @@ export interface DocumentInput {
   sources?: { mimeType: string; data: string }[];
 }
 
-export const MULTI_SOURCE_INSTRUCTION = 'These ordered sources form ONE document. Read every source in the given order, preserving the internal page order of each PDF. Include content from later sources in the single combined result. Adjacent photos may overlap: remove only the same physical line visible again in the overlapping region. Preserve legitimate repeated items, ingredient lines and steps at distinct document positions; never deduplicate by name, SKU or matching amounts alone.';
+export const MULTI_SOURCE_INSTRUCTION =
+  'These ordered sources form ONE document. Read every source in the given order, preserving the internal page order of each PDF. Include content from later sources in the single combined result. Adjacent photos may overlap: remove only the same physical line visible again in the overlapping region. Preserve legitimate repeated items, ingredient lines and steps at distinct document positions; never deduplicate by name, SKU or matching amounts alone.';
 
 export function documentParts(input: DocumentInput): Part[] {
-  const sources = input.sources ?? [{ mimeType: input.mimeType, data: input.data }];
+  const sources = input.sources ?? [
+    { mimeType: input.mimeType, data: input.data },
+  ];
   if (sources.length === 1) return [{ inlineData: sources[0] }];
   return [
     { text: MULTI_SOURCE_INSTRUCTION },
     ...sources.flatMap((source, index) => [
-      { text: `Document source ${index + 1} of ${sources.length}` }, { inlineData: source },
+      { text: `Document source ${index + 1} of ${sources.length}` },
+      { inlineData: source },
     ]),
   ];
 }
@@ -377,7 +418,10 @@ export async function extractReceipt(
   );
 }
 
-function parseReceiptExtraction(value: unknown, context?: LogContext): ReceiptExtraction {
+function parseReceiptExtraction(
+  value: unknown,
+  context?: LogContext,
+): ReceiptExtraction {
   const raw = extractionObject(value);
   const readNumber = extractionNumberReader('receipt', context);
   return {
@@ -390,9 +434,12 @@ function parseReceiptExtraction(value: unknown, context?: LogContext): ReceiptEx
       const field = `items[${index}]`;
       const quantity = readNumber(item.quantity, `${field}.quantity`);
       const totalPrice = readNumber(item.totalPrice, `${field}.totalPrice`);
-      const ratio = quantity !== null && quantity !== 0 && totalPrice !== null
-        ? totalPrice / quantity : null;
-      const unitPrice = ratio !== null && Number.isFinite(ratio) ? +ratio.toFixed(2) : null;
+      const ratio =
+        quantity !== null && quantity !== 0 && totalPrice !== null
+          ? totalPrice / quantity
+          : null;
+      const unitPrice =
+        ratio !== null && Number.isFinite(ratio) ? +ratio.toFixed(2) : null;
       return {
         rawName: asString(item.rawName) ?? 'Unknown item',
         rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown item',
@@ -401,7 +448,10 @@ function parseReceiptExtraction(value: unknown, context?: LogContext): ReceiptEx
         srcUnit: asString(item.srcUnit),
         srcUnitAmount: readNumber(item.srcUnitAmount, `${field}.srcUnitAmount`),
         baseUnit: asBaseUnit(item.baseUnit),
-        baseUnitAmount: readNumber(item.baseUnitAmount, `${field}.baseUnitAmount`),
+        baseUnitAmount: readNumber(
+          item.baseUnitAmount,
+          `${field}.baseUnitAmount`,
+        ),
         rawSku: asString(item.rawSku),
         unitPrice,
         isSkuEnriched: false,
@@ -414,10 +464,18 @@ function parseReceiptExtraction(value: unknown, context?: LogContext): ReceiptEx
 
 export function parseRecipeSteps(value: unknown): RecipeExtraction['steps'] {
   if (!Array.isArray(value)) return [];
-  return value.map((entry, index) => {
-    const step = (entry ?? {}) as Record<string, unknown>;
-    return { stepNumber: index + 1, instruction: asString(step.instruction) ?? '' };
-  }).filter((step) => step.instruction.length > 0)
+  return value
+    .map((entry, index) => {
+      const step =
+        entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+          ? extractionObject(entry)
+          : {};
+      return {
+        stepNumber: index + 1,
+        instruction: asString(step.instruction) ?? '',
+      };
+    })
+    .filter((step) => step.instruction.length > 0)
     .map((step, index) => ({ ...step, stepNumber: index + 1 }));
 }
 
@@ -430,11 +488,23 @@ export async function extractRecipe(
     documentParts(inlineData),
     (value, modelVersion) => {
       const recipe = parseRecipeExtraction(value, context);
-      if (recipe.ingredients.some((ingredient) => ingredient.quantity === null)) {
-        throw new UnusableResponseError(modelVersion, 'returned a recipe ingredient without a numeric quantity');
+      if (
+        recipe.ingredients.some((ingredient) => ingredient.quantity === null)
+      ) {
+        throw new UnusableResponseError(
+          modelVersion,
+          'returned a recipe ingredient without a numeric quantity',
+        );
       }
-      if (recipe.ingredients.some((ingredient) => !ingredient.estimatedEquivalents)) {
-        throw new UnusableResponseError(modelVersion, 'returned a recipe ingredient without a positive equivalent');
+      if (
+        recipe.ingredients.some(
+          (ingredient) => !ingredient.estimatedEquivalents,
+        )
+      ) {
+        throw new UnusableResponseError(
+          modelVersion,
+          'returned a recipe ingredient without a positive equivalent',
+        );
       }
       return { ...recipe, modelVersion };
     },
@@ -442,7 +512,10 @@ export async function extractRecipe(
   );
 }
 
-export function parseRecipeExtraction(value: unknown, context?: LogContext): RecipeExtraction {
+export function parseRecipeExtraction(
+  value: unknown,
+  context?: LogContext,
+): RecipeExtraction {
   const raw = extractionObject(value);
   const readNumber = extractionNumberReader('recipe', context);
   const ingredients = extractionItems(raw.ingredients, true);
@@ -455,9 +528,8 @@ export function parseRecipeExtraction(value: unknown, context?: LogContext): Rec
     yieldUnit: asString(raw.yieldUnit),
     allergens: Array.isArray(raw.allergens)
       ? raw.allergens
-        .filter((a): a is string => typeof a === 'string')
-        .map((a) => stripHtml(a).trim())
-        .filter((a) => a.length > 0)
+          .flatMap((a) => (typeof a === 'string' ? [stripHtml(a).trim()] : []))
+          .filter((a) => a.length > 0)
       : [],
     steps: parseRecipeSteps(raw.steps),
     ingredients: ingredients.map((item, index) => {
@@ -474,20 +546,31 @@ export function parseRecipeExtraction(value: unknown, context?: LogContext): Rec
       const canonicalIngredient = asString(item.canonicalIngredient);
       const preparation = asString(item.preparation);
       const pieceDescriptor = asString(item.pieceDescriptor);
-      const estimateAssumedIngredient = asString(item.estimateAssumedIngredient);
-      const estimateAssumedPreparation = asString(item.estimateAssumedPreparation);
-      const estimatedEquivalents = parseEstimatedEquivalents(item.estimatedEquivalents, `${field}.estimatedEquivalents`, readNumber);
+      const estimateAssumedIngredient = asString(
+        item.estimateAssumedIngredient,
+      );
+      const estimateAssumedPreparation = asString(
+        item.estimateAssumedPreparation,
+      );
+      const estimatedEquivalents = parseEstimatedEquivalents(
+        item.estimatedEquivalents,
+        `${field}.estimatedEquivalents`,
+        readNumber,
+      );
 
-      if (canonicalIngredient !== null) ingredient.canonicalIngredient = canonicalIngredient;
+      if (canonicalIngredient !== null)
+        ingredient.canonicalIngredient = canonicalIngredient;
       if (preparation !== null) ingredient.preparation = preparation;
-      if (pieceDescriptor !== null) ingredient.pieceDescriptor = pieceDescriptor;
+      if (pieceDescriptor !== null)
+        ingredient.pieceDescriptor = pieceDescriptor;
       if (estimateAssumedIngredient !== null) {
         ingredient.estimateAssumedIngredient = estimateAssumedIngredient;
       }
       if (estimateAssumedPreparation !== null) {
         ingredient.estimateAssumedPreparation = estimateAssumedPreparation;
       }
-      if (estimatedEquivalents !== null) ingredient.estimatedEquivalents = estimatedEquivalents;
+      if (estimatedEquivalents !== null)
+        ingredient.estimatedEquivalents = estimatedEquivalents;
 
       return ingredient;
     }),
