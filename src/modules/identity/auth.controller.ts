@@ -89,12 +89,20 @@ function googleCallbackResult(
 
 @Controller('api/v1/auth')
 export class AuthController {
+  private readonly auth: AuthService;
+  private readonly sessions: SessionService;
+  private readonly google: GoogleFlowService | null;
+
   constructor(
-    @Inject(AuthService) private readonly auth: AuthService,
-    @Inject(SessionService) private readonly sessions: SessionService,
+    @Inject(AuthService) auth: AuthService,
+    @Inject(SessionService) sessions: SessionService,
     @Inject(GoogleFlowService)
-    private readonly google: GoogleFlowService | null,
-  ) {}
+    google: GoogleFlowService | null,
+  ) {
+    this.auth = auth;
+    this.sessions = sessions;
+    this.google = google;
+  }
 
   @Post('csrf')
   @HttpCode(200)

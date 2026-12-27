@@ -1,11 +1,15 @@
-import { Inject, Injectable } from '@nestjs/common';
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import type { ActorRequest } from './actor-request.js';
 import { IdentityService } from './identity.service.js';
 
 @Injectable()
 export class ShopGuard implements CanActivate {
-  constructor(@Inject(IdentityService) private readonly identity: IdentityService) {}
+  private readonly identity: IdentityService;
+
+  constructor(@Inject(IdentityService) identity: IdentityService) {
+    this.identity = identity;
+  }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<ActorRequest>();
@@ -14,7 +18,10 @@ export class ShopGuard implements CanActivate {
       request,
       shopId: typeof shopHeader === 'string' ? shopHeader : undefined,
     });
-    request.log = request.log.child({ userId: identity.user.id, shopId: identity.shop.id });
+    request.log = request.log.child({
+      userId: identity.user.id,
+      shopId: identity.shop.id,
+    });
     request.actor = {
       ...identity,
       requestId: request.requestId,

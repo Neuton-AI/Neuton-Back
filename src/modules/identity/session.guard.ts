@@ -1,24 +1,28 @@
 import {
-  Inject,
-  Injectable,
+  type CanActivate,
   createParamDecorator,
   type ExecutionContext,
-  type CanActivate,
+  Inject,
+  Injectable,
 } from '@nestjs/common';
 import type { HttpRequest } from '../../http/request-context.js';
-import { IdentityService } from './identity.service.js';
-import type { ActorContext } from './contracts.js';
 import { unauthorized } from '../../lib/errors.js';
+import type { ActorContext } from './contracts.js';
+import { IdentityService } from './identity.service.js';
 import type { SessionRecord } from './session.service.js';
-export type SessionActor = Omit<ActorContext, 'shop' | 'role'> & { session?: SessionRecord };
+export type SessionActor = Omit<ActorContext, 'shop' | 'role'> & {
+  session?: SessionRecord;
+};
 interface SessionRequest extends HttpRequest {
   sessionActor?: SessionActor;
 }
 @Injectable()
 export class SessionGuard implements CanActivate {
-  constructor(
-    @Inject(IdentityService) private readonly identity: IdentityService,
-  ) {}
+  private readonly identity: IdentityService;
+
+  constructor(@Inject(IdentityService) identity: IdentityService) {
+    this.identity = identity;
+  }
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<SessionRequest>();
     const { user, session } = await this.identity.authenticate(request);
