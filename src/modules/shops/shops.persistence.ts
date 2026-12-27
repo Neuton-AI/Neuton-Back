@@ -1,20 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
-import { db, type Database } from '../../db/client.js';
-import {
-  shops,
-  shopMembers,
-  users,
-  type Shop,
-} from '../../db/schema/index.js';
-import { generateUniqueSlug } from '../../lib/slug.js';
-import { conflict, notFound } from '../../lib/errors.js';
-import type { ShopContext } from '../identity/contracts.js';
 import type { z } from 'zod';
+import { type Database, db } from '../../db/client.js';
+import { type Shop, shopMembers, shops, users } from '../../db/schema/index.js';
+import { conflict, notFound } from '../../lib/errors.js';
+import { generateUniqueSlug } from '../../lib/slug.js';
+import type { ShopContext } from '../identity/contracts.js';
 import type {
-  ShopDto,
-  ProfileDto,
   createShopSchema,
+  ProfileDto,
+  ShopDto,
   shopSettingsSchema,
   updateProfileSchema,
 } from './contracts.js';
@@ -44,7 +39,9 @@ const profileColumns = {
   updatedAt: users.updatedAt,
 };
 
-function mapProfile(row: Pick<typeof users.$inferSelect, keyof typeof profileColumns>): ProfileDto {
+function mapProfile(
+  row: Pick<typeof users.$inferSelect, keyof typeof profileColumns>,
+): ProfileDto {
   return {
     id: row.id,
     fullName: row.fullName,
@@ -55,13 +52,19 @@ function mapProfile(row: Pick<typeof users.$inferSelect, keyof typeof profileCol
 }
 @Injectable()
 export class ShopsPersistence {
-  constructor(@Inject(SHOPS_DATABASE) readonly database: Database = db) {}
+  readonly database: Database;
+
+  constructor(@Inject(SHOPS_DATABASE) database: Database = db) {
+    this.database = database;
+  }
   async membership(userId: string, shopId: string) {
     const [row] = await this.database
       .select({ role: shopMembers.role, shop: shops })
       .from(shopMembers)
       .innerJoin(shops, eq(shops.id, shopMembers.shopId))
-      .where(and(eq(shopMembers.userId, userId), eq(shopMembers.shopId, shopId)))
+      .where(
+        and(eq(shopMembers.userId, userId), eq(shopMembers.shopId, shopId)),
+      )
       .limit(1);
     if (!row) return null;
     return { role: row.role, shop: mapShop(row.shop) };
@@ -83,10 +86,7 @@ export class ShopsPersistence {
   }
   async create(userId: string, body: z.infer<typeof createShopSchema>) {
     return this.database.transaction(async (tx) => {
-      const slug = await generateUniqueSlug(
-        body.name,
-        tx as unknown as Database,
-      );
+      const slug = await generateUniqueSlug(body.name, tx);
       const [shop] = await tx
         .insert(shops)
         .values({

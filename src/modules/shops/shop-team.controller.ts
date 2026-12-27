@@ -33,9 +33,11 @@ import { ShopTeamService } from './shop-team.service.js';
 @Controller('api/v1/shop/team')
 @UseGuards(ShopGuard)
 export class ShopTeamController {
-  constructor(
-    @Inject(ShopTeamService) private readonly team: ShopTeamService,
-  ) {}
+  private readonly team: ShopTeamService;
+
+  constructor(@Inject(ShopTeamService) team: ShopTeamService) {
+    this.team = team;
+  }
 
   @Get('members')
   @Header('Cache-Control', 'no-store')
@@ -111,9 +113,11 @@ export class ShopTeamController {
 @Controller('api/v1/shop-invitations')
 @UseGuards(SessionGuard)
 export class ShopInvitationsController {
-  constructor(
-    @Inject(ShopTeamService) private readonly team: ShopTeamService,
-  ) {}
+  private readonly team: ShopTeamService;
+
+  constructor(@Inject(ShopTeamService) team: ShopTeamService) {
+    this.team = team;
+  }
 
   @Get()
   @Header('Cache-Control', 'no-store')

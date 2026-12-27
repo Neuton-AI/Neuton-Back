@@ -36,7 +36,11 @@ import {
 import { ShopsService } from './shops.service.js';
 @Controller('api/v1')
 export class ShopsController {
-  constructor(@Inject(ShopsService) private readonly shops: ShopsService) {}
+  private readonly shops: ShopsService;
+
+  constructor(@Inject(ShopsService) shops: ShopsService) {
+    this.shops = shops;
+  }
   @Get('session')
   @Header('Cache-Control', 'no-store')
   @UseGuards(SessionGuard)
