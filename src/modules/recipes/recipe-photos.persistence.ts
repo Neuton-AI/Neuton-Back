@@ -154,7 +154,7 @@ async function loadReadyStagedPhotos(
   }
   for (const id of newAddIds) {
     const staged = stagedById.get(id);
-    if (!staged || staged.status !== 'ready' || !staged.storagePath) {
+    if (staged?.status !== 'ready' || !staged.storagePath) {
       throw badRequest(
         'One or more photos have not finished staging for this recipe.',
         { photoId: id },
@@ -621,7 +621,7 @@ export class RecipePhotosPersistence {
     }
 
     const rawPath = existing.rawStoragePath;
-    if (!rawPath || !rawPath.startsWith(`${input.shopId}/`)) {
+    if (!rawPath?.startsWith(`${input.shopId}/`)) {
       throw notFound('Staged photo not found');
     }
 
@@ -803,10 +803,7 @@ export class RecipePhotosPersistence {
       )
       .limit(1);
 
-    if (
-      !photo?.storagePath ||
-      !photo.storagePath.startsWith(`${input.shopId}/`)
-    ) {
+    if (!photo?.storagePath?.startsWith(`${input.shopId}/`)) {
       throw notFound('Photo not found');
     }
 

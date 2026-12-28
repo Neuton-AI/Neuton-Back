@@ -99,8 +99,7 @@ export function createPaddleCheckoutApi(
         }
       }
       if (
-        !result ||
-        result.status !== 'active' ||
+        result?.status !== 'active' ||
         result.custom_data?.neuton_shop !== shopId
       ) {
         throw new AppError(

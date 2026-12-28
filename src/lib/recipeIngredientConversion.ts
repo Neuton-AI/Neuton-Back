@@ -496,16 +496,10 @@ function areClassifiedIdentitiesCompatible(
   if (recipeIdentity.canonical === productIdentity.canonical) {
     return true;
   }
-  if (
-    productIdentity.compatibleChildren !== undefined &&
-    productIdentity.compatibleChildren.includes(recipeIdentity.canonical)
-  ) {
+  if (productIdentity.compatibleChildren?.includes(recipeIdentity.canonical)) {
     return true;
   }
-  if (
-    recipeIdentity.compatibleChildren !== undefined &&
-    recipeIdentity.compatibleChildren.includes(productIdentity.canonical)
-  ) {
+  if (recipeIdentity.compatibleChildren?.includes(productIdentity.canonical)) {
     return true;
   }
   return false;

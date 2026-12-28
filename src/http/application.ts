@@ -154,7 +154,7 @@ export async function configureHttpApplication(
         limit: 12,
         standardHeaders: 'draft-8',
         legacyHeaders: false,
-        handler: (req, res) =>
+        handler: (_req, res) =>
           res.status(429).json({
             error: {
               code: 'RATE_LIMIT_EXCEEDED',
@@ -171,7 +171,7 @@ export async function configureHttpApplication(
       limit: options.rateLimit.max,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
-      handler: (req, res) =>
+      handler: (_req, res) =>
         res.status(429).json({
           error: {
             code: 'RATE_LIMIT_EXCEEDED',
