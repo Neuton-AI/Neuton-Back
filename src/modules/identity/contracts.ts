@@ -1,7 +1,7 @@
 import type { ShopRole } from '../../db/schema/enums.js';
 import type { Logger } from '../../lib/logger/types.js';
 
-export interface AuthUser {
+interface AuthUser {
   id: string;
   email: string | null;
   fullName: string | null;

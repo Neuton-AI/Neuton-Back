@@ -57,8 +57,14 @@ function jobLogContext(data: MediaJobData, job: ProcessingJob) {
 type WorkerTransactionDatabase =
   Database | Parameters<Parameters<Database['transaction']>[0]>[0];
 
+type CommitEffect = () => void | Promise<void>;
+
+export type WorkerCommitDeps = Omit<WorkerDeps, 'db'> & {
+  db: WorkerTransactionDatabase;
+};
+
 export interface WorkerDeps {
-  afterCommit?: (effect: () => Promise<void>) => void;
+  afterCommit?: (effect: CommitEffect) => void;
   db: Database;
   getObjectBytes: (key: string) => Promise<Uint8Array>;
   extractReceipt: typeof extractReceipt;
@@ -138,7 +144,7 @@ export async function processReceipt(
     deadline,
     shop.countryCode,
   );
-  const effects: (() => Promise<void>)[] = [];
+  const effects: CommitEffect[] = [];
   await deps.db.transaction((tx) =>
     save({
       ...deps,
@@ -200,9 +206,7 @@ async function prepareReceipt(
     startedAt,
   );
   await job.updateProgress(30);
-  return async (
-    transactionDeps: Omit<WorkerDeps, 'db'> & { db: WorkerTransactionDatabase },
-  ) => {
+  return async (transactionDeps: WorkerCommitDeps) => {
     await saveReceipt(
       transactionDeps.db,
       data,
@@ -271,7 +275,7 @@ async function prepareRecipe(
     deps.searchProductForCountry(shop.countryCode),
   );
 
-  return (transactionDeps: WorkerDeps) =>
+  return (transactionDeps: WorkerCommitDeps) =>
     saveRecipe(
       transactionDeps,
       data,
@@ -295,7 +299,7 @@ export class DocumentProcessingService {
     this.deps = deps;
   }
   async run(data: MediaJobData, job: ProcessingJob) {
-    const effects: Array<() => Promise<void>> = [];
+    const effects: CommitEffect[] = [];
     const deps: WorkerDeps = {
       ...this.deps,
       afterCommit: (effect) => {

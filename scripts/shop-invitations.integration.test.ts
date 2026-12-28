@@ -1,11 +1,19 @@
-import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import postgres from 'postgres';
 import request from 'supertest';
+import { z } from 'zod';
+import type { HttpOptions } from '../src/http/application.js';
+import { readIdentityTestCookies } from './support/identityTestCookies.js';
 import { waitForBlockedTransactions } from './support/postgresLocks.js';
+import { requireTestValue } from './support/requireTestValue.js';
+import {
+  skipWithoutDisposableDatabase,
+  testDatabaseUrl,
+} from './support/testEnv.js';
+import { readTestResponseField } from './support/testResponse.js';
 
 const origin = 'https://app.example.test';
 process.env.APP_ORIGIN = origin;
@@ -16,38 +24,68 @@ const searchPath = '/api/v1/shop/team/accounts/search';
 const rosterPath = '/api/v1/shop/team/members';
 
 function cookieFrom(response: request.Response, name: string) {
-  const cookies = response.headers['set-cookie'] as unknown as string[];
-  const cookie = cookies?.find((value) => value.startsWith(`${name}=`));
+  const cookies = readIdentityTestCookies(response.headers['set-cookie']);
+  const cookie = cookies.find((value) => value.startsWith(`${name}=`));
   assert.ok(cookie, `Expected ${name} cookie`);
-  return cookie.split(';')[0]!;
+  return requireTestValue(cookie.split(';')[0]);
 }
 
-async function invitationFixture(observe?: (event: Record<string, unknown>) => void) {
+function responseArray(body: unknown, field: string): unknown[] {
+  return z.array(z.unknown()).parse(readTestResponseField(body, field));
+}
+
+async function invitationFixture(observe?: HttpOptions['observe']) {
   const { AppModule } = await import('../src/app.js');
   const { testApplication } = await import('./support/httpClient.js');
-  const app = await testApplication(AppModule, [], { origins: [origin], observe });
+  const app = await testApplication(AppModule, [], {
+    origins: [origin],
+    observe,
+  });
   await app.listen(0, '127.0.0.1');
   const api = request(app.getHttpServer());
-  const getProof = (cookie = '') => api.post('/api/v1/auth/csrf').set({ Origin: origin, Cookie: cookie }).expect(200);
+  const getProof = (cookie = '') =>
+    api
+      .post('/api/v1/auth/csrf')
+      .set({ Origin: origin, Cookie: cookie })
+      .expect(200);
   async function account(name: string) {
     const email = `${randomUUID()}@example.test`;
     const context = await getProof();
-    const created = await api.post('/api/v1/auth/signup').set({
-      Origin: origin,
-      Cookie: cookieFrom(context, '__Host-neuton-context'),
-      'X-CSRF-Token': context.body.token as string,
-    }).send({ email, password: 'testpass10', fullName: name }).expect(201);
+    const created = await api
+      .post('/api/v1/auth/signup')
+      .set({
+        Origin: origin,
+        Cookie: cookieFrom(context, '__Host-neuton-context'),
+        'X-CSRF-Token': z
+          .string()
+          .parse(readTestResponseField(context.body, 'token')),
+      })
+      .send({ email, password: 'testpass10', fullName: name })
+      .expect(201);
     const Cookie = cookieFrom(created, '__Host-neuton-session');
     const proof = await getProof(Cookie);
     return {
-      id: created.body.user.id as string,
+      id: z.string().parse(readTestResponseField(created.body, 'user', 'id')),
       email,
-      headers: { Origin: origin, Cookie, 'X-CSRF-Token': proof.body.token as string },
+      headers: {
+        Origin: origin,
+        Cookie,
+        'X-CSRF-Token': z
+          .string()
+          .parse(readTestResponseField(proof.body, 'token')),
+      },
     };
   }
-  async function shop(owner: Awaited<ReturnType<typeof account>>, name: string) {
-    const result = await api.post('/api/v1/shops').set(owner.headers).send({ name, countryCode: 'IL' }).expect(201);
-    return result.body.shop.id as string;
+  async function shop(
+    owner: Awaited<ReturnType<typeof account>>,
+    name: string,
+  ) {
+    const result = await api
+      .post('/api/v1/shops')
+      .set(owner.headers)
+      .send({ name, countryCode: 'IL' })
+      .expect(201);
+    return z.string().parse(readTestResponseField(result.body, 'shop', 'id'));
   }
   return { app, api, account, shop };
 }
@@ -60,33 +98,64 @@ test('a committed invitation reaches only the connected recipient, without an ac
   const abort = new AbortController();
   try {
     const [owner, recipient, other] = await Promise.all([
-      account('Live invite owner'), account('Live invite recipient'), account('Other account'),
+      account('Live invite owner'),
+      account('Live invite recipient'),
+      account('Other account'),
     ]);
     const shopId = await shop(owner, 'Live invitations');
-    const { port } = app.getHttpServer().address() as { port: number };
+    const address = app.getHttpServer().address();
+    assert.ok(typeof address === 'object' && address !== null);
+    const { port } = address;
     const url = `http://127.0.0.1:${port}${inboxPath}/events`;
     assert.equal((await fetch(url)).status, 401);
     const openStream = async (Cookie: string) => {
-      const response = await fetch(url, { headers: { Cookie }, signal: abort.signal });
+      const response = await fetch(url, {
+        headers: { Cookie },
+        signal: abort.signal,
+      });
       assert.equal(response.status, 200);
-      assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
-      const reader = response.body!.getReader();
-      const read = async () => new TextDecoder().decode((await reader.read()).value);
+      assert.match(
+        response.headers.get('content-type') ?? '',
+        /text\/event-stream/,
+      );
+      const reader: ReadableStreamDefaultReader<Uint8Array> = requireTestValue(
+        response.body,
+      ).getReader();
+      const read = async () => {
+        const frame = await reader.read();
+        return new TextDecoder().decode(frame.done ? undefined : frame.value);
+      };
       assert.equal(await read(), 'event: invitations-changed\ndata: {}\n\n');
       return read;
     };
     const [readRecipient, readOther] = await Promise.all([
-      openStream(recipient.headers.Cookie), openStream(other.headers.Cookie),
+      openStream(recipient.headers.Cookie),
+      openStream(other.headers.Cookie),
     ]);
     t.mock.method(Math, 'random', () => 0);
     const otherEvent = readOther().catch(() => undefined);
-    await api.post(outgoingPath).set({ ...owner.headers, 'x-shop-id': shopId })
-      .send({ recipientId: recipient.id, offeredRole: 'member' }).expect(201);
-    assert.equal(await readRecipient(), 'event: invitations-changed\ndata: {}\n\n');
+    await api
+      .post(outgoingPath)
+      .set({ ...owner.headers, 'x-shop-id': shopId })
+      .send({ recipientId: recipient.id, offeredRole: 'member' })
+      .expect(201);
+    assert.equal(
+      await readRecipient(),
+      'event: invitations-changed\ndata: {}\n\n',
+    );
     const inbox = await api.get(inboxPath).set(recipient.headers).expect(200);
-    assert.equal(inbox.body.invitations[0].shopId, shopId);
-    assert.equal(inbox.body.invitations[0].readAt, null);
-    assert.equal(await Promise.race([otherEvent, delay(400, 'no event')]), 'no event');
+    assert.equal(
+      readTestResponseField(inbox.body, 'invitations', 0, 'shopId'),
+      shopId,
+    );
+    assert.equal(
+      readTestResponseField(inbox.body, 'invitations', 0, 'readAt'),
+      null,
+    );
+    assert.equal(
+      await Promise.race([otherEvent, delay(400, 'no event')]),
+      'no event',
+    );
   } finally {
     abort.abort();
     await app.close();
@@ -96,7 +165,7 @@ test('a committed invitation reaches only the connected recipient, without an ac
 test('invitation storage enforces pending uniqueness, allowed roles and tenant deletion rules', {
   skip: skipWithoutDisposableDatabase,
 }, async () => {
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   const shopId = randomUUID();
   const inviteeId = randomUUID();
   const otherId = randomUUID();
@@ -107,14 +176,28 @@ test('invitation storage enforces pending uniqueness, allowed roles and tenant d
       await tx`INSERT INTO users (id, email)
         VALUES (${inviteeId}, ${`${inviteeId}@example.test`}), (${otherId}, ${`${otherId}@example.test`})`;
 
-      const insertInvite = (sql: typeof tx, recipientId: string, role = 'member') => sql`
+      const insertInvite = (
+        sql: typeof tx,
+        recipientId: string,
+        role = 'member',
+      ) => sql`
         INSERT INTO shop_invitations (shop_id, recipient_id, offered_role)
         VALUES (${shopId}, ${recipientId}, ${role}) RETURNING status, read_at, resolved_at
       `;
       const [pending] = await insertInvite(tx, inviteeId);
-      assert.deepEqual(pending, { status: 'pending', read_at: null, resolved_at: null });
-      await assert.rejects(tx.savepoint((sql) => insertInvite(sql, inviteeId, 'admin')), { code: '23505' });
-      await assert.rejects(tx.savepoint((sql) => insertInvite(sql, otherId, 'owner')), { code: '23514' });
+      assert.deepEqual(pending, {
+        status: 'pending',
+        read_at: null,
+        resolved_at: null,
+      });
+      await assert.rejects(
+        tx.savepoint((sql) => insertInvite(sql, inviteeId, 'admin')),
+        { code: '23505' },
+      );
+      await assert.rejects(
+        tx.savepoint((sql) => insertInvite(sql, otherId, 'owner')),
+        { code: '23514' },
+      );
       await tx`UPDATE shop_invitations SET status = 'declined', resolved_at = now()
         WHERE shop_id = ${shopId} AND recipient_id = ${inviteeId}`;
       await insertInvite(tx, inviteeId, 'admin');
@@ -123,9 +206,13 @@ test('invitation storage enforces pending uniqueness, allowed roles and tenant d
       await tx`DELETE FROM users WHERE id = ${inviteeId}`;
       const remaining = await tx<{ recipient_id: string }[]>`
         SELECT recipient_id FROM shop_invitations WHERE shop_id = ${shopId}`;
-      assert.deepEqual(remaining.map((row) => row.recipient_id), [otherId]);
+      assert.deepEqual(
+        remaining.map((row) => row.recipient_id),
+        [otherId],
+      );
       await tx`DELETE FROM shops WHERE id = ${shopId}`;
-      const afterShopDelete = await tx`SELECT id FROM shop_invitations WHERE shop_id = ${shopId}`;
+      const afterShopDelete =
+        await tx`SELECT id FROM shop_invitations WHERE shop_id = ${shopId}`;
       assert.equal(afterShopDelete.length, 0);
       await tx`DELETE FROM users WHERE id = ${otherId}`;
     });
@@ -139,7 +226,7 @@ test('all roles can see the active shop roster including the Owner', {
   timeout: 30000,
 }, async () => {
   const { app, api, account, shop } = await invitationFixture();
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Roster Owner');
     const admin = await account('Alex Admin');
@@ -157,17 +244,36 @@ test('all roles can see the active shop roster including the Owner', {
     const adminRoster = await roster(admin).expect(200);
     const memberRoster = await roster(member).expect(200);
     await roster(owner, otherShopId).expect(403);
-    const response = await roster(owner).expect('Cache-Control', 'no-store').expect(200);
+    const response = await roster(owner)
+      .expect('Cache-Control', 'no-store')
+      .expect(200);
     assert.deepEqual(adminRoster.body, response.body);
     assert.deepEqual(memberRoster.body, response.body);
     const memberships = await connection<{ id: string; user_id: string }[]>`
       SELECT id, user_id FROM shop_members WHERE shop_id = ${shopId}
     `;
-    assert.deepEqual(response.body, { members: [
-      { id: memberships.find((row) => row.user_id === owner.id)?.id, fullName: 'Roster Owner', email: owner.email, role: 'owner' },
-      { id: memberships.find((row) => row.user_id === admin.id)?.id, fullName: 'Alex Admin', email: admin.email, role: 'admin' },
-      { id: memberships.find((row) => row.user_id === member.id)?.id, fullName: 'Maya Member', email: member.email, role: 'member' },
-    ] });
+    assert.deepEqual(response.body, {
+      members: [
+        {
+          id: memberships.find((row) => row.user_id === owner.id)?.id,
+          fullName: 'Roster Owner',
+          email: owner.email,
+          role: 'owner',
+        },
+        {
+          id: memberships.find((row) => row.user_id === admin.id)?.id,
+          fullName: 'Alex Admin',
+          email: admin.email,
+          role: 'admin',
+        },
+        {
+          id: memberships.find((row) => row.user_id === member.id)?.id,
+          fullName: 'Maya Member',
+          email: member.email,
+          role: 'member',
+        },
+      ],
+    });
   } finally {
     await app.close();
     await connection.end();
@@ -179,38 +285,71 @@ test('only the selected shop owner can change teammate roles, and existing sessi
   timeout: 45000,
 }, async () => {
   const { app, api, account, shop } = await invitationFixture();
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Role Shop Owner');
     const member = await account('Role Shop Member');
     const admin = await account('Role Shop Admin');
     const shopId = await shop(owner, 'Role Shop');
     const otherShopId = await shop(owner, 'Independent Role Shop');
-    const memberships = await connection<{ id: string; shop_id: string; user_id: string }[]>`
+    const memberships = await connection<
+      { id: string; shop_id: string; user_id: string }[]
+    >`
       INSERT INTO shop_members (shop_id, user_id, role) VALUES
         (${shopId}, ${member.id}, 'member'), (${shopId}, ${admin.id}, 'admin'),
         (${otherShopId}, ${member.id}, 'member')
       RETURNING id, shop_id, user_id
     `;
-    const target = memberships.find((item) => item.shop_id === shopId && item.user_id === member.id)!;
+    const target = requireTestValue(
+      memberships.find(
+        (item) => item.shop_id === shopId && item.user_id === member.id,
+      ),
+    );
     const [ownerMembership] = await connection<{ id: string }[]>`
       SELECT id FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${owner.id}
     `;
     const endpoint = (id = target.id) => `${rosterPath}/${id}`;
-    const change = (actor: typeof owner, role: string, scope = shopId, id = target.id) =>
-      api.patch(endpoint(id)).set({ ...actor.headers, 'X-Shop-Id': scope }).send({ role });
-    const editSettings = (scope = shopId) => api.patch('/api/v1/shop')
-      .set({ ...member.headers, 'X-Shop-Id': scope }).send({ targetProfitMargin: 42 });
-    const readSettings = (scope = shopId) => api.get('/api/v1/shop')
-      .set({ ...member.headers, 'X-Shop-Id': scope });
+    const change = (
+      actor: typeof owner,
+      role: string,
+      scope = shopId,
+      id = target.id,
+    ) =>
+      api
+        .patch(endpoint(id))
+        .set({ ...actor.headers, 'X-Shop-Id': scope })
+        .send({ role });
+    const editSettings = (scope = shopId) =>
+      api
+        .patch('/api/v1/shop')
+        .set({ ...member.headers, 'X-Shop-Id': scope })
+        .send({ targetProfitMargin: 42 });
+    const readSettings = (scope = shopId) =>
+      api.get('/api/v1/shop').set({ ...member.headers, 'X-Shop-Id': scope });
 
-    await api.patch(endpoint()).set('X-Shop-Id', shopId).send({ role: 'admin' }).expect(401);
-    await api.patch(endpoint()).set({ Origin: origin, Cookie: owner.headers.Cookie, 'X-Shop-Id': shopId })
-      .send({ role: 'admin' }).expect(403);
+    await api
+      .patch(endpoint())
+      .set('X-Shop-Id', shopId)
+      .send({ role: 'admin' })
+      .expect(401);
+    await api
+      .patch(endpoint())
+      .set({
+        Origin: origin,
+        Cookie: owner.headers.Cookie,
+        'X-Shop-Id': shopId,
+      })
+      .send({ role: 'admin' })
+      .expect(403);
     await change(admin, 'admin').expect(403);
     await change(member, 'admin').expect(403);
     await change(owner, 'owner').expect(400);
-    await change(owner, 'admin', shopId, ownerMembership!.id).expect(404);
+    await change(
+      owner,
+      'admin',
+      shopId,
+      requireTestValue(ownerMembership).id,
+    ).expect(404);
     await change(owner, 'admin', otherShopId).expect(404);
     await editSettings().expect(403);
     await readSettings().expect(403);
@@ -223,13 +362,25 @@ test('only the selected shop owner can change teammate roles, and existing sessi
     await readSettings(otherShopId).expect(403);
     await change(owner, 'member').expect(204);
     await readSettings().expect(403);
-    await api.get('/api/v1/orders').set({ ...member.headers, 'X-Shop-Id': shopId }).expect(200);
-    const roleEvents = await connection<{ metadata: { previousRole: string; role: string } }[]>`
+    await api
+      .get('/api/v1/orders')
+      .set({ ...member.headers, 'X-Shop-Id': shopId })
+      .expect(200);
+    const roleEvents = await connection<
+      { metadata: { previousRole: string; role: string } }[]
+    >`
       SELECT metadata FROM audit_logs WHERE shop_id = ${shopId} AND resource_id = ${target.id}
         AND event_type = 'SHOP_MEMBER_ROLE_CHANGED'
     `;
-    assert.deepEqual(roleEvents.map(({ metadata }) => [metadata.previousRole, metadata.role]).sort(),
-      [['admin', 'member'], ['member', 'admin']]);
+    assert.deepEqual(
+      roleEvents
+        .map(({ metadata }) => [metadata.previousRole, metadata.role])
+        .sort(),
+      [
+        ['admin', 'member'],
+        ['member', 'admin'],
+      ],
+    );
   } finally {
     await app.close();
     await connection.end();
@@ -241,7 +392,7 @@ test('owner removal revokes existing access only in the selected shop and allows
   timeout: 45000,
 }, async () => {
   const { app, api, account, shop } = await invitationFixture();
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Removal Owner');
     const teammate = await account('Removed Teammate');
@@ -249,12 +400,26 @@ test('owner removal revokes existing access only in the selected shop and allows
     const otherShopId = await shop(teammate, 'Teammate Own Shop');
     const ownerHeaders = { ...owner.headers, 'X-Shop-Id': shopId };
     const teammateHeaders = { ...teammate.headers, 'X-Shop-Id': shopId };
-    const send = () => api.post(outgoingPath).set(ownerHeaders)
-      .send({ recipientId: teammate.id, offeredRole: 'admin' }).expect(201);
-    const firstInvite = (await send()).body.invitation.id as string;
-    await api.post(`${inboxPath}/${firstInvite}/accept`).set(teammate.headers).expect(200);
+    const send = () =>
+      api
+        .post(outgoingPath)
+        .set(ownerHeaders)
+        .send({ recipientId: teammate.id, offeredRole: 'admin' })
+        .expect(201);
+    const firstInvite = z
+      .string()
+      .parse(readTestResponseField((await send()).body, 'invitation', 'id'));
+    await api
+      .post(`${inboxPath}/${firstInvite}/accept`)
+      .set(teammate.headers)
+      .expect(200);
     const roster = await api.get(rosterPath).set(ownerHeaders).expect(200);
-    const membershipId = roster.body.members.find(({ role }: { role: string }) => role === 'admin').id as string;
+    const members = z
+      .array(z.object({ id: z.string(), role: z.string() }))
+      .parse(readTestResponseField(roster.body, 'members'));
+    const { id: membershipId } = requireTestValue(
+      members.find(({ role }) => role === 'admin'),
+    );
     const endpoint = `${rosterPath}/${membershipId}`;
     const [ownerMembership] = await connection<{ id: string }[]>`
       SELECT id FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${owner.id}
@@ -262,24 +427,67 @@ test('owner removal revokes existing access only in the selected shop and allows
 
     await api.get('/api/v1/shop').set(teammateHeaders).expect(200);
     await api.delete(endpoint).set('X-Shop-Id', shopId).expect(401);
-    await api.delete(endpoint).set({ Origin: origin, Cookie: owner.headers.Cookie, 'X-Shop-Id': shopId }).expect(403);
+    await api
+      .delete(endpoint)
+      .set({
+        Origin: origin,
+        Cookie: owner.headers.Cookie,
+        'X-Shop-Id': shopId,
+      })
+      .expect(403);
     await api.delete(endpoint).set(teammateHeaders).expect(403);
-    await api.delete(`${rosterPath}/${ownerMembership!.id}`).set(ownerHeaders).expect(404);
-    await api.delete(endpoint).set(ownerHeaders).expect('Cache-Control', 'no-store').expect(204);
+    await api
+      .delete(`${rosterPath}/${requireTestValue(ownerMembership).id}`)
+      .set(ownerHeaders)
+      .expect(404);
+    await api
+      .delete(endpoint)
+      .set(ownerHeaders)
+      .expect('Cache-Control', 'no-store')
+      .expect(204);
     await api.delete(endpoint).set(ownerHeaders).expect(404);
-    await api.patch(endpoint).set(ownerHeaders).send({ role: 'member' }).expect(404);
+    await api
+      .patch(endpoint)
+      .set(ownerHeaders)
+      .send({ role: 'member' })
+      .expect(404);
     await api.get('/api/v1/shop').set(teammateHeaders).expect(403);
-    await api.get('/api/v1/shop').set({ ...teammateHeaders, 'X-Shop-Id': otherShopId }).expect(200);
-    const remaining = (await api.get('/api/v1/session').set(teammate.headers).expect(200)).body.memberships;
-    assert.deepEqual(remaining.map((item: { shop: { id: string }; role: string }) => [item.shop.id, item.role]),
-      [[otherShopId, 'owner']]);
-    await api.post(`${inboxPath}/${firstInvite}/accept`).set(teammate.headers).expect(409);
-    assert.notEqual((await send()).body.invitation.id, firstInvite);
+    await api
+      .get('/api/v1/shop')
+      .set({ ...teammateHeaders, 'X-Shop-Id': otherShopId })
+      .expect(200);
+    const session = await api
+      .get('/api/v1/session')
+      .set(teammate.headers)
+      .expect(200);
+    const remaining = z
+      .array(
+        z.object({
+          shop: z.object({ id: z.string() }),
+          role: z.string(),
+        }),
+      )
+      .parse(readTestResponseField(session.body, 'memberships'));
+    assert.deepEqual(
+      remaining.map((item) => [item.shop.id, item.role]),
+      [[otherShopId, 'owner']],
+    );
+    await api
+      .post(`${inboxPath}/${firstInvite}/accept`)
+      .set(teammate.headers)
+      .expect(409);
+    assert.notEqual(
+      readTestResponseField((await send()).body, 'invitation', 'id'),
+      firstInvite,
+    );
     const audit = await connection<{ metadata: object }[]>`
       SELECT metadata FROM audit_logs WHERE shop_id = ${shopId} AND resource_id = ${membershipId}
         AND event_type = 'SHOP_MEMBER_REMOVED'
     `;
-    assert.deepEqual([...audit], [{ metadata: { memberUserId: teammate.id, previousRole: 'admin' } }]);
+    assert.deepEqual(
+      [...audit],
+      [{ metadata: { memberUserId: teammate.id, previousRole: 'admin' } }],
+    );
   } finally {
     await app.close();
     await connection.end();
@@ -291,7 +499,7 @@ test('Admin removal follows the locked target role during concurrent Owner promo
   timeout: 45000,
 }, async () => {
   const { app, api, account, shop } = await invitationFixture();
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Promotion Owner');
     const admin = await account('Removal Admin');
@@ -304,27 +512,47 @@ test('Admin removal follows the locked target role during concurrent Owner promo
         (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${firstTarget.id}, 'member'), (${shopId}, ${secondTarget.id}, 'member')
       RETURNING id, user_id
     `;
-    const adminMembership = memberships.find(({ user_id }) => user_id === admin.id);
-    const firstMembership = memberships.find(({ user_id }) => user_id === firstTarget.id);
-    const secondMembership = memberships.find(({ user_id }) => user_id === secondTarget.id);
+    const adminMembership = memberships.find(
+      ({ user_id }) => user_id === admin.id,
+    );
+    const firstMembership = memberships.find(
+      ({ user_id }) => user_id === firstTarget.id,
+    );
+    const secondMembership = memberships.find(
+      ({ user_id }) => user_id === secondTarget.id,
+    );
     assert.ok(adminMembership && firstMembership && secondMembership);
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${shopId}, ${member.id}, 'member')`;
     const remove = (actor: typeof owner, id: string) =>
-      api.delete(`${rosterPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId });
-    const change = (actor: typeof owner, id: string, role: 'admin' | 'member') =>
-      api.patch(`${rosterPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId }).send({ role });
+      api
+        .delete(`${rosterPath}/${id}`)
+        .set({ ...actor.headers, 'X-Shop-Id': shopId });
+    const change = (
+      actor: typeof owner,
+      id: string,
+      role: 'admin' | 'member',
+    ) =>
+      api
+        .patch(`${rosterPath}/${id}`)
+        .set({ ...actor.headers, 'X-Shop-Id': shopId })
+        .send({ role });
     await change(admin, adminMembership.id, 'member').expect(403);
     await change(admin, firstMembership.id, 'member').expect(403);
     await remove(member, firstMembership.id).expect(403);
     await remove(admin, adminMembership.id).expect(403);
 
-    for (const [promoteFirst, { id }] of [[true, firstMembership], [false, secondMembership]] as const) {
+    for (const [promoteFirst, { id }] of [
+      [true, firstMembership],
+      [false, secondMembership],
+    ] as const) {
       const promote = () => change(owner, id, 'admin');
       const removeTarget = () => remove(admin, id);
       const first = promoteFirst ? promote : removeTarget;
       const second = promoteFirst ? removeTarget : promote;
       const queued = await connection.begin(async (tx) => {
-        const [blocker] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
+        const [blocker] = await tx<
+          { pid: number }[]
+        >`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
         assert.ok(blocker);
         const winner = first().then((response) => response.status);
         await waitForBlockedTransactions(connection, blocker.pid, 1);
@@ -332,23 +560,37 @@ test('Admin removal follows the locked target role during concurrent Owner promo
         await waitForBlockedTransactions(connection, blocker.pid, 2);
         return { winner, loser };
       });
-      assert.deepEqual(await Promise.all([queued.winner, queued.loser]), [204, promoteFirst ? 403 : 404]);
-      const rows = await connection<{ role: string }[]>`SELECT role FROM shop_members WHERE id = ${id}`;
-      assert.deepEqual(rows.map(({ role }) => role), promoteFirst ? ['admin'] : []);
-      const audit = await connection<{ event_type: string; user_id: string; metadata: { previousRole: string; role?: string } }[]>`
+      assert.deepEqual(await Promise.all([queued.winner, queued.loser]), [
+        204,
+        promoteFirst ? 403 : 404,
+      ]);
+      const rows = await connection<
+        { role: string }[]
+      >`SELECT role FROM shop_members WHERE id = ${id}`;
+      assert.deepEqual(
+        rows.map(({ role }) => role),
+        promoteFirst ? ['admin'] : [],
+      );
+      const audit = await connection<
+        {
+          event_type: string;
+          user_id: string;
+          metadata: { previousRole: string; role?: string };
+        }[]
+      >`
         SELECT event_type, user_id, metadata FROM audit_logs WHERE shop_id = ${shopId} AND resource_id = ${id}
       `;
+      assert.equal(audit.length, 1);
+      const entry = requireTestValue(audit[0]);
       if (promoteFirst) {
-        assert.equal(audit.length, 1);
-        assert.equal(audit[0]?.event_type, 'SHOP_MEMBER_ROLE_CHANGED');
-        assert.equal(audit[0]?.user_id, owner.id);
-        assert.equal(audit[0]?.metadata.previousRole, 'member');
-        assert.equal(audit[0]?.metadata.role, 'admin');
+        assert.equal(entry.event_type, 'SHOP_MEMBER_ROLE_CHANGED');
+        assert.equal(entry.user_id, owner.id);
+        assert.equal(entry.metadata.previousRole, 'member');
+        assert.equal(entry.metadata.role, 'admin');
       } else {
-        assert.equal(audit.length, 1);
-        assert.equal(audit[0]?.event_type, 'SHOP_MEMBER_REMOVED');
-        assert.equal(audit[0]?.user_id, admin.id);
-        assert.equal(audit[0]?.metadata.previousRole, 'member');
+        assert.equal(entry.event_type, 'SHOP_MEMBER_REMOVED');
+        assert.equal(entry.user_id, admin.id);
+        assert.equal(entry.metadata.previousRole, 'member');
       }
     }
     await remove(admin, firstMembership.id).expect(403);
@@ -363,9 +605,11 @@ test('actors with an invitation grant can search literal account fragments with 
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
-  const events: Record<string, unknown>[] = [];
-  const { app, api, account, shop } = await invitationFixture((event) => events.push(event));
-  const connection = postgres(testDatabaseUrl!);
+  const events: unknown[] = [];
+  const { app, api, account, shop } = await invitationFixture((event) =>
+    events.push(event),
+  );
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Search Owner');
     const admin = await account('Search Admin');
@@ -374,49 +618,92 @@ test('actors with an invitation grant can search literal account fragments with 
     const shopId = await shop(owner, 'Search Shop');
     const otherShopId = await shop(outsider, 'Other Search Shop');
     const prefix = `kin${randomUUID().slice(0, 8)}`;
-    const names = [`Dana ${prefix}`, `Dana ${prefix}`, null, `Noah ${prefix}`, `Another ${prefix}`];
-    const rows = await Promise.all(names.map(async (fullName, index) => {
-      const [row] = await connection<{ id: string; email: string }[]>`
+    const names = [
+      `Dana ${prefix}`,
+      `Dana ${prefix}`,
+      null,
+      `Noah ${prefix}`,
+      `Another ${prefix}`,
+    ];
+    const rows = await Promise.all(
+      names.map(async (fullName, index) => {
+        const [row] = await connection<{ id: string; email: string }[]>`
         INSERT INTO users (email, full_name) VALUES (${`${prefix}-${index}@example.test`}, ${fullName}) RETURNING id, email
       `;
-      assert.ok(row);
-      return row;
-    }));
+        assert.ok(row);
+        return row;
+      }),
+    );
     const [knownMember, pending] = rows;
     assert.ok(knownMember && pending);
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES
       (${shopId}, ${knownMember.id}, 'member'), (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${member.id}, 'member')`;
     await connection`INSERT INTO shop_invitations (shop_id, recipient_id, offered_role) VALUES
       (${shopId}, ${pending.id}, 'member')`;
-    const search = (actor: typeof owner, query: string, page = 1, scope = shopId) =>
-      api.post(searchPath).set({ ...actor.headers, 'X-Shop-Id': scope }).send({ query, page });
+    const search = (
+      actor: typeof owner,
+      query: string,
+      page = 1,
+      scope = shopId,
+    ) =>
+      api
+        .post(searchPath)
+        .set({ ...actor.headers, 'X-Shop-Id': scope })
+        .send({ query, page });
 
     await search(member, prefix).expect(403);
     await search(admin, prefix, 1, otherShopId).expect(403);
     await search(owner, prefix, 1, otherShopId).expect(403);
     await search(owner, '   ').expect(400);
     await search(owner, prefix, 0).expect(400);
-    const first = await search(owner, ` ${prefix.toUpperCase()} `).expect('Cache-Control', 'no-store').expect(200);
+    const first = await search(owner, ` ${prefix.toUpperCase()} `)
+      .expect('Cache-Control', 'no-store')
+      .expect(200);
     const adminResults = await search(admin, prefix).expect(200);
     assert.deepEqual(adminResults.body, first.body);
     assert.deepEqual(first.body, {
       accounts: rows.slice(0, 4).map((row, index) => ({
-        id: row.id, email: row.email, fullName: names[index], eligibility: ['member', 'pending', 'eligible', 'eligible'][index],
+        id: row.id,
+        email: row.email,
+        fullName: names[index],
+        eligibility: ['member', 'pending', 'eligible', 'eligible'][index],
       })),
       page: 1,
       pageCount: 2,
     });
     const next = await search(owner, prefix, 2).expect(200);
-    assert.deepEqual(next.body.accounts.map((row: { email: string }) => row.email), [rows[4]?.email]);
-    const byName = await search(owner, `DANA ${prefix.toUpperCase()}`).expect(200);
-    assert.deepEqual(byName.body.accounts.map((row: { id: string }) => row.id), [knownMember.id, pending.id]);
+    assert.deepEqual(
+      responseArray(next.body, 'accounts').map((row) =>
+        readTestResponseField(row, 'email'),
+      ),
+      [rows[4]?.email],
+    );
+    const byName = await search(owner, `DANA ${prefix.toUpperCase()}`).expect(
+      200,
+    );
+    assert.deepEqual(
+      responseArray(byName.body, 'accounts').map((row) =>
+        readTestResponseField(row, 'id'),
+      ),
+      [knownMember.id, pending.id],
+    );
     const other = await search(outsider, prefix, 1, otherShopId).expect(200);
-    assert.ok(other.body.accounts.every((row: { eligibility: string }) => row.eligibility === 'eligible'));
+    assert.ok(
+      responseArray(other.body, 'accounts').every(
+        (row) => readTestResponseField(row, 'eligibility') === 'eligible',
+      ),
+    );
     for (const special of ['%', '_', '\\']) {
       const literal = await search(owner, `${prefix}${special}`).expect(200);
-      assert.deepEqual(literal.body.accounts, []);
+      assert.deepEqual(readTestResponseField(literal.body, 'accounts'), []);
     }
-    assert.ok(events.some((event) => event.route === searchPath && event.statusCode === 200));
+    assert.ok(
+      events.some(
+        (event) =>
+          readTestResponseField(event, 'route') === searchPath &&
+          readTestResponseField(event, 'statusCode') === 200,
+      ),
+    );
     assert.ok(!JSON.stringify(events).includes(prefix));
     assert.ok(!JSON.stringify(events).includes(prefix.toUpperCase()));
   } finally {
@@ -430,7 +717,7 @@ test('Admin and Owner can list both pending invitation roles only in their activ
   timeout: 30000,
 }, async () => {
   const { app, api, account, shop } = await invitationFixture();
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Shop Owner');
     const admin = await account('Existing Admin');
@@ -443,14 +730,29 @@ test('Admin and Owner can list both pending invitation roles only in their activ
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES
       (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${member.id}, 'member')`;
 
-    const send = (actor: typeof owner, recipientId: string, offeredRole: string, scope = shopId) =>
-      api.post(outgoingPath).set({ ...actor.headers, 'X-Shop-Id': scope }).send({ recipientId, offeredRole });
+    const send = (
+      actor: typeof owner,
+      recipientId: string,
+      offeredRole: string,
+      scope = shopId,
+    ) =>
+      api
+        .post(outgoingPath)
+        .set({ ...actor.headers, 'X-Shop-Id': scope })
+        .send({ recipientId, offeredRole });
     const list = (actor: typeof owner, scope = shopId) =>
       api.get(outgoingPath).set({ ...actor.headers, 'X-Shop-Id': scope });
 
     await api.get(outgoingPath).set('X-Shop-Id', shopId).expect(401);
-    await api.post(outgoingPath).set({ Origin: origin, Cookie: owner.headers.Cookie, 'X-Shop-Id': shopId })
-      .send({ recipientId: recipient.id, offeredRole: 'admin' }).expect(403);
+    await api
+      .post(outgoingPath)
+      .set({
+        Origin: origin,
+        Cookie: owner.headers.Cookie,
+        'X-Shop-Id': shopId,
+      })
+      .send({ recipientId: recipient.id, offeredRole: 'admin' })
+      .expect(403);
     for (const nonOwner of [member, foreignOwner]) {
       await send(nonOwner, recipient.id, 'member').expect(403);
     }
@@ -465,51 +767,110 @@ test('Admin and Owner can list both pending invitation roles only in their activ
     await send(owner, randomUUID(), 'member').expect(404);
 
     const payload = { recipientId: recipient.id, offeredRole: 'admin' };
-    const attempts = await Promise.all([send(owner, recipient.id, 'admin'), send(owner, recipient.id, 'admin')]);
-    assert.deepEqual(attempts.map((response) => response.status).sort(), [201, 409]);
-    const created = attempts.find((response) => response.status === 201);
-    const roster = await list(owner).expect('Cache-Control', 'no-store').expect(200);
-    const invite = roster.body.invitations[0];
-    assert.equal(roster.body.invitations.length, 1);
+    const attempts = await Promise.all([
+      send(owner, recipient.id, 'admin'),
+      send(owner, recipient.id, 'admin'),
+    ]);
+    assert.deepEqual(
+      attempts.map((response) => response.status).sort(),
+      [201, 409],
+    );
+    const created = requireTestValue(
+      attempts.find((response) => response.status === 201),
+    );
+    const roster = await list(owner)
+      .expect('Cache-Control', 'no-store')
+      .expect(200);
+    const invite = readTestResponseField(roster.body, 'invitations', 0);
+    assert.equal(
+      readTestResponseField(roster.body, 'invitations', 'length'),
+      1,
+    );
     assert.deepEqual(invite, {
-      id: created?.body.invitation.id,
+      id: readTestResponseField(created.body, 'invitation', 'id'),
       ...payload,
       fullName: 'Invite Recipient',
       email: recipient.email,
-      createdAt: created?.body.invitation.createdAt,
+      createdAt: readTestResponseField(created.body, 'invitation', 'createdAt'),
     });
     await send(owner, memberRecipient.id, 'member').expect(201);
     const ownerList = await list(owner).expect(200);
     const adminList = await list(admin).expect(200);
     assert.deepEqual(adminList.body, ownerList.body);
-    assert.deepEqual(adminList.body.invitations.map(({ offeredRole }: { offeredRole: string }) => offeredRole).sort(), ['admin', 'member']);
+    assert.deepEqual(
+      responseArray(adminList.body, 'invitations')
+        .map((row) => readTestResponseField(row, 'offeredRole'))
+        .sort(),
+      ['admin', 'member'],
+    );
     const cancel = (actor: typeof owner, id: string) =>
-      api.delete(`${outgoingPath}/${id}`).set({ ...actor.headers, 'X-Shop-Id': shopId });
-    const memberOffer = ownerList.body.invitations.find(({ offeredRole }: { offeredRole: string }) => offeredRole === 'member');
-    await cancel(member, memberOffer.id).expect(403);
-    await cancel(admin, invite.id).expect(403);
-    await cancel(admin, memberOffer.id).expect(204);
-    await cancel(admin, memberOffer.id).expect(409);
-    const delegated = await send(admin, memberRecipient.id, 'member').expect(201);
-    assert.equal(delegated.body.invitation.offeredRole, 'member');
-    await cancel(owner, delegated.body.invitation.id).expect(204);
+      api
+        .delete(`${outgoingPath}/${id}`)
+        .set({ ...actor.headers, 'X-Shop-Id': shopId });
+    const memberOffer = responseArray(ownerList.body, 'invitations').find(
+      (row) => readTestResponseField(row, 'offeredRole') === 'member',
+    );
+    const memberOfferId = z
+      .string()
+      .parse(readTestResponseField(memberOffer, 'id'));
+    const inviteId = z.string().parse(readTestResponseField(invite, 'id'));
+    await cancel(member, memberOfferId).expect(403);
+    await cancel(admin, inviteId).expect(403);
+    await cancel(admin, memberOfferId).expect(204);
+    await cancel(admin, memberOfferId).expect(409);
+    const delegated = await send(admin, memberRecipient.id, 'member').expect(
+      201,
+    );
+    assert.equal(
+      readTestResponseField(delegated.body, 'invitation', 'offeredRole'),
+      'member',
+    );
+    await cancel(
+      owner,
+      z
+        .string()
+        .parse(readTestResponseField(delegated.body, 'invitation', 'id')),
+    ).expect(204);
     const afterCancellation = await list(owner).expect(200);
-    assert.deepEqual(afterCancellation.body.invitations, [invite]);
+    assert.deepEqual(
+      readTestResponseField(afterCancellation.body, 'invitations'),
+      [invite],
+    );
 
     const queued = await connection.begin(async (tx) => {
-      const [blocker] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
+      const [blocker] = await tx<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
       assert.ok(blocker);
-      const attempt = send(admin, memberRecipient.id, 'member').then((response) => response.status);
+      const attempt = send(admin, memberRecipient.id, 'member').then(
+        (response) => response.status,
+      );
       await waitForBlockedTransactions(connection, blocker.pid, 1);
       await tx`UPDATE shop_members SET role = 'member' WHERE shop_id = ${shopId} AND user_id = ${admin.id}`;
       return { attempt };
     });
     assert.equal(await queued.attempt, 403);
-    assert.deepEqual((await list(owner).expect(200)).body.invitations, [invite]);
+    assert.deepEqual(
+      readTestResponseField(
+        (await list(owner).expect(200)).body,
+        'invitations',
+      ),
+      [invite],
+    );
     await send(foreignOwner, recipient.id, 'member', otherShopId).expect(201);
     const otherList = await list(foreignOwner, otherShopId).expect(200);
-    assert.deepEqual(otherList.body.invitations.map((row: { offeredRole: string }) => row.offeredRole), ['member']);
-    assert.equal((await connection`SELECT id FROM shop_members WHERE user_id = ${recipient.id}`).length, 0);
+    assert.deepEqual(
+      responseArray(otherList.body, 'invitations').map((row) =>
+        readTestResponseField(row, 'offeredRole'),
+      ),
+      ['member'],
+    );
+    assert.equal(
+      (
+        await connection`SELECT id FROM shop_members WHERE user_id = ${recipient.id}`
+      ).length,
+      0,
+    );
   } finally {
     await app.close();
     await connection.end();
@@ -521,7 +882,7 @@ test('reading displayed invitations affects only the signed-in recipient and pre
   timeout: 45000,
 }, async () => {
   const { app, api, account, shop } = await invitationFixture();
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Read State Owner');
     const recipient = await account('Zero Shop Reader');
@@ -529,43 +890,90 @@ test('reading displayed invitations affects only the signed-in recipient and pre
     const firstShopId = await shop(owner, 'First Shop');
     const secondShopId = await shop(owner, 'Second Shop');
     const send = async (shopId: string, recipientId: string) => {
-      const result = await api.post(outgoingPath).set({ ...owner.headers, 'X-Shop-Id': shopId })
-        .send({ recipientId, offeredRole: 'member' }).expect(201);
-      return result.body.invitation.id as string;
+      const result = await api
+        .post(outgoingPath)
+        .set({ ...owner.headers, 'X-Shop-Id': shopId })
+        .send({ recipientId, offeredRole: 'member' })
+        .expect(201);
+      return z
+        .string()
+        .parse(readTestResponseField(result.body, 'invitation', 'id'));
     };
     const firstId = await send(firstShopId, recipient.id);
     const foreignId = await send(firstShopId, unrelated.id);
-    const read = (invitationIds: string[]) => api.post(readPath).set(recipient.headers).send({ invitationIds });
+    const read = (invitationIds: string[]) =>
+      api.post(readPath).set(recipient.headers).send({ invitationIds });
     const inbox = () => api.get(inboxPath).set(recipient.headers).expect(200);
-    const [displayed] = (await inbox()).body.invitations;
+    const readInbox = async () =>
+      z
+        .array(
+          z.object({
+            id: z.string(),
+            readAt: z.string().nullable(),
+          }),
+        )
+        .parse(readTestResponseField((await inbox()).body, 'invitations'));
+    const [displayed] = await readInbox();
+    assert.ok(displayed);
     assert.equal(displayed.id, firstId);
     assert.equal(displayed.readAt, null);
     const lateId = await send(secondShopId, recipient.id);
 
-    await api.post(readPath).send({ invitationIds: [firstId] }).expect(401);
-    await api.post(readPath).set({ Origin: origin, Cookie: recipient.headers.Cookie })
-      .send({ invitationIds: [firstId] }).expect(403);
+    await api
+      .post(readPath)
+      .send({ invitationIds: [firstId] })
+      .expect(401);
+    await api
+      .post(readPath)
+      .set({ Origin: origin, Cookie: recipient.headers.Cookie })
+      .send({ invitationIds: [firstId] })
+      .expect(403);
     await read([]).expect(400);
     await read(['invalid']).expect(400);
     await read(Array.from({ length: 101 }, () => firstId)).expect(400);
-    await read([firstId, foreignId, randomUUID()]).expect('Cache-Control', 'no-store').expect(204);
-    const afterRead = (await inbox()).body.invitations as { id: string; readAt: string | null }[];
+    await read([firstId, foreignId, randomUUID()])
+      .expect('Cache-Control', 'no-store')
+      .expect(204);
+    const afterRead = await readInbox();
     const firstReadAt = afterRead.find((item) => item.id === firstId)?.readAt;
     assert.ok(firstReadAt && Number.isFinite(Date.parse(firstReadAt)));
     assert.equal(afterRead.find((item) => item.id === lateId)?.readAt, null);
-    assert.equal((await api.get(inboxPath).set(unrelated.headers).expect(200)).body.invitations[0].readAt, null);
+    assert.equal(
+      readTestResponseField(
+        (await api.get(inboxPath).set(unrelated.headers).expect(200)).body,
+        'invitations',
+        0,
+        'readAt',
+      ),
+      null,
+    );
 
     await read([firstId, firstId]).expect(204);
-    const repeated = (await inbox()).body.invitations as typeof afterRead;
-    assert.equal(repeated.find((item) => item.id === firstId)?.readAt, firstReadAt);
+    const repeated = await readInbox();
+    assert.equal(
+      repeated.find((item) => item.id === firstId)?.readAt,
+      firstReadAt,
+    );
 
-    await api.delete(`${outgoingPath}/${lateId}`).set({ ...owner.headers, 'X-Shop-Id': secondShopId }).expect(204);
+    await api
+      .delete(`${outgoingPath}/${lateId}`)
+      .set({ ...owner.headers, 'X-Shop-Id': secondShopId })
+      .expect(204);
     await read([lateId]).expect(204);
-    const [closed] = await connection<{ status: string; read_at: Date | null }[]>`
+    const [closed] = await connection<
+      { status: string; read_at: Date | null }[]
+    >`
       SELECT status, read_at FROM shop_invitations WHERE id = ${lateId}
     `;
     assert.deepEqual(closed, { status: 'canceled', read_at: null });
-    assert.deepEqual((await api.get('/api/v1/session').set(recipient.headers).expect(200)).body.memberships, []);
+    assert.deepEqual(
+      readTestResponseField(
+        (await api.get('/api/v1/session').set(recipient.headers).expect(200))
+          .body,
+        'memberships',
+      ),
+      [],
+    );
   } finally {
     await app.close();
     await connection.end();
@@ -577,7 +985,7 @@ test('invitations resolve once across shop management and zero-shop recipient ro
   timeout: 45000,
 }, async () => {
   const { app, api, account, shop } = await invitationFixture();
-  const connection = postgres(testDatabaseUrl!);
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
     const owner = await account('Inviting Owner');
     const recipient = await account('Zero Shop Recipient');
@@ -588,83 +996,194 @@ test('invitations resolve once across shop management and zero-shop recipient ro
     const ownerHeaders = { ...owner.headers, 'X-Shop-Id': shopId };
     const adminHeaders = { ...admin.headers, 'X-Shop-Id': shopId };
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${shopId}, ${admin.id}, 'admin')`;
-    const inbox = (actor: typeof owner) => api.get(inboxPath).set(actor.headers);
-    const respond = (actor: typeof owner, id: string, response: 'accept' | 'decline') =>
-      api.post(`${inboxPath}/${id}/${response}`).set(actor.headers);
-    const cancel = (id: string, headers = ownerHeaders) => api.delete(`${outgoingPath}/${id}`).set(headers);
-    const shopAccess = () => api.get('/api/v1/shop').set({ ...recipient.headers, 'X-Shop-Id': shopId });
+    const inbox = (actor: typeof owner) =>
+      api.get(inboxPath).set(actor.headers);
+    const respond = (
+      actor: typeof owner,
+      id: string,
+      response: 'accept' | 'decline',
+    ) => api.post(`${inboxPath}/${id}/${response}`).set(actor.headers);
+    const cancel = (id: string, headers = ownerHeaders) =>
+      api.delete(`${outgoingPath}/${id}`).set(headers);
+    const shopAccess = () =>
+      api
+        .get('/api/v1/shop')
+        .set({ ...recipient.headers, 'X-Shop-Id': shopId });
     const send = async (offeredRole = 'admin') => {
-      const response = await api.post(outgoingPath).set(ownerHeaders)
-        .send({ recipientId: recipient.id, offeredRole }).expect(201);
-      return response.body.invitation.id as string;
+      const response = await api
+        .post(outgoingPath)
+        .set(ownerHeaders)
+        .send({ recipientId: recipient.id, offeredRole })
+        .expect(201);
+      return z
+        .string()
+        .parse(readTestResponseField(response.body, 'invitation', 'id'));
     };
     const memberships = () => connection<{ role: string }[]>`
       SELECT role FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${recipient.id}
     `;
 
     await api.get(inboxPath).expect(401);
-    const session = await api.get('/api/v1/session').set(recipient.headers).expect(200);
-    assert.deepEqual(session.body.memberships, []);
+    const session = await api
+      .get('/api/v1/session')
+      .set(recipient.headers)
+      .expect(200);
+    assert.deepEqual(readTestResponseField(session.body, 'memberships'), []);
     const initialId = await send();
     await shopAccess().expect(403);
-    const listing = await inbox(recipient).expect('Cache-Control', 'no-store').expect(200);
-    assert.equal(listing.body.invitations.length, 1);
-    assert.deepEqual(listing.body.invitations[0], {
+    const listing = await inbox(recipient)
+      .expect('Cache-Control', 'no-store')
+      .expect(200);
+    assert.equal(
+      readTestResponseField(listing.body, 'invitations', 'length'),
+      1,
+    );
+    assert.deepEqual(readTestResponseField(listing.body, 'invitations', 0), {
       id: initialId,
       shopId,
       shopName: 'Invitation Race Shop',
       offeredRole: 'admin',
-      createdAt: listing.body.invitations[0].createdAt,
+      createdAt: readTestResponseField(
+        listing.body,
+        'invitations',
+        0,
+        'createdAt',
+      ),
       readAt: null,
     });
-    assert.deepEqual((await inbox(outsider).expect(200)).body.invitations, []);
+    assert.deepEqual(
+      readTestResponseField(
+        (await inbox(outsider).expect(200)).body,
+        'invitations',
+      ),
+      [],
+    );
     await respond(outsider, initialId, 'accept').expect(404);
     await respond(outsider, initialId, 'decline').expect(404);
-    await cancel(initialId, { ...outsider.headers, 'X-Shop-Id': otherShopId }).expect(404);
-    await cancel(initialId, { ...outsider.headers, 'X-Shop-Id': shopId }).expect(403);
-    await api.post(`${inboxPath}/${initialId}/accept`).set({ Origin: origin, Cookie: recipient.headers.Cookie }).expect(403);
+    await cancel(initialId, {
+      ...outsider.headers,
+      'X-Shop-Id': otherShopId,
+    }).expect(404);
+    await cancel(initialId, {
+      ...outsider.headers,
+      'X-Shop-Id': shopId,
+    }).expect(403);
+    await api
+      .post(`${inboxPath}/${initialId}/accept`)
+      .set({ Origin: origin, Cookie: recipient.headers.Cookie })
+      .expect(403);
 
-    const accepted = await respond(recipient, initialId, 'accept').send({ offeredRole: 'owner' }).expect(200);
-    assert.deepEqual(accepted.body.membership, { shopId, role: 'admin' });
+    const accepted = await respond(recipient, initialId, 'accept')
+      .send({ offeredRole: 'owner' })
+      .expect(200);
+    assert.deepEqual(readTestResponseField(accepted.body, 'membership'), {
+      shopId,
+      role: 'admin',
+    });
     await shopAccess().expect(200);
-    assert.deepEqual((await memberships()).map((row) => row.role), ['admin']);
-    assert.deepEqual((await inbox(recipient).expect(200)).body.invitations, []);
+    assert.deepEqual(
+      (await memberships()).map((row) => row.role),
+      ['admin'],
+    );
+    assert.deepEqual(
+      readTestResponseField(
+        (await inbox(recipient).expect(200)).body,
+        'invitations',
+      ),
+      [],
+    );
     await connection`DELETE FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${recipient.id}`;
     await respond(recipient, initialId, 'accept').expect(409);
     await shopAccess().expect(403);
 
-    for (const competitor of ['decline', 'cancel'] as const) {
-      for (const acceptFirst of [true, false]) {
-        const offeredRole = competitor === 'cancel' ? 'member' : 'admin';
-        const id = await send(offeredRole);
-        const accept = () => respond(recipient, id, 'accept');
-        const close = () => competitor === 'cancel' ? cancel(id, adminHeaders) : respond(recipient, id, 'decline');
-        const first = acceptFirst ? accept : close;
-        const second = acceptFirst ? close : accept;
-        const queued = await connection.begin(async (tx) => {
-          const [blocker] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
-          assert.ok(blocker);
-          const winner = first().then((response) => response.status);
-          await waitForBlockedTransactions(connection, blocker.pid, 1);
-          const loser = second().then((response) => response.status);
-          await waitForBlockedTransactions(connection, blocker.pid, 2);
-          return { winner, loser };
-        });
-        assert.deepEqual(await Promise.all([queued.winner, queued.loser]), [acceptFirst ? 200 : 204, 409]);
-        const [stored] = await connection<{ status: string }[]>`SELECT status FROM shop_invitations WHERE id = ${id}`;
-        let expectedStatus = 'accepted';
-        if (!acceptFirst) expectedStatus = competitor === 'cancel' ? 'canceled' : 'declined';
-        assert.equal(stored?.status, expectedStatus);
-        assert.deepEqual((await memberships()).map((row) => row.role), acceptFirst ? [offeredRole] : []);
-        const audits = await connection<{ metadata: { invitationId: string; role: string } }[]>`
+    const races: {
+      competitor: 'decline' | 'cancel';
+      acceptFirst: boolean;
+      offeredRole: 'admin' | 'member';
+      expectedStatus: 'accepted' | 'declined' | 'canceled';
+    }[] = [
+      {
+        competitor: 'decline',
+        acceptFirst: true,
+        offeredRole: 'admin',
+        expectedStatus: 'accepted',
+      },
+      {
+        competitor: 'decline',
+        acceptFirst: false,
+        offeredRole: 'admin',
+        expectedStatus: 'declined',
+      },
+      {
+        competitor: 'cancel',
+        acceptFirst: true,
+        offeredRole: 'member',
+        expectedStatus: 'accepted',
+      },
+      {
+        competitor: 'cancel',
+        acceptFirst: false,
+        offeredRole: 'member',
+        expectedStatus: 'canceled',
+      },
+    ];
+    for (const {
+      competitor,
+      acceptFirst,
+      offeredRole,
+      expectedStatus,
+    } of races) {
+      const id = await send(offeredRole);
+      const accept = () => respond(recipient, id, 'accept');
+      const close = () =>
+        competitor === 'cancel'
+          ? cancel(id, adminHeaders)
+          : respond(recipient, id, 'decline');
+      const first = acceptFirst ? accept : close;
+      const second = acceptFirst ? close : accept;
+      const queued = await connection.begin(async (tx) => {
+        const [blocker] = await tx<
+          { pid: number }[]
+        >`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
+        assert.ok(blocker);
+        const winner = first().then((response) => response.status);
+        await waitForBlockedTransactions(connection, blocker.pid, 1);
+        const loser = second().then((response) => response.status);
+        await waitForBlockedTransactions(connection, blocker.pid, 2);
+        return { winner, loser };
+      });
+      assert.deepEqual(await Promise.all([queued.winner, queued.loser]), [
+        acceptFirst ? 200 : 204,
+        409,
+      ]);
+      const [stored] = await connection<
+        { status: string }[]
+      >`SELECT status FROM shop_invitations WHERE id = ${id}`;
+      assert.equal(stored?.status, expectedStatus);
+      const expectedRoles = acceptFirst ? [offeredRole] : [];
+      assert.deepEqual(
+        (await memberships()).map((row) => row.role),
+        expectedRoles,
+      );
+      const audits = await connection<
+        { metadata: { invitationId: string; role: string } }[]
+      >`
           SELECT metadata FROM audit_logs
           WHERE shop_id = ${shopId} AND event_type = 'SHOP_INVITATION_ACCEPTED'
             AND metadata->>'invitationId' = ${id}
         `;
-        assert.deepEqual(audits.map(({ metadata }) => metadata.role), acceptFirst ? [offeredRole] : []);
-        assert.deepEqual((await inbox(recipient).expect(200)).body.invitations, []);
-        await connection`DELETE FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${recipient.id}`;
-      }
+      assert.deepEqual(
+        audits.map(({ metadata }) => metadata.role),
+        expectedRoles,
+      );
+      assert.deepEqual(
+        readTestResponseField(
+          (await inbox(recipient).expect(200)).body,
+          'invitations',
+        ),
+        [],
+      );
+      await connection`DELETE FROM shop_members WHERE shop_id = ${shopId} AND user_id = ${recipient.id}`;
     }
   } finally {
     await app.close();

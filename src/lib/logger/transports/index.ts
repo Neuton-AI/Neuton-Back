@@ -20,7 +20,7 @@ export interface Transport {
 
 export type TransportKind = 'loki' | 'pretty';
 
-export function createTransport(
+function createTransport(
   kind: TransportKind,
   context: TransportContext,
 ): Transport {

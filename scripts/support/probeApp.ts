@@ -1,7 +1,8 @@
 import { Controller, Get, Module } from '@nestjs/common';
 import { AppModule } from '../../src/app.js';
-import { testApplication, httpClient } from './httpClient.js';
 import type { Logger } from '../../src/lib/logger/types.js';
+import { httpClient, testApplication } from './httpClient.js';
+
 @Controller('__/boom')
 class ProbeController {
   @Get('security-headers') security() {
@@ -9,7 +10,9 @@ class ProbeController {
   }
   @Get('permanent') permanent() {
     throw new Error('Query failed', {
-      cause: Object.assign(new Error('column private-column does not exist'), { code: '42703' }),
+      cause: Object.assign(new Error('column private-column does not exist'), {
+        code: '42703',
+      }),
     });
   }
   @Get('transient') transient() {
@@ -20,7 +23,9 @@ class ProbeController {
   }
 }
 @Module({ imports: [AppModule], controllers: [ProbeController] })
-class Root {}
+class Root {
+  readonly marker = true;
+}
 export async function probeApplication(logger?: Logger) {
   return httpClient(await testApplication(Root, [], { logger }));
 }

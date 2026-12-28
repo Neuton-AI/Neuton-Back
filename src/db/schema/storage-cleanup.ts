@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql } from 'drizzle-orm';
 import {
   check,
   index,
@@ -8,45 +8,39 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
-} from "drizzle-orm/pg-core";
+} from 'drizzle-orm/pg-core';
 
 export const storageObjectDeletions = pgTable(
-  "storage_object_deletions",
+  'storage_object_deletions',
   {
-    id: uuid("id").primaryKey().defaultRandom(),
-    shopId: uuid("shop_id").notNull(),
-    storagePath: text("storage_path").notNull(),
-    traceId: text("trace_id").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
+    id: uuid('id').primaryKey().defaultRandom(),
+    shopId: uuid('shop_id').notNull(),
+    storagePath: text('storage_path').notNull(),
+    traceId: text('trace_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    attempts: integer("attempts").notNull().default(0),
-    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
-    leaseToken: uuid("lease_token"),
-    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    leaseToken: uuid('lease_token'),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
   },
-  (t) => ({
-    pathUnique: uniqueIndex("storage_object_deletions_shop_path_unique").on(
+  (t) => [
+    uniqueIndex('storage_object_deletions_shop_path_unique').on(
       t.shopId,
       t.storagePath,
     ),
-    dueIndex: index("storage_object_deletions_due_idx").on(
-      t.nextAttemptAt,
-      t.createdAt,
-    ),
-    attemptsCheck: check(
-      "storage_object_deletions_attempts_check",
-      sql`${t.attempts} >= 0`,
-    ),
-    leaseCheck: check(
-      "storage_object_deletions_check",
+    index('storage_object_deletions_due_idx').on(t.nextAttemptAt, t.createdAt),
+    check('storage_object_deletions_attempts_check', sql`${t.attempts} >= 0`),
+    check(
+      'storage_object_deletions_check',
       sql`(${t.leaseToken} is null) = (${t.leaseUntil} is null)`,
     ),
-    tenantPath: check(
-      "storage_object_deletions_check1",
+    check(
+      'storage_object_deletions_check1',
       sql`left(${t.storagePath}, 37) = ${t.shopId}::text || '/'`,
     ),
-  }),
+  ],
 ).enableRLS();

@@ -2,16 +2,29 @@ import type { ExtractedLineItem } from '../gemini.js';
 import { setUnitsData } from './conversion.js';
 import type { PriceResult } from './product-search.js';
 
-function positiveDecimal(value: string | null, allowZero = false): number | null {
-  if (value === null || !/^\d+(?:\.\d+)?$/.test(value.trim())) return null;
+function positiveDecimal(
+  value: string | null,
+  allowZero = false,
+): number | null {
+  if (value === null || !/^(?:\d+|\d+\.\d+)$/.test(value.trim())) return null;
   const amount = Number(value);
-  return Number.isFinite(amount) && (amount > 0 || (allowZero && amount === 0)) ? amount : null;
+  return Number.isFinite(amount) && (amount > 0 || (allowZero && amount === 0))
+    ? amount
+    : null;
 }
 
-export function normalizeProductPrice(product: PriceResult, rawMaterialName: string) {
+export function normalizeProductPrice(
+  product: PriceResult,
+  rawMaterialName: string,
+) {
   const price = positiveDecimal(product.itemPrice, true);
-  if (price === null || positiveDecimal(product.quantity) === null ||
-      !product.itemCode.trim() || !product.itemName?.trim()) return null;
+  if (
+    price === null ||
+    positiveDecimal(product.quantity) === null ||
+    !product.itemCode.trim() ||
+    !product.itemName?.trim()
+  )
+    return null;
 
   const item: ExtractedLineItem = {
     rawName: product.itemName,
@@ -30,15 +43,31 @@ export function normalizeProductPrice(product: PriceResult, rawMaterialName: str
   };
   setUnitsData([{ item, itemEnrichment: [product] }]);
   const baseAmount = item.baseUnitAmount;
-  if (baseAmount === null || !Number.isFinite(baseAmount) || baseAmount <= 0 || baseAmount >= 1e21) return null;
+  if (
+    baseAmount === null ||
+    !Number.isFinite(baseAmount) ||
+    baseAmount <= 0 ||
+    baseAmount >= 1e21
+  )
+    return null;
   const cost = price / baseAmount;
   if (!Number.isFinite(cost) || cost >= 1e12) return null;
   const baseUnitAmount = baseAmount.toFixed(3);
   const baseUnitCost = cost.toFixed(6);
-  if (Number(baseUnitAmount) <= 0 || (price > 0 && Number(baseUnitCost) <= 0) || Number(baseUnitCost) >= 1e12) return null;
+  if (
+    Number(baseUnitAmount) <= 0 ||
+    (price > 0 && Number(baseUnitCost) <= 0) ||
+    Number(baseUnitCost) >= 1e12
+  )
+    return null;
   return {
-    rawName: item.rawName, sku: item.rawSku, rawMaterialName,
-    rawSrcUnit: item.rawSrcUnit, srcUnit: item.srcUnit, baseUnit: item.baseUnit,
-    baseUnitAmount, baseUnitCost,
+    rawName: item.rawName,
+    sku: item.rawSku,
+    rawMaterialName,
+    rawSrcUnit: item.rawSrcUnit,
+    srcUnit: item.srcUnit,
+    baseUnit: item.baseUnit,
+    baseUnitAmount,
+    baseUnitCost,
   };
 }

@@ -17,7 +17,9 @@ const options = { httpOnly: true, secure, sameSite: 'lax' as const, path: '/' };
 const sessionName = secure ? '__Host-neuton-session' : 'neuton-session-local';
 const contextName = secure ? '__Host-neuton-context' : 'neuton-context-local';
 
-function readCookie(request: Request, name: string) {
+type HeaderRequest = Pick<Request, 'headers'>;
+
+function readCookie(request: HeaderRequest, name: string) {
   let value: string | undefined;
   for (const part of request.headers.cookie?.split(';') ?? []) {
     const [key, ...parts] = part.trim().split('=');
@@ -28,9 +30,9 @@ function readCookie(request: Request, name: string) {
   return value;
 }
 
-export const sessionSecret = (request: Request) =>
+export const sessionSecret = (request: HeaderRequest) =>
   readCookie(request, sessionName);
-export const contextSecret = (request: Request) =>
+export const contextSecret = (request: HeaderRequest) =>
   readCookie(request, contextName);
 
 export function setSessionCookie(
@@ -60,7 +62,7 @@ export const clearSessionCookie = (response: Response) =>
 export const clearContextCookie = (response: Response) =>
   response.clearCookie(contextName, options);
 
-export function requireOrigin(request: Request) {
+export function requireOrigin(request: HeaderRequest) {
   if (
     !request.headers.origin ||
     !sessionOrigins.includes(request.headers.origin)

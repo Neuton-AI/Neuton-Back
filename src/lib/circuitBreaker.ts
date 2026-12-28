@@ -1,8 +1,8 @@
 import { env } from '../env.js';
 
-export type CircuitState = 'closed' | 'open' | 'half-open';
+type CircuitState = 'closed' | 'open' | 'half-open';
 
-export class CircuitBreaker {
+class CircuitBreaker {
   private state: CircuitState = 'closed';
   private failureCount = 0;
   private lastFailureTime = 0;

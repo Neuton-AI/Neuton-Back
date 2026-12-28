@@ -1,10 +1,11 @@
 import { buildApp } from './app.js';
+import { sql as connection, db } from './db/client.js';
 import { env } from './env.js';
-import { loggerFactory, apiLogger } from './lib/logger/index.js';
-import { db, sql as connection } from './db/client.js';
+import { apiLogger, loggerFactory } from './lib/logger/index.js';
 import { deleteObject } from './lib/storage.js';
 import { StorageCleanupDispatcher } from './lib/storageCleanup.js';
 import { expireStagedRecipePhotos } from './modules/recipes/recipe-photos.persistence.js';
+
 const app = await buildApp();
 const cleanup = new StorageCleanupDispatcher({
   db,
@@ -23,7 +24,7 @@ try {
   cleanup.start();
 } catch {
   apiLogger.error({ event: 'api_start_failed' }, 'API startup failed');
-  await app.close().catch(() => {});
+  await app.close().catch(() => undefined);
   process.exit(1);
 }
 let stopping = false;
@@ -44,5 +45,9 @@ const shutdown = async (signal: string) => {
     process.exit(1);
   }
 };
-process.on('SIGTERM', () => void shutdown('SIGTERM'));
-process.on('SIGINT', () => void shutdown('SIGINT'));
+function onShutdownSignal(signal: NodeJS.Signals) {
+  shutdown(signal).catch(() => process.exit(1));
+}
+
+process.on('SIGTERM', onShutdownSignal);
+process.on('SIGINT', onShutdownSignal);

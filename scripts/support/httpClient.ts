@@ -1,7 +1,7 @@
-import { Test } from '@nestjs/testing';
-import type { NestExpressApplication } from '@nestjs/platform-express';
-import request from 'supertest';
 import type { Type } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
 import {
   configureHttpApplication,
   type HttpOptions,
@@ -19,18 +19,32 @@ export function httpClient(
 ) {
   return {
     async inject(input: InjectInput) {
-      const method = input.method.toLowerCase() as
-        'get' | 'post' | 'patch' | 'delete' | 'put' | 'options';
-      let call = request(app.getHttpServer())
-        [method](input.url)
-        .set({ ...defaults, ...input.headers });
-      if (input.payload !== undefined) call = call.set('content-type','application/json').send(JSON.stringify(input.payload));
+      const method = input.method.toLowerCase();
+      if (
+        method !== 'get' &&
+        method !== 'post' &&
+        method !== 'patch' &&
+        method !== 'delete' &&
+        method !== 'put' &&
+        method !== 'options'
+      ) {
+        throw new Error(`Unsupported test HTTP method: ${input.method}`);
+      }
+      const client = request(app.getHttpServer());
+      let call = client[method](input.url).set({
+        ...defaults,
+        ...input.headers,
+      });
+      if (input.payload !== undefined)
+        call = call
+          .set('content-type', 'application/json')
+          .send(JSON.stringify(input.payload));
       const result = await call;
       return {
         statusCode: result.status,
         headers: result.headers,
         body: result.text,
-        json: () => result.body,
+        json: (): unknown => result.body,
       };
     },
     close: () => app.close(),

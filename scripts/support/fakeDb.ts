@@ -66,7 +66,7 @@ for (const [exportName, value] of Object.entries(schema)) {
   }
 }
 
-export function tableName(table: unknown): string {
+function tableName(table: unknown): string {
   if (table !== null && typeof table === 'object') {
     const name = TABLE_NAMES.get(table);
     if (name) return name;

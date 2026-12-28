@@ -13,7 +13,7 @@ import {
   type ReceiptTransaction,
 } from './receipts.persistence.js';
 
-export const RECEIPTS_COMMIT_EFFECTS = Symbol('RECEIPTS_COMMIT_EFFECTS');
+const RECEIPTS_COMMIT_EFFECTS = Symbol('RECEIPTS_COMMIT_EFFECTS');
 export const RECEIPTS_AUDIT = Symbol('RECEIPTS_AUDIT');
 export type ReceiptAfterCommit = (effect: () => Promise<void>) => void;
 @Injectable()

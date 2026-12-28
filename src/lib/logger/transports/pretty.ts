@@ -1,4 +1,4 @@
-import { pino, type Logger as PinoLogger } from 'pino';
+import { type Logger as PinoLogger, pino } from 'pino';
 import pinoPretty from 'pino-pretty';
 import type { LogLevel } from '../types.js';
 import type { Transport, TransportContext } from './index.js';
@@ -14,7 +14,15 @@ export class PrettyTransport implements Transport {
       translateTime: 'SYS:HH:MM:ss.l',
       ignore: 'pid,hostname',
     });
-    this.#stream = stream as { flush?: () => void };
+    const flush: unknown = 'flush' in stream ? stream.flush : undefined;
+    this.#stream =
+      typeof flush === 'function'
+        ? {
+            flush: () => {
+              Reflect.apply(flush, stream, []);
+            },
+          }
+        : {};
     this.#pino = pino(
       {
         level: 'trace',
@@ -32,11 +40,15 @@ export class PrettyTransport implements Transport {
     );
   }
 
-  write(level: LogLevel, message: string | undefined, meta: Record<string, unknown>): void {
+  write(
+    level: LogLevel,
+    message: string | undefined,
+    meta: Record<string, unknown>,
+  ): void {
     this.#pino[level](meta, message);
   }
 
-  async flush(): Promise<void> {
-    this.#stream.flush?.();
+  flush(): Promise<void> {
+    return Promise.resolve().then(() => this.#stream.flush?.());
   }
 }

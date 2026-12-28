@@ -24,7 +24,8 @@ export type ProductMatchEvaluation =
       reason: string;
     };
 
-type IngredientFamily = 'flour' | 'sugar' | 'oil' | 'milk' | 'cream' | 'rice' | 'chocolate';
+type IngredientFamily =
+  'flour' | 'sugar' | 'oil' | 'milk' | 'cream' | 'rice' | 'chocolate';
 
 interface ClassifiedIdentity {
   family: IngredientFamily;
@@ -81,13 +82,14 @@ const FAMILY_RULES: readonly FamilyRule[] = [
   {
     family: 'flour',
     canonical: 'whole_wheat_flour',
-    pattern: /(?:^|[\s_])whole[\s_-]*wheat[\s_]+flour(?=$|[\s_])|קמח\s*(?:חיטה\s*)?מלא/iu,
+    pattern:
+      /(?:^|[\s_])whole[\s_-]*wheat[\s_]+flour(?=$|[\s_])|קמח\s*חיטה\s*מלא|קמח\s*מלא/iu,
   },
   {
     family: 'flour',
     canonical: 'all_purpose_flour',
     pattern:
-      /(?:^|[\s_])(?:all[\s_-]*purpose(?:[\s_]+wheat)?|plain)[\s_]+flour(?=$|[\s_])|קמח\s*(?:לבן\s*)?רב[\s-]*תכליתי/iu,
+      /(?:^|[\s_])(?:all[\s_-]*purpose[\s_]+wheat|all[\s_-]*purpose|plain)[\s_]+flour(?=$|[\s_])|קמח\s*לבן\s*רב[\s-]*תכליתי|קמח\s*רב[\s-]*תכליתי/iu,
   },
   {
     family: 'flour',
@@ -102,7 +104,8 @@ const FAMILY_RULES: readonly FamilyRule[] = [
   {
     family: 'flour',
     canonical: 'self_rising_flour',
-    pattern: /(?:^|[\s_])self[\s_-]*(?:rising|raising)[\s_]+flour(?=$|[\s_])|קמח\s*תופח/iu,
+    pattern:
+      /(?:^|[\s_])self[\s_-]*(?:rising|raising)[\s_]+flour(?=$|[\s_])|קמח\s*תופח/iu,
   },
   {
     family: 'flour',
@@ -137,7 +140,8 @@ const FAMILY_RULES: readonly FamilyRule[] = [
   {
     family: 'flour',
     canonical: 'cornstarch',
-    pattern: /(?:^|[\s_])(?:corn[\s_]*starch|corn[\s_]+flour)(?=$|[\s_])|קורנפלור|קמח\s*תירס/iu,
+    pattern:
+      /(?:^|[\s_])(?:corn[\s_]*starch|corn[\s_]+flour)(?=$|[\s_])|קורנפלור|קמח\s*תירס/iu,
   },
   {
     family: 'flour',
@@ -149,7 +153,7 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: 'flour',
     canonical: 'flour',
     isGeneric: true,
-    pattern: /(?:^|[\s_])(?:generic[\s_]+)?flour(?=$|[\s_])|קמח/iu,
+    pattern: /(?:^|[\s_])flour(?=$|[\s_])|קמח/iu,
   },
 
   {
@@ -161,12 +165,13 @@ const FAMILY_RULES: readonly FamilyRule[] = [
   {
     family: 'sugar',
     canonical: 'brown_sugar',
-    pattern: /(?:^|[\s_])(?:light[\s_]+|dark[\s_]+)?brown[\s_]+sugar(?=$|[\s_])|סוכר\s*חום/iu,
+    pattern: /(?:^|[\s_])brown[\s_]+sugar(?=$|[\s_])|סוכר\s*חום/iu,
   },
   {
     family: 'sugar',
     canonical: 'granulated_sugar',
-    pattern: /(?:^|[\s_])(?:granulated|white|caster)[\s_]+sugar(?=$|[\s_])|סוכר\s*לבן/iu,
+    pattern:
+      /(?:^|[\s_])(?:granulated|white|caster)[\s_]+sugar(?=$|[\s_])|סוכר\s*לבן/iu,
   },
   {
     family: 'sugar',
@@ -182,13 +187,13 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: 'sugar',
     canonical: 'sugar',
     isGeneric: true,
-    pattern: /(?:^|[\s_])(?:generic[\s_]+)?sugar(?=$|[\s_])|סוכר/iu,
+    pattern: /(?:^|[\s_])sugar(?=$|[\s_])|סוכר/iu,
   },
 
   {
     family: 'oil',
     canonical: 'olive_oil',
-    pattern: /(?:^|[\s_])(?:extra[\s_]+virgin[\s_]+)?olive[\s_]+oil(?=$|[\s_])|שמן\s*זית/iu,
+    pattern: /(?:^|[\s_])olive[\s_]+oil(?=$|[\s_])|שמן\s*זית/iu,
   },
   {
     family: 'oil',
@@ -219,7 +224,7 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: 'oil',
     canonical: 'oil',
     isGeneric: true,
-    pattern: /(?:^|[\s_])(?:generic[\s_]+)?oil(?=$|[\s_])|שמן/iu,
+    pattern: /(?:^|[\s_])oil(?=$|[\s_])|שמן/iu,
   },
 
   {
@@ -256,7 +261,7 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: 'milk',
     canonical: 'milk',
     isGeneric: true,
-    pattern: /(?:^|[\s_])(?:generic[\s_]+)?milk(?=$|[\s_])|חלב/iu,
+    pattern: /(?:^|[\s_])milk(?=$|[\s_])|חלב/iu,
   },
 
   {
@@ -283,7 +288,7 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: 'rice',
     canonical: 'rice',
     isGeneric: true,
-    pattern: /(?:^|[\s_])(?:generic[\s_]+)?rice(?=$|[\s_])|אורז/iu,
+    pattern: /(?:^|[\s_])rice(?=$|[\s_])|אורז/iu,
   },
 
   {
@@ -310,27 +315,28 @@ const FAMILY_RULES: readonly FamilyRule[] = [
     family: 'chocolate',
     canonical: 'chocolate',
     isGeneric: true,
-    pattern: /(?:^|[\s_])(?:generic[\s_]+)?chocolate(?=$|[\s_])|שוקולד/iu,
+    pattern: /(?:^|[\s_])chocolate(?=$|[\s_])|שוקולד/iu,
   },
 ];
 
 const MAX_BASE_UNIT_AMOUNT_EXCLUSIVE = 1e21;
 const MAX_FACTOR_EXCLUSIVE = 1e12;
 
-export function isConversionUnit(value: unknown): value is IngredientConversionUnit {
-  return (
-    typeof value === 'string'
-    && (INGREDIENT_CONVERSION_UNITS as readonly string[]).includes(value)
-  );
+function conversionUnit(value: unknown) {
+  return INGREDIENT_CONVERSION_UNITS.find((unit) => unit === value);
 }
 
-export function normalizeCountryCode(value: string | null | undefined): string | null {
+export function normalizeCountryCode(
+  value: string | null | undefined,
+): string | null {
   if (typeof value !== 'string') return null;
   const normalized = value.trim().toUpperCase();
   return /^[A-Z]{2}$/.test(normalized) ? normalized : null;
 }
 
-export function normalizeCanonicalToken(value: string | null | undefined): string | null {
+function normalizeCanonicalToken(
+  value: string | null | undefined,
+): string | null {
   if (typeof value !== 'string') return null;
   const normalized = value
     .trim()
@@ -341,20 +347,30 @@ export function normalizeCanonicalToken(value: string | null | undefined): strin
   return normalized.length > 0 ? normalized : null;
 }
 
-export function isPositiveFinite(value: number | null | undefined): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+function isPositiveFinite(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
 }
 
-export function isValidConversionFactor(factor: number | null | undefined): factor is number {
+function isValidConversionFactor(factor: number): boolean {
   if (!isPositiveFinite(factor) || factor >= MAX_FACTOR_EXCLUSIVE) {
     return false;
   }
   const persisted = Number(factor.toFixed(12));
-  return Number.isFinite(persisted) && persisted > 0 && persisted < MAX_FACTOR_EXCLUSIVE;
+  return (
+    Number.isFinite(persisted) &&
+    persisted > 0 &&
+    persisted < MAX_FACTOR_EXCLUSIVE
+  );
 }
 
-export function roundBaseUnitAmount(amount: number | null | undefined): number | null {
-  if (!isPositiveFinite(amount) || amount >= MAX_BASE_UNIT_AMOUNT_EXCLUSIVE) {
+export function roundBaseUnitAmount(
+  amount: number | null | undefined,
+): number | null {
+  if (
+    typeof amount !== 'number' ||
+    !isPositiveFinite(amount) ||
+    amount >= MAX_BASE_UNIT_AMOUNT_EXCLUSIVE
+  ) {
     return null;
   }
   const fixed = amount.toFixed(3);
@@ -362,7 +378,11 @@ export function roundBaseUnitAmount(amount: number | null | undefined): number |
     return null;
   }
   const rounded = Number(fixed);
-  if (!Number.isFinite(rounded) || rounded <= 0 || rounded >= MAX_BASE_UNIT_AMOUNT_EXCLUSIVE) {
+  if (
+    !Number.isFinite(rounded) ||
+    rounded <= 0 ||
+    rounded >= MAX_BASE_UNIT_AMOUNT_EXCLUSIVE
+  ) {
     return null;
   }
   return rounded;
@@ -372,7 +392,12 @@ export function computeConversionFactor(
   sourceBaseAmount: number | null | undefined,
   targetAmount: number | null | undefined,
 ): number | null {
-  if (!isPositiveFinite(sourceBaseAmount) || !isPositiveFinite(targetAmount)) {
+  if (
+    typeof sourceBaseAmount !== 'number' ||
+    !isPositiveFinite(sourceBaseAmount) ||
+    typeof targetAmount !== 'number' ||
+    !isPositiveFinite(targetAmount)
+  ) {
     return null;
   }
   const factor = targetAmount / sourceBaseAmount;
@@ -383,7 +408,12 @@ export function applyConversionFactor(
   sourceBaseAmount: number | null | undefined,
   factor: number | null | undefined,
 ): number | null {
-  if (!isPositiveFinite(sourceBaseAmount) || !isValidConversionFactor(factor)) {
+  if (
+    typeof sourceBaseAmount !== 'number' ||
+    !isPositiveFinite(sourceBaseAmount) ||
+    typeof factor !== 'number' ||
+    !isValidConversionFactor(factor)
+  ) {
     return null;
   }
   return roundBaseUnitAmount(sourceBaseAmount * factor);
@@ -393,7 +423,12 @@ export function calculateDiscrepancyPct(
   cachedFactor: number | null | undefined,
   freshFactor: number | null | undefined,
 ): number | null {
-  if (!isValidConversionFactor(cachedFactor) || !isValidConversionFactor(freshFactor)) {
+  if (
+    typeof cachedFactor !== 'number' ||
+    !isValidConversionFactor(cachedFactor) ||
+    typeof freshFactor !== 'number' ||
+    !isValidConversionFactor(freshFactor)
+  ) {
     return null;
   }
   const pct = (100 * Math.abs(freshFactor - cachedFactor)) / cachedFactor;
@@ -403,13 +438,17 @@ export function calculateDiscrepancyPct(
   return pct;
 }
 
-export function isGenericCanonicalIngredient(canonical: string | null | undefined): boolean {
+export function isGenericCanonicalIngredient(
+  canonical: string | null | undefined,
+): boolean {
   const normalized = normalizeCanonicalToken(canonical);
   if (normalized === null) return true;
   return GENERIC_CANONICAL_INGREDIENTS.has(normalized);
 }
 
-function classifyIdentityText(text: string | null | undefined): ClassifiedIdentity | null {
+function classifyIdentityText(
+  text: string | null | undefined,
+): ClassifiedIdentity | null {
   if (typeof text !== 'string') return null;
   const trimmed = text.trim();
   if (trimmed.length === 0) return null;
@@ -427,7 +466,9 @@ function classifyIdentityText(text: string | null | undefined): ClassifiedIdenti
   return null;
 }
 
-function classifyFirst(texts: readonly (string | null | undefined)[]): ClassifiedIdentity | null {
+function classifyFirst(
+  texts: readonly (string | null | undefined)[],
+): ClassifiedIdentity | null {
   let genericMatch: ClassifiedIdentity | null = null;
   for (const text of texts) {
     const classified = classifyIdentityText(text);
@@ -456,14 +497,14 @@ function areClassifiedIdentitiesCompatible(
     return true;
   }
   if (
-    productIdentity.compatibleChildren !== undefined
-    && productIdentity.compatibleChildren.includes(recipeIdentity.canonical)
+    productIdentity.compatibleChildren !== undefined &&
+    productIdentity.compatibleChildren.includes(recipeIdentity.canonical)
   ) {
     return true;
   }
   if (
-    recipeIdentity.compatibleChildren !== undefined
-    && recipeIdentity.compatibleChildren.includes(productIdentity.canonical)
+    recipeIdentity.compatibleChildren !== undefined &&
+    recipeIdentity.compatibleChildren.includes(productIdentity.canonical)
   ) {
     return true;
   }
@@ -479,7 +520,9 @@ export function evaluateProductMatch(
   ingredient: RecipeIdentityInput,
   product: MatchedProductDescriptor | null | undefined,
 ): ProductMatchEvaluation {
-  const recipeCanonical = normalizeCanonicalToken(ingredient.canonicalIngredient);
+  const recipeCanonical = normalizeCanonicalToken(
+    ingredient.canonicalIngredient,
+  );
   if (!product) {
     return {
       status: 'matched',
@@ -501,18 +544,25 @@ export function evaluateProductMatch(
   ]);
 
   if (recipeClassified !== null && productClassified !== null) {
-    if (!areClassifiedIdentitiesCompatible(recipeClassified, productClassified)) {
+    if (
+      !areClassifiedIdentitiesCompatible(recipeClassified, productClassified)
+    ) {
       return {
         status: 'contradicted',
         reason: `product_${productClassified.canonical}_contradicts_${recipeClassified.canonical}`,
       };
     }
 
-    const recipeIsGeneric = recipeCanonical === null
-      || isGenericCanonicalIngredient(recipeCanonical)
-      || recipeClassified.isGeneric;
+    const recipeIsGeneric =
+      recipeCanonical === null ||
+      isGenericCanonicalIngredient(recipeCanonical) ||
+      recipeClassified.isGeneric;
 
-    if (recipeIsGeneric && !productClassified.isGeneric && productClassified.compatibleChildren === undefined) {
+    if (
+      recipeIsGeneric &&
+      !productClassified.isGeneric &&
+      productClassified.compatibleChildren === undefined
+    ) {
       return {
         status: 'matched',
         canonicalIngredient: productClassified.canonical,
@@ -521,8 +571,15 @@ export function evaluateProductMatch(
     }
   }
 
-  if (recipeCanonical !== null && productCanonical !== null && !isGenericCanonicalIngredient(recipeCanonical)) {
-    if (!isGenericCanonicalIngredient(productCanonical) && recipeCanonical !== productCanonical) {
+  if (
+    recipeCanonical !== null &&
+    productCanonical !== null &&
+    !isGenericCanonicalIngredient(recipeCanonical)
+  ) {
+    if (
+      !isGenericCanonicalIngredient(productCanonical) &&
+      recipeCanonical !== productCanonical
+    ) {
       return {
         status: 'contradicted',
         reason: `product_${productCanonical}_contradicts_${recipeCanonical}`,
@@ -546,7 +603,7 @@ export interface IngredientConversionKey {
   measurementConvention: string;
 }
 
-export interface ValidatedEstimate {
+interface ValidatedEstimate {
   targetAmount: number;
   roundedBaseUnitAmount: number;
   factor: number;
@@ -577,7 +634,7 @@ export type IngredientConversionResolution =
       reason: string;
     };
 
-export type ConversionIngredientInput = Pick<
+type ConversionIngredientInput = Pick<
   RecipeIngredient,
   | 'extractedName'
   | 'rawMaterialName'
@@ -652,30 +709,44 @@ const PORTION_REQUIRED_FOR_COUNT = new Set<string>([
   'stock',
 ]);
 
-const POST_MEASUREMENT_PREPARATION_PATTERN =
-  /(?:_after(?:wards?)?|_after_measuring|_later)$|^after_measuring$/;
+const postMeasurementSuffixes = [
+  '_after',
+  '_afterward',
+  '_afterwards',
+  '_after_measuring',
+  '_later',
+];
 
 const SOURCE_EQUIVALENT_CONFLICT_TOLERANCE = 0.01;
 
-export function normalizePreparation(value: string | null | undefined): string {
+function normalizePreparation(value: string | null | undefined): string {
   const token = normalizeCanonicalToken(value);
-  if (token === null || token === 'none' || token === 'default' || token === 'plain') {
+  if (
+    token === null ||
+    token === 'none' ||
+    token === 'default' ||
+    token === 'plain'
+  ) {
     return 'standard';
   }
-  if (POST_MEASUREMENT_PREPARATION_PATTERN.test(token)) {
+  if (
+    token === 'after_measuring' ||
+    postMeasurementSuffixes.some((suffix) => token.endsWith(suffix))
+  ) {
     return 'standard';
   }
   return token;
 }
 
-function isUnknownPackageRawUnit(rawSrcUnit: string | null | undefined): boolean {
+function isUnknownPackageRawUnit(
+  rawSrcUnit: string | null | undefined,
+): boolean {
   if (typeof rawSrcUnit !== 'string') return false;
   return UNKNOWN_PACKAGE_UNIT_PATTERN.test(rawSrcUnit.trim());
 }
 
 type PreparationResolution =
-  | { ok: true; preparation: string }
-  | { ok: false; reason: string };
+  { ok: true; preparation: string } | { ok: false; reason: string };
 
 function resolveMeasurementPreparation(
   canonicalIngredient: string,
@@ -689,7 +760,10 @@ function resolveMeasurementPreparation(
   }
 
   const pieceDescriptor = normalizeCanonicalToken(rawPieceDescriptor);
-  if (pieceDescriptor !== null && UNKNOWN_PACKAGE_DESCRIPTORS.has(pieceDescriptor)) {
+  if (
+    pieceDescriptor !== null &&
+    UNKNOWN_PACKAGE_DESCRIPTORS.has(pieceDescriptor)
+  ) {
     return { ok: false, reason: 'unknown_package_size' };
   }
 
@@ -702,28 +776,37 @@ function resolveMeasurementPreparation(
     }
   }
 
-  if (PORTION_REQUIRED_FOR_COUNT.has(canonicalIngredient) && pieceDescriptor === null) {
+  if (
+    PORTION_REQUIRED_FOR_COUNT.has(canonicalIngredient) &&
+    pieceDescriptor === null
+  ) {
     return { ok: false, reason: 'ambiguous_piece_portion' };
   }
 
   return { ok: true, preparation: finalPreparation };
 }
 
-export function evaluateFreshEstimate(params: {
+function evaluateFreshEstimate(params: {
   key: IngredientConversionKey;
   sourceBaseAmount: number;
   ingredient: ConversionIngredientInput;
   preClarificationCanonical: string | null;
   preClarificationPreparation: string;
 }): EstimateEvaluation {
-  const { key, sourceBaseAmount, ingredient, preClarificationCanonical, preClarificationPreparation } = params;
+  const {
+    key,
+    sourceBaseAmount,
+    ingredient,
+    preClarificationCanonical,
+    preClarificationPreparation,
+  } = params;
   const equivalents = ingredient.estimatedEquivalents;
   if (!equivalents) {
     return { eligible: false, reason: 'missing_estimate' };
   }
 
   const targetAmount = equivalents[key.toUnit];
-  if (!isPositiveFinite(targetAmount)) {
+  if (typeof targetAmount !== 'number' || !isPositiveFinite(targetAmount)) {
     return { eligible: false, reason: 'missing_target_equivalent' };
   }
 
@@ -732,21 +815,25 @@ export function evaluateFreshEstimate(params: {
     if (!isPositiveFinite(reportedSource)) {
       return { eligible: false, reason: 'invalid_source_equivalent' };
     }
-    const relativeDiff = Math.abs(reportedSource - sourceBaseAmount) / sourceBaseAmount;
+    const relativeDiff =
+      Math.abs(reportedSource - sourceBaseAmount) / sourceBaseAmount;
     if (relativeDiff > SOURCE_EQUIVALENT_CONFLICT_TOLERANCE) {
       return { eligible: false, reason: 'conflicting_equivalents' };
     }
   }
 
-  const explicitAssumedIngredient = normalizeCanonicalToken(ingredient.estimateAssumedIngredient);
-  const assumedIngredient = explicitAssumedIngredient ?? preClarificationCanonical;
+  const explicitAssumedIngredient = normalizeCanonicalToken(
+    ingredient.estimateAssumedIngredient,
+  );
+  const assumedIngredient =
+    explicitAssumedIngredient ?? preClarificationCanonical;
   if (assumedIngredient !== key.canonicalIngredient) {
     return { eligible: false, reason: 'estimate_ingredient_mismatch' };
   }
 
   const hasExplicitAssumedPrep =
-    typeof ingredient.estimateAssumedPreparation === 'string'
-    && ingredient.estimateAssumedPreparation.trim().length > 0;
+    typeof ingredient.estimateAssumedPreparation === 'string' &&
+    ingredient.estimateAssumedPreparation.trim().length > 0;
   const assumedPreparation = hasExplicitAssumedPrep
     ? normalizePreparation(ingredient.estimateAssumedPreparation)
     : preClarificationPreparation;
@@ -789,7 +876,8 @@ export function resolveIngredientConversionPlan(
     return { status: 'contradicted', reason: productMatch.reason };
   }
 
-  if (!isConversionUnit(targetBaseUnit)) {
+  const toUnit = conversionUnit(targetBaseUnit);
+  if (!toUnit) {
     return { status: 'unresolved', reason: 'invalid_target_unit' };
   }
 
@@ -797,12 +885,15 @@ export function resolveIngredientConversionPlan(
     return { status: 'unresolved', reason: 'unknown_package_size' };
   }
 
-  if (!isConversionUnit(ingredient.baseUnit) || !isPositiveFinite(ingredient.baseUnitAmount)) {
+  const fromUnit = conversionUnit(ingredient.baseUnit);
+  if (
+    !fromUnit ||
+    typeof ingredient.baseUnitAmount !== 'number' ||
+    !isPositiveFinite(ingredient.baseUnitAmount)
+  ) {
     return { status: 'unresolved', reason: 'invalid_source_amount' };
   }
 
-  const fromUnit = ingredient.baseUnit;
-  const toUnit = targetBaseUnit;
   const sourceBaseAmount = ingredient.baseUnitAmount;
 
   if (fromUnit === toUnit) {
@@ -849,7 +940,8 @@ export function resolveIngredientConversionPlan(
     return { status: 'unresolved', reason: prepResolution.reason };
   }
 
-  const measurementConvention = input.measurementConvention ?? MEASUREMENT_CONVENTION;
+  const measurementConvention =
+    input.measurementConvention ?? MEASUREMENT_CONVENTION;
   const key: IngredientConversionKey = {
     countryCode,
     canonicalIngredient: finalCanonical,
@@ -859,7 +951,9 @@ export function resolveIngredientConversionPlan(
     measurementConvention,
   };
 
-  const preClarificationCanonical = normalizeCanonicalToken(ingredient.canonicalIngredient);
+  const preClarificationCanonical = normalizeCanonicalToken(
+    ingredient.canonicalIngredient,
+  );
   const freshEstimate = evaluateFreshEstimate({
     key,
     sourceBaseAmount,

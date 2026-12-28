@@ -41,7 +41,7 @@ export const RECIPE_PHOTO_DATABASE = Symbol('RECIPE_PHOTO_DATABASE');
 export const RECIPE_PHOTO_STORAGE = Symbol('RECIPE_PHOTO_STORAGE');
 export const RECIPE_PHOTO_CLOCK = Symbol('RECIPE_PHOTO_CLOCK');
 
-export const STAGED_PHOTO_TTL_MS = 24 * 60 * 60 * 1000;
+const STAGED_PHOTO_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface RecipePhotoStorageDeps {
   createPresignedUploadUrl: typeof createPresignedUploadUrl;
@@ -59,7 +59,7 @@ export const defaultRecipePhotoStorage: RecipePhotoStorageDeps = {
   putPreviewBytes,
 };
 
-export function mapCommittedRecipePhoto(photo: RecipePhoto): RecipePhotoDto {
+function mapCommittedRecipePhoto(photo: RecipePhoto): RecipePhotoDto {
   if (
     photo.status !== 'committed' ||
     !photo.storagePath ||

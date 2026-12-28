@@ -6,7 +6,7 @@ export const recentSchema = z
   .object({ limit: z.coerce.number().int().min(1).max(20).default(5) })
   .strict();
 
-export type DashboardPeriod = '7d' | '30d' | '90d' | '12m';
+type DashboardPeriod = '7d' | '30d' | '90d' | '12m';
 
 export type DashboardSummary = {
   period: DashboardPeriod;

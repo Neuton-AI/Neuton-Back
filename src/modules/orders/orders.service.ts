@@ -83,7 +83,7 @@ function isDeliveryBeforeOrder(
   return Number(deliveryDate.replaceAll('-', '')) < orderDay;
 }
 
-export const ORDERS_COMMIT_EFFECTS = Symbol('ORDERS_COMMIT_EFFECTS');
+const ORDERS_COMMIT_EFFECTS = Symbol('ORDERS_COMMIT_EFFECTS');
 export type AfterCommit = (effect: () => Promise<void>) => void;
 @Injectable()
 export class OrdersService {

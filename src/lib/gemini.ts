@@ -47,7 +47,7 @@ export interface ReceiptExtraction {
   items: ExtractedLineItem[];
 }
 
-export interface RecipeEstimatedEquivalents {
+interface RecipeEstimatedEquivalents {
   g?: number;
   ml?: number;
   each?: number;
@@ -462,7 +462,7 @@ function parseReceiptExtraction(
   };
 }
 
-export function parseRecipeSteps(value: unknown): RecipeExtraction['steps'] {
+function parseRecipeSteps(value: unknown): RecipeExtraction['steps'] {
   if (!Array.isArray(value)) return [];
   return value
     .map((entry, index) => {

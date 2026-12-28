@@ -159,7 +159,7 @@ function pending() {
   return { status: 'pending' as const };
 }
 
-export async function saveResolvedPurchase(
+async function saveResolvedPurchase(
   database: Store,
   intent: CheckoutIntent,
   purchase: Purchase,

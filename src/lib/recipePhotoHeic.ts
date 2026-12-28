@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { tooLarge } from './errors.js';
+import { workerLogger } from './logger/index.js';
 
 const MAX_CONCURRENT_HEIC_DECODES = 2;
 const HEIC_DECODE_TIMEOUT_MS = 15_000;
@@ -125,11 +126,19 @@ export async function decodeHeic(
         workerData: { bytes, maxPixels, wasmBundlePath },
         resourceLimits: { maxOldGenerationSizeMb: HEIC_WORKER_MAX_HEAP_MB },
       });
+      const terminate = () => {
+        worker.terminate().catch((error: unknown) => {
+          workerLogger.warn(
+            { error },
+            'Failed to terminate HEIC decode worker',
+          );
+        });
+      };
       let settled = false;
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        void worker.terminate();
+        terminate();
         reject(new Error('HEIC decode timed out'));
       }, HEIC_DECODE_TIMEOUT_MS);
       timer.unref();
@@ -138,7 +147,7 @@ export async function decodeHeic(
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        void worker.terminate();
+        terminate();
         fn();
       };
 
@@ -161,12 +170,18 @@ export async function decodeHeic(
       });
 
       worker.once('error', (error) => {
-        finish(() => reject(error));
+        finish(() => {
+          reject(error);
+        });
       });
 
       worker.once('exit', (code) => {
         if (settled) return;
-        finish(() => reject(new Error(`HEIC worker exited unexpectedly with code ${code}`)));
+        finish(() => {
+          reject(
+            new Error(`HEIC worker exited unexpectedly with code ${code}`),
+          );
+        });
       });
     });
   } finally {

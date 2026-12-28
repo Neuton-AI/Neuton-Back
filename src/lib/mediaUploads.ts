@@ -108,7 +108,7 @@ export const uploadDocumentBinding = {
 };
 const boundDocument = sql`(${uploadDocumentBinding.receipt} OR ${uploadDocumentBinding.recipe})`;
 
-export async function findUpload(
+async function findUpload(
   db: Pick<Database, 'select'>,
   shopId: string,
   uploadId: string,

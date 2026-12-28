@@ -59,7 +59,7 @@ const deliveryFeeSchema = z.union([
     .regex(/^(0|[1-9]\d{0,7})(?:\.\d{1,2}|)$/)
     .transform(Number),
 ]);
-export const orderItemSchema = z
+const orderItemSchema = z
   .object({
     recipeId: z.guid(),
     quantity: z.coerce
@@ -181,7 +181,7 @@ export interface OrderDto {
   status: string;
   createdAt: string;
 }
-export interface OrderItemDto {
+interface OrderItemDto {
   id: string;
   recipeId: string;
   name: string;
@@ -254,7 +254,7 @@ export interface OrderDetailOutput {
   };
 }
 
-export interface FinishedStockDto {
+interface FinishedStockDto {
   id: string;
   recipeId: string;
   sourceOrderItemId: string;

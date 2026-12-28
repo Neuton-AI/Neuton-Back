@@ -20,9 +20,3 @@ export function unitCost(value: number): string {
 export function quantity(value: number): string {
   return round(value, 3).toFixed(3);
 }
-
-export function marginPercent(
-  value: string | number | null | undefined,
-): number {
-  return round(toNumber(value), 2);
-}

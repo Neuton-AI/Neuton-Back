@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
 import { IdentityModule } from '../identity/identity.module.js';
 import { UploadsController } from './uploads.controller.js';
-import { UploadsService } from './uploads.service.js';
 import {
-  UPLOAD_SERVICES,
   defaultUploadServices,
+  UPLOAD_SERVICES,
   UploadsPersistence,
 } from './uploads.persistence.js';
+import { UploadsService } from './uploads.service.js';
 @Module({
   imports: [IdentityModule],
   controllers: [UploadsController],

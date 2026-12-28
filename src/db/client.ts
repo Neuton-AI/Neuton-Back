@@ -13,6 +13,4 @@ export const sql = postgres(env.DATABASE_URL, {
 
 export const db = drizzle(sql, { schema });
 
-export type Database = typeof db;
-export type DatabaseClient = postgres.Sql;
-export { schema };
+export type Database = Omit<typeof db, '$client'>;

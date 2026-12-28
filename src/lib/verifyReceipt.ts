@@ -16,7 +16,7 @@ import {
 } from './inventoryBaseUnits.js';
 import { money, quantity as qty, toNumber, unitCost } from './money.js';
 
-export interface VerifyLineInput {
+interface VerifyLineInput {
   id: string;
   accepted: boolean;
   rawName?: string;

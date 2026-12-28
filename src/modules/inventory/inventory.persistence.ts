@@ -8,9 +8,7 @@ import { adjustInventory } from '../../lib/inventoryAdjustments.js';
 import type { InventoryDto, InventoryQuery } from './contracts.js';
 export const INVENTORY_DATABASE = Symbol('INVENTORY_DATABASE');
 
-export function mapInventory(
-  item: InventoryItem,
-): Omit<InventoryDto, 'isLowStock'> {
+function mapInventory(item: InventoryItem): Omit<InventoryDto, 'isLowStock'> {
   return {
     id: item.id,
     shopId: item.shopId,

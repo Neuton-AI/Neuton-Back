@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { formatSqlError, hasSqlDetails, loadModule, parse } from 'libpg-query';
 
+import { z } from 'zod';
+
 const migrationsDir = join(process.cwd(), 'drizzle');
 const BREAKPOINT = /(?:-->)?\s*statement-breakpoint/;
 
@@ -9,12 +11,23 @@ const files = readdirSync(migrationsDir)
   .filter((file) => file.endsWith('.sql'))
   .sort();
 
-const journal: { entries: { tag: string }[] } = JSON.parse(
-  readFileSync(join(migrationsDir, 'meta', '_journal.json'), 'utf8'),
+const journalSchema = z.object({
+  entries: z.array(z.object({ tag: z.string() })),
+});
+const journal = journalSchema.parse(
+  JSON.parse(
+    readFileSync(join(migrationsDir, 'meta', '_journal.json'), 'utf8'),
+  ),
 );
 const journalFiles = journal.entries.map(({ tag }) => `${tag}.sql`);
-if (!files.length || journalFiles[0] !== files[0] || journalFiles.some((file) => !files.includes(file))) {
-  throw new Error('Drizzle journal must start with the SQL baseline and reference existing migrations');
+if (
+  !files.length ||
+  journalFiles[0] !== files[0] ||
+  journalFiles.some((file) => !files.includes(file))
+) {
+  throw new Error(
+    'Drizzle journal must start with the SQL baseline and reference existing migrations',
+  );
 }
 
 let failures = 0;
@@ -23,7 +36,10 @@ await loadModule();
 
 for (const file of files) {
   const raw = readFileSync(join(migrationsDir, file), 'utf8');
-  const statements = raw.split(BREAKPOINT).map((s) => s.trim()).filter(Boolean);
+  const statements = raw
+    .split(BREAKPOINT)
+    .map((s) => s.trim())
+    .filter(Boolean);
   const before = failures;
 
   for (const [index, statement] of statements.entries()) {
@@ -36,12 +52,14 @@ for (const file of files) {
         : error instanceof Error
           ? error.message
           : String(error);
-      console.error(`FAIL ${file} statement ${index + 1}/${statements.length}\n${message}\n`);
+      console.error(
+        `FAIL ${file} statement ${index + 1}/${statements.length}\n${message}\n`,
+      );
     }
   }
 
   if (failures === before) {
-    console.log(`ok   ${file} (${statements.length} statements)`);
+    process.stdout.write(`ok   ${file} (${statements.length} statements)\n`);
   }
 }
 

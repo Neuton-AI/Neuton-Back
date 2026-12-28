@@ -1,24 +1,26 @@
+import { z } from 'zod';
+import { readTestResponseField } from './support/testResponse.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import request from 'supertest';
 import { Module } from '@nestjs/common';
-import type { Database } from '../src/db/client.js';
+import request from 'supertest';
 import type { Receipt, ReceiptItem } from '../src/db/schema/receipts.js';
+import { createHttpApplication } from '../src/http/application.js';
+import { mediaJobId } from '../src/lib/queue.js';
+import { CategoriesModule } from '../src/modules/categories/categories.module.js';
+import { InventoryModule } from '../src/modules/inventory/inventory.module.js';
+import { ReceiptsModule } from '../src/modules/receipts/receipts.module.js';
+import { RecipeModule } from '../src/modules/recipes/recipe.module.js';
+import { UploadsModule } from '../src/modules/uploads/uploads.module.js';
 import { FakeDb } from './support/fakeDb.js';
-import { queueVersionedMutation } from './support/versionedMutation.js';
 import {
   buildNestPhase2App,
   SHOP_ID,
   USER_ID,
 } from './support/nestPhase2App.js';
-import { InventoryModule } from '../src/modules/inventory/inventory.module.js';
-import { RecipeModule } from '../src/modules/recipes/recipe.module.js';
-import { CategoriesModule } from '../src/modules/categories/categories.module.js';
-import { ReceiptsModule } from '../src/modules/receipts/receipts.module.js';
-import { UploadsModule } from '../src/modules/uploads/uploads.module.js';
-import { createHttpApplication } from '../src/http/application.js';
-import { mediaJobId } from '../src/lib/queue.js';
+import { queueVersionedMutation } from './support/versionedMutation.js';
+
 const ID = '55555555-5555-5555-5555-555555555555';
 const UPLOAD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const LEASE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -76,8 +78,18 @@ const source = {
 const headers = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
 
 test('production feature modules compose with explicit Nest injection', async () => {
-  @Module({ imports: [InventoryModule, RecipeModule, CategoriesModule, ReceiptsModule, UploadsModule] })
-  class Root {}
+  @Module({
+    imports: [
+      InventoryModule,
+      RecipeModule,
+      CategoriesModule,
+      ReceiptsModule,
+      UploadsModule,
+    ],
+  })
+  class Root {
+    readonly marker = true;
+  }
   const app = await createHttpApplication(Root, {
     origins: [],
     bodyLimit: 100000,
@@ -105,7 +117,7 @@ test('Nest receipts preserve explicit decimal/date and reviewed nested fields', 
       [{ sources: [{ ...source, privateColumn: 'hidden' }] }],
     ],
   });
-  const h = await buildNestPhase2App(db as unknown as Database, 'member');
+  const h = await buildNestPhase2App(db, 'member');
   try {
     const list = await request(h.app.getHttpServer())
       .get('/api/v1/receipts')
@@ -120,7 +132,9 @@ test('Nest receipts preserve explicit decimal/date and reviewed nested fields', 
     assert.equal(detail.status, 200);
     assert.deepEqual(detail.body, {
       receipt: {
-        ...JSON.parse(JSON.stringify(receipt)),
+        ...z
+          .record(z.string(), z.unknown())
+          .parse(JSON.parse(JSON.stringify(receipt))),
         items: [JSON.parse(JSON.stringify(item))],
         sources: [source],
       },
@@ -129,7 +143,10 @@ test('Nest receipts preserve explicit decimal/date and reviewed nested fields', 
       .get(`/api/v1/receipts/${ID}/status`)
       .set(headers);
     assert.equal(status.status, 200);
-    assert.equal(status.body.processingStartedAt, date.toISOString());
+    assert.equal(
+      readTestResponseField(status.body, 'processingStartedAt'),
+      date.toISOString(),
+    );
     assert.equal('merchantName' in status.body, false);
     assert.deepEqual(
       (
@@ -167,7 +184,7 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
       { leaseToken: LEASE, leaseUntil: new Date(Date.now() + 60_000) },
     ]),
   });
-  const h = await buildNestPhase2App(db as unknown as Database);
+  const h = await buildNestPhase2App(db);
   try {
     assert.equal(
       (
@@ -193,14 +210,20 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
       .set(headers)
       .send({ uploadId: UPLOAD });
     assert.equal(signed.status, 201);
-    assert.equal(signed.body.sources[0].sourceId, UPLOAD);
+    assert.equal(
+      readTestResponseField(signed.body, 'sources', 0, 'sourceId'),
+      UPLOAD,
+    );
     for (let attempt = 0; attempt < 2; attempt++) {
       const complete = await request(h.app.getHttpServer())
         .post('/api/v1/uploads/complete')
         .set(headers)
         .send({ uploadId: UPLOAD });
       assert.equal(complete.status, 202);
-      assert.equal(complete.body.jobId, mediaJobId(UPLOAD, LEASE));
+      assert.equal(
+        readTestResponseField(complete.body, 'jobId'),
+        mediaJobId(UPLOAD, LEASE),
+      );
     }
     assert.equal(h.dispatched.length, 2);
     assert.equal(
@@ -218,22 +241,50 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
 });
 test('Nest rejects new and existing order uploads before signing or dispatch', async () => {
   const upload = {
-    id: UPLOAD, shopId: SHOP_ID, uploadedBy: USER_ID, kind: 'order',
-    receiptId: null, recipeId: null, orderId: ID, sources: [source], queuedAt: null,
+    id: UPLOAD,
+    shopId: SHOP_ID,
+    uploadedBy: USER_ID,
+    kind: 'order',
+    receiptId: null,
+    recipeId: null,
+    orderId: ID,
+    sources: [source],
+    queuedAt: null,
   };
-  const db = new FakeDb({ 'select:mediaUploads': [[upload], [upload], [{ ...upload, queuedAt: date }]] });
-  const owner = await buildNestPhase2App(db as unknown as Database);
+  const db = new FakeDb({
+    'select:mediaUploads': [
+      [upload],
+      [upload],
+      [{ ...upload, queuedAt: date }],
+    ],
+  });
+  const owner = await buildNestPhase2App(db);
   try {
-    const post = (action: string, body: object) => request(owner.app.getHttpServer())
-      .post(`/api/v1/uploads/${action}`).set(headers).send(body);
-    await post('presign', { kind: 'order', orderId: ID, sources: [source] }).expect(400);
-    await post('presign', { kind: 'receipt', orderId: ID, sources: [source] }).expect(400);
+    const post = (action: string, body: object) =>
+      request(owner.app.getHttpServer())
+        .post(`/api/v1/uploads/${action}`)
+        .set(headers)
+        .send(body);
+    await post('presign', {
+      kind: 'order',
+      orderId: ID,
+      sources: [source],
+    }).expect(400);
+    await post('presign', {
+      kind: 'receipt',
+      orderId: ID,
+      sources: [source],
+    }).expect(400);
     assert.deepEqual(db.callSequence(), []);
 
     await post('presign', { uploadId: UPLOAD }).expect(400);
     await post('complete', { uploadId: UPLOAD }).expect(400);
     await post('complete', { uploadId: UPLOAD }).expect(400);
-    assert.deepEqual(db.callSequence(), ['select:mediaUploads', 'select:mediaUploads', 'select:mediaUploads']);
+    assert.deepEqual(db.callSequence(), [
+      'select:mediaUploads',
+      'select:mediaUploads',
+      'select:mediaUploads',
+    ]);
     assert.deepEqual(owner.dispatched, []);
   } finally {
     await owner.close();
@@ -242,21 +293,44 @@ test('Nest rejects new and existing order uploads before signing or dispatch', a
 
 test('a Member can complete a receipt but cannot submit a recipe or override the saved kind', async () => {
   const receiptUpload = {
-    id: UPLOAD, shopId: SHOP_ID, uploadedBy: USER_ID, kind: 'receipt',
-    receiptId: ID, recipeId: null, orderId: null, sources: [source], queuedAt: null,
+    id: UPLOAD,
+    shopId: SHOP_ID,
+    uploadedBy: USER_ID,
+    kind: 'receipt',
+    receiptId: ID,
+    recipeId: null,
+    orderId: null,
+    sources: [source],
+    queuedAt: null,
   };
-  const recipeUpload = { ...receiptUpload, kind: 'recipe', receiptId: null, recipeId: ID };
+  const recipeUpload = {
+    ...receiptUpload,
+    kind: 'recipe',
+    receiptId: null,
+    recipeId: ID,
+  };
   const db = new FakeDb({
     'select:mediaUploads': [[recipeUpload], [recipeUpload], [receiptUpload]],
-    'select:documentUsage': [[{ leaseToken: LEASE, leaseUntil: new Date(Date.now() + 60_000) }]],
+    'select:documentUsage': [
+      [{ leaseToken: LEASE, leaseUntil: new Date(Date.now() + 60_000) }],
+    ],
   });
-  const member = await buildNestPhase2App(db as unknown as Database, 'member');
+  const member = await buildNestPhase2App(db, 'member');
   try {
-    const post = (action: string, body: object) => request(member.app.getHttpServer())
-      .post(`/api/v1/uploads/${action}`).set(headers).send(body);
-    assert.equal((await post('presign', { kind: 'recipe', sources: [source] })).status, 403);
+    const post = (action: string, body: object) =>
+      request(member.app.getHttpServer())
+        .post(`/api/v1/uploads/${action}`)
+        .set(headers)
+        .send(body);
+    assert.equal(
+      (await post('presign', { kind: 'recipe', sources: [source] })).status,
+      403,
+    );
     assert.equal((await post('presign', { uploadId: UPLOAD })).status, 403);
-    assert.equal((await post('complete', { uploadId: UPLOAD, kind: 'receipt' })).status, 400);
+    assert.equal(
+      (await post('complete', { uploadId: UPLOAD, kind: 'receipt' })).status,
+      400,
+    );
     assert.equal((await post('complete', { uploadId: UPLOAD })).status, 403);
     assert.equal(member.dispatched.length, 0);
     assert.equal((await post('complete', { uploadId: UPLOAD })).status, 202);
@@ -269,13 +343,25 @@ test('Nest rejects verification before a receipt finishes extraction', async () 
   const db = new FakeDb({
     'select:receipts': [[{ ...receipt, status: 'pending' }]],
   });
-  const owner = await buildNestPhase2App(db as unknown as Database);
+  const owner = await buildNestPhase2App(db);
   try {
-    const response = await request(owner.app.getHttpServer()).post(`/api/v1/receipts/${ID}/verify`)
-      .set(headers).set(queueVersionedMutation(db, ID)).send({ items: [{ id: ID, accepted: true }] }).expect(409);
-    assert.match(response.body.error.message, /extraction/i);
+    const response = await request(owner.app.getHttpServer())
+      .post(`/api/v1/receipts/${ID}/verify`)
+      .set(headers)
+      .set(queueVersionedMutation(db, ID))
+      .send({ items: [{ id: ID, accepted: true }] })
+      .expect(409);
+    assert.match(
+      z
+        .string()
+        .parse(readTestResponseField(response.body, 'error', 'message')),
+      /extraction/i,
+    );
     const statements = db.callSequence();
-    assert.deepEqual(statements.filter(statement => statement !== 'execute:sql'), ['select:receipts']);
+    assert.deepEqual(
+      statements.filter((statement) => statement !== 'execute:sql'),
+      ['select:receipts'],
+    );
     assert.equal(statements.at(-1), 'select:receipts');
   } finally {
     await owner.close();

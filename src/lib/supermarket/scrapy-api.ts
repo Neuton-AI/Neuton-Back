@@ -14,7 +14,7 @@ const productSchema = z.looseObject({
 });
 
 export type ScrapyProduct = z.infer<typeof productSchema>;
-export type QueryType = 'name' | 'sku';
+type QueryType = 'name' | 'sku';
 export type ProductSearch = (
   query: string,
   queryType?: QueryType,

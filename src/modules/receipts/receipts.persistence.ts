@@ -19,7 +19,7 @@ export type ReceiptTransaction = Parameters<
   Parameters<Database['transaction']>[0]
 >[0];
 export type ReceiptDatabase = Database | ReceiptTransaction;
-export function mapReceipt(row: Receipt): ReceiptDto {
+function mapReceipt(row: Receipt): ReceiptDto {
   return {
     id: row.id,
     shopId: row.shopId,
@@ -45,7 +45,7 @@ export function mapReceipt(row: Receipt): ReceiptDto {
   };
 }
 
-export function mapReceiptItem(row: ReceiptItem): ReceiptItemDto {
+function mapReceiptItem(row: ReceiptItem): ReceiptItemDto {
   return {
     id: row.id,
     shopId: row.shopId,

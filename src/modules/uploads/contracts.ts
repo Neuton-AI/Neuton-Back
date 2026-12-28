@@ -2,7 +2,7 @@ import { z } from 'zod';
 export const downloadSchema = z.object({
   path: z.string().trim().min(1).max(500),
 });
-export interface SignedSourceDto {
+interface SignedSourceDto {
   sourceId: string;
   storagePath: string;
   contentType: string;

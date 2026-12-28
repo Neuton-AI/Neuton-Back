@@ -82,7 +82,7 @@ export interface ProfileDto {
   updatedAt: string;
 }
 
-export type ShopOperatingDefaults = Pick<
+type ShopOperatingDefaults = Pick<
   ShopDto,
   'id' | 'name' | 'currency' | 'timezone' | 'deliveryBaseFee'
 >;

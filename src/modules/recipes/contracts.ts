@@ -73,7 +73,7 @@ export interface RecipeDetailDto extends CostedRecipeDto {
   sources: RecipeSourceDto[];
 }
 
-export interface RecipeIngredientCostDto {
+interface RecipeIngredientCostDto {
   id: string;
   retrievedName: string;
   quantity: number;
@@ -106,7 +106,7 @@ export interface RecipeCostingDto {
   ingredients: RecipeIngredientCostDto[];
 }
 
-export const recipeIngredientSchema = z
+const recipeIngredientSchema = z
   .object({
     inventoryItemId: z.guid().nullable().optional(),
     generalPriceId: z.guid().nullable().optional(),
@@ -166,7 +166,7 @@ export const recipePatchSchema = recipeFields.partial().extend({
 
 export type CreateRecipeInput = z.infer<typeof recipeSchema>;
 export type RecipePatchInput = z.infer<typeof recipePatchSchema>;
-export type RecipeIngredientInput = z.infer<typeof recipeIngredientSchema>;
+type RecipeIngredientInput = z.infer<typeof recipeIngredientSchema>;
 export type PreparedRecipeIngredient = Omit<
   RecipeIngredientInput,
   'baseUnit'

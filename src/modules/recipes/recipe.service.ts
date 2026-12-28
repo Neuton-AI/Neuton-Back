@@ -25,7 +25,8 @@ import type {
 } from './contracts.js';
 import { costRecipe } from './recipe.costing.js';
 import { RecipePersistence } from './recipe.persistence.js';
-export const RECIPE_COMMIT_EFFECTS = Symbol('RECIPE_COMMIT_EFFECTS');
+
+const RECIPE_COMMIT_EFFECTS = Symbol('RECIPE_COMMIT_EFFECTS');
 export const RECIPE_SEARCH = Symbol('RECIPE_SEARCH');
 @Injectable()
 export class RecipeService {

@@ -1,14 +1,15 @@
+import { z } from 'zod';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
 
-interface CapturedRequest {
-  path: string | undefined;
-  auth: string | undefined;
-  body: string;
-}
+const capturedRequest = z.object({
+  path: z.string().optional(),
+  auth: z.string().optional(),
+  body: z.string(),
+});
 
 /**
  * Runs the mock Loki HTTP receiver in its own worker thread.
@@ -48,15 +49,23 @@ async function startReceiverWorker() {
     { eval: true },
   );
 
-  const [ready] = (await once(worker, 'message')) as [{ type: 'ready'; port: number }];
+  const [ready] = z
+    .tuple([z.object({ type: z.literal('ready'), port: z.number() })])
+    .parse(await once(worker, 'message'));
   return {
     port: ready.port,
-    async stop(): Promise<CapturedRequest[]> {
+    async stop() {
       worker.postMessage('stop');
-      const [stopped] = (await once(worker, 'message')) as [
-        { type: 'stopped'; requests: CapturedRequest[] },
-      ];
+      const messages: unknown = await once(worker, 'message');
       await worker.terminate();
+      const [stopped] = z
+        .tuple([
+          z.object({
+            type: z.literal('stopped'),
+            requests: z.array(capturedRequest),
+          }),
+        ])
+        .parse(messages);
       return stopped.requests;
     },
   };
@@ -70,7 +79,9 @@ test('ships an API log to Loki with the configured Basic Auth credentials', asyn
     process.env.GRAFANA_LOKI_TOKEN = 'test-write-token';
     process.env.SEND_LOCAL_LOGS = 'true';
 
-    const { apiLogger, loggerFactory } = await import('../src/lib/logger/index.js');
+    const { apiLogger, loggerFactory } = await import(
+      '../src/lib/logger/index.js'
+    );
     apiLogger.info('Loki transport test');
     await loggerFactory.shutdown();
 
@@ -84,17 +95,27 @@ test('ships an API log to Loki with the configured Basic Auth credentials', asyn
       `Basic ${Buffer.from('123456:test-write-token').toString('base64')}`,
     );
 
-    const payload = JSON.parse(request.body) as {
-      streams: Array<{ stream: { service: string }; values: Array<[string, string]> }>;
-    };
+    const payload = z
+      .object({
+        streams: z.array(
+          z.object({
+            stream: z.object({ service: z.string() }),
+            values: z.array(z.tuple([z.string(), z.string()])),
+          }),
+        ),
+      })
+      .parse(JSON.parse(request.body));
     const [stream] = payload.streams;
     assert.ok(stream);
     assert.equal(stream.stream.service, 'api');
     const [entry] = stream.values;
     assert.ok(entry);
-    assert.equal((JSON.parse(entry[1]) as { msg: string }).msg, 'Loki transport test');
+    assert.equal(
+      z.object({ msg: z.string() }).parse(JSON.parse(entry[1])).msg,
+      'Loki transport test',
+    );
   } catch (error) {
-    await receiver.stop().catch(() => {});
+    await receiver.stop().catch(() => undefined);
     throw error;
   }
 });

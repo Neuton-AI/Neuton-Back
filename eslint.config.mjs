@@ -79,6 +79,15 @@ export default defineConfig(
     },
   },
   {
+    files: ['src/app.ts', 'src/modules/**/*.module.ts'],
+    rules: {
+      '@typescript-eslint/no-extraneous-class': [
+        'error',
+        { allowWithDecorator: true },
+      ],
+    },
+  },
+  {
     files: [
       '**/src/**/*.{ts,tsx,js,jsx,mjs,cjs}',
       '**/scripts/**/*.{ts,tsx,js,jsx,mjs,cjs}',

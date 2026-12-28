@@ -20,12 +20,13 @@ interface UnitCostSubtotal {
   yieldQuantity: number;
 }
 
-export type UnitCostBreakdown = UnitCostSubtotal & (
-  | { costComplete: true; unitCost: number }
-  | { costComplete: false; unitCost: number | null }
-);
+export type UnitCostBreakdown = UnitCostSubtotal &
+  (
+    | { costComplete: true; unitCost: number }
+    | { costComplete: false; unitCost: number | null }
+  );
 
-export interface OrderPricing {
+interface OrderPricing {
   unitPrice: string;
   unitCost: string;
   costComplete: boolean;
@@ -50,12 +51,26 @@ export interface StockCheck {
   shortfall: number;
 }
 
-export function ingredientLineCost(ingredient: RecipeIngredientInput): number | null {
+export function ingredientLineCost(
+  ingredient: RecipeIngredientInput,
+): number | null {
   const { quantity, averageUnitCost } = ingredient;
-  if (quantity == null || averageUnitCost == null || quantity === '' || averageUnitCost === '') return null;
+  if (
+    quantity == null ||
+    averageUnitCost == null ||
+    quantity === '' ||
+    averageUnitCost === ''
+  )
+    return null;
   const amount = Number(quantity);
   const price = Number(averageUnitCost);
-  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(price) || price < 0) return null;
+  if (
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
+    !Number.isFinite(price) ||
+    price < 0
+  )
+    return null;
   const cost = amount * price;
   return Number.isFinite(cost) ? cost : null;
 }
@@ -65,9 +80,14 @@ export function calculateUnitCost(input: UnitCostInput): UnitCostBreakdown {
   const unresolvedCount = lineCosts.filter((cost) => cost === null).length;
   const yieldQuantity = Number(input.yieldQuantity);
   const validYield = Number.isFinite(yieldQuantity) && yieldQuantity > 0;
-  const costComplete = input.ingredients.length > 0 && unresolvedCount === 0 && validYield;
-  const ingredientsCost = lineCosts.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
-  const laborCost = (input.prepTimeMinutes / 60) * toNumber(input.hourlyLaborCost);
+  const costComplete =
+    input.ingredients.length > 0 && unresolvedCount === 0 && validYield;
+  const ingredientsCost = lineCosts.reduce<number>(
+    (sum, cost) => sum + (cost ?? 0),
+    0,
+  );
+  const laborCost =
+    (input.prepTimeMinutes / 60) * toNumber(input.hourlyLaborCost);
   const batchCost = ingredientsCost + laborCost;
   const subtotal = {
     unresolvedCount,
@@ -77,7 +97,11 @@ export function calculateUnitCost(input: UnitCostInput): UnitCostBreakdown {
     yieldQuantity: toNumber(input.yieldQuantity),
   };
   if (costComplete) {
-    return { ...subtotal, costComplete: true, unitCost: round(batchCost / yieldQuantity, 4) };
+    return {
+      ...subtotal,
+      costComplete: true,
+      unitCost: round(batchCost / yieldQuantity, 4),
+    };
   }
   return {
     ...subtotal,
@@ -102,7 +126,11 @@ export function calculateOrderPricing(
   }
   let sellingPrice = breakdown.unitCost;
   if (breakdown.costComplete) {
-    sellingPrice = calculateRetailPrice(breakdown.unitCost, shopMarginPercent, recipeMarginPercent).retailPrice;
+    sellingPrice = calculateRetailPrice(
+      breakdown.unitCost,
+      shopMarginPercent,
+      recipeMarginPercent,
+    ).retailPrice;
   }
   return {
     orderPricing: {
@@ -139,7 +167,8 @@ export function calculateDeliveryFee(
 export function checkBatchStock(input: StockCheckInput): StockCheck {
   const required = Math.max(input.requiredQuantity, 0);
   const available = Math.max(input.currentQuantity, 0);
-  const batchesAvailable = required > 0 ? Math.floor((available / required) * 100) / 100 : 0;
+  const batchesAvailable =
+    required > 0 ? Math.floor((available / required) * 100) / 100 : 0;
 
   return {
     inStock: available + 1e-9 >= required,
@@ -166,7 +195,10 @@ export function applyWeightedAverage(
   const purchased = Math.max(purchase.quantity, 0);
   const newQuantity = round(oldQuantity + purchased, 3);
   const newAverage =
-    newQuantity > 0 ? (oldQuantity * oldAverage + purchased * purchase.unitPrice) / newQuantity : oldAverage;
+    newQuantity > 0
+      ? (oldQuantity * oldAverage + purchased * purchase.unitPrice) /
+        newQuantity
+      : oldAverage;
 
   return {
     currentQuantity: newQuantity,
@@ -176,7 +208,12 @@ export function applyWeightedAverage(
 }
 
 export interface OrderTotalsInput {
-  items: { quantity: number; unitCost: number; unitPrice: number; costComplete: boolean }[];
+  items: {
+    quantity: number;
+    unitCost: number;
+    unitPrice: number;
+    costComplete: boolean;
+  }[];
   deliveryFee: number;
 }
 
@@ -193,10 +230,16 @@ export function calculateOrderTotals(input: OrderTotalsInput) {
   const deliveryFee = round(input.deliveryFee, 2);
   const totalCost = round(productionCost, 2);
   let netProfit = round(totalAmount - deliveryFee - totalCost, 2);
-  if (input.items.some(item => item.costComplete === false)) {
-    const completeItems = input.items.filter(item => item.costComplete);
-    const completeRevenue = completeItems.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
-    const completeCost = completeItems.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+  if (input.items.some((item) => !item.costComplete)) {
+    const completeItems = input.items.filter((item) => item.costComplete);
+    const completeRevenue = completeItems.reduce(
+      (sum, item) => sum + item.quantity * item.unitPrice,
+      0,
+    );
+    const completeCost = completeItems.reduce(
+      (sum, item) => sum + item.quantity * item.unitCost,
+      0,
+    );
     netProfit = round(completeRevenue - completeCost, 2);
   }
 

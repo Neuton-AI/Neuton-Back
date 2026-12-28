@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { RECEIPT_STATUSES } from '../../db/schema/enums.js';
 import type { SourcePreview } from '../../db/schema/uploads.js';
 import { htmlFree } from '../../lib/safeText.js';
-export const verifyItemSchema = z.object({
+
+const verifyItemSchema = z.object({
   id: z.guid(),
   accepted: z.boolean(),
   rawName: htmlFree(z.string().trim().min(1).max(200)).optional(),
@@ -83,7 +84,7 @@ export interface ReceiptItemDto {
   createdAt: string;
 }
 
-export interface ReceiptSourceDto {
+interface ReceiptSourceDto {
   preview?: SourcePreview;
   sourceId: string;
   storagePath: string;

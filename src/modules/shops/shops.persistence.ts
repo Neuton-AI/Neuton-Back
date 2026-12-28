@@ -14,7 +14,7 @@ import type {
   updateProfileSchema,
 } from './contracts.js';
 export const SHOPS_DATABASE = Symbol('SHOPS_DATABASE');
-export function mapShop(row: Shop): ShopDto {
+function mapShop(row: Shop): ShopDto {
   return {
     id: row.id,
     name: row.name,
