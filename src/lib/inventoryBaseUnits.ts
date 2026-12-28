@@ -17,7 +17,11 @@ function unitRatio(from: string, to: string): number | null {
   return source.factor / target.factor;
 }
 
-export function convertInventoryAmount(amount: number, from: string, to: string): number {
+export function convertInventoryAmount(
+  amount: number,
+  from: string,
+  to: string,
+): number {
   if (amount === 0) return amount;
   const ratio = unitRatio(from, to);
   if (ratio === null) {
@@ -27,11 +31,18 @@ export function convertInventoryAmount(amount: number, from: string, to: string)
 }
 
 export function baseUnitsPerStockUnit(
-  unit: string, baseUnit: string, currentQuantity: number, totalBaseAmount: number,
+  unit: string,
+  baseUnit: string,
+  currentQuantity: number,
+  totalBaseAmount: number,
 ): number | null {
   const ratio = unitRatio(unit, baseUnit);
   if (ratio !== null) return ratio;
-  if ((unit === 'unit' || unit === 'pack') && currentQuantity > 0 && totalBaseAmount > 0) {
+  if (
+    (unit === 'unit' || unit === 'pack') &&
+    currentQuantity > 0 &&
+    totalBaseAmount > 0
+  ) {
     return totalBaseAmount / currentQuantity;
   }
   return null;

@@ -1,6 +1,6 @@
 import type { Response } from 'express';
-import type { HttpRequest } from './request-context.js';
 import type { SyncMutation } from '../modules/sync/contracts.js';
+import type { HttpRequest } from './request-context.js';
 export function syncMutation(
   request: HttpRequest,
   kind: SyncMutation['kind'],

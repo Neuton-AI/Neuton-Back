@@ -5,16 +5,26 @@ import { paddleEventInbox } from '../../db/schema/billing.js';
 
 type InboxRow = typeof paddleEventInbox.$inferSelect;
 type PaddleEnvironment = InboxRow['environment'];
-type PaddleEvent = Pick<InboxRow, 'environment' | 'eventId' | 'eventType' | 'occurredAt' | 'payload'>;
+type PaddleEvent = Pick<
+  InboxRow,
+  'environment' | 'eventId' | 'eventType' | 'occurredAt' | 'payload'
+>;
 type ClaimedEvent = PaddleEvent & { attempts: number; leaseToken: string };
 
 export async function savePaddleEvent(db: Database, event: PaddleEvent) {
-  await db.insert(paddleEventInbox).values(event).onConflictDoNothing({
-    target: [paddleEventInbox.environment, paddleEventInbox.eventId],
-  });
+  await db
+    .insert(paddleEventInbox)
+    .values(event)
+    .onConflictDoNothing({
+      target: [paddleEventInbox.environment, paddleEventInbox.eventId],
+    });
 }
 
-export async function claimPaddleEvent(db: Database, environment: PaddleEnvironment, now: Date) {
+export async function claimPaddleEvent(
+  db: Database,
+  environment: PaddleEnvironment,
+  now: Date,
+) {
   const timestamp = now.toISOString();
   const leaseUntil = new Date(now.getTime() + 60_000).toISOString();
   const [claim] = await db.execute<ClaimedEvent>(sql`
@@ -35,20 +45,31 @@ export async function claimPaddleEvent(db: Database, environment: PaddleEnvironm
   return claim;
 }
 
-export async function settlePaddleEvent(db: Pick<Database, 'update'>, event: ClaimedEvent, now: Date, outcome: 'processed' | 'retry') {
+export async function settlePaddleEvent(
+  db: Pick<Database, 'update'>,
+  event: ClaimedEvent,
+  now: Date,
+  outcome: 'processed' | 'retry',
+) {
   const retryDelay = Math.min(60 * 60_000, 5000 * 2 ** (event.attempts - 1));
-  const [settled] = await db.update(paddleEventInbox).set({
-    leaseToken: null,
-    leaseUntil: null,
-    ...(outcome === 'processed'
-      ? { processedAt: now }
-      : { availableAt: new Date(now.getTime() + retryDelay) }),
-  }).where(and(
-    eq(paddleEventInbox.environment, event.environment),
-    eq(paddleEventInbox.eventId, event.eventId),
-    eq(paddleEventInbox.leaseToken, event.leaseToken),
-    gt(paddleEventInbox.leaseUntil, now),
-    isNull(paddleEventInbox.processedAt),
-  )).returning({ eventId: paddleEventInbox.eventId });
+  const [settled] = await db
+    .update(paddleEventInbox)
+    .set({
+      leaseToken: null,
+      leaseUntil: null,
+      ...(outcome === 'processed'
+        ? { processedAt: now }
+        : { availableAt: new Date(now.getTime() + retryDelay) }),
+    })
+    .where(
+      and(
+        eq(paddleEventInbox.environment, event.environment),
+        eq(paddleEventInbox.eventId, event.eventId),
+        eq(paddleEventInbox.leaseToken, event.leaseToken),
+        gt(paddleEventInbox.leaseUntil, now),
+        isNull(paddleEventInbox.processedAt),
+      ),
+    )
+    .returning({ eventId: paddleEventInbox.eventId });
   return Boolean(settled);
 }

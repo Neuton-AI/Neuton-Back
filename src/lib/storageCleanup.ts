@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
-import type { Database } from "../db/client.js";
-import { storageObjectDeletions } from "../db/schema/storage-cleanup.js";
-import { getDatabaseErrorCode } from "./dbErrors.js";
-import type { Logger } from "./logger/types.js";
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import type { Database } from '../db/client.js';
+import { storageObjectDeletions } from '../db/schema/storage-cleanup.js';
+import { getDatabaseErrorCode } from './dbErrors.js';
+import type { Logger } from './logger/types.js';
 
-type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 export async function scheduleObjectDeletions(
   database: Database | Transaction,
   input: {
@@ -15,10 +15,10 @@ export async function scheduleObjectDeletions(
   },
 ) {
   const paths = [
-    ...new Set(input.paths.filter((path): path is string => Boolean(path))),
+    ...new Set(input.paths.flatMap((path) => (path ? [path] : []))),
   ];
   if (paths.some((path) => !path.startsWith(`${input.shopId}/`)))
-    throw new Error("Storage cleanup path is outside its shop");
+    throw new Error('Storage cleanup path is outside its shop');
   if (paths.length)
     await database
       .insert(storageObjectDeletions)
@@ -55,7 +55,11 @@ export class StorageCleanupDispatcher {
   private timer?: ReturnType<typeof setInterval>;
   private stopped = false;
   private readonly active = new Set<AbortController>();
-  constructor(private readonly options: CleanupOptions) {}
+  private readonly options: CleanupOptions;
+
+  constructor(options: CleanupOptions) {
+    this.options = options;
+  }
 
   drain(): Promise<number> {
     if (this.stopped) return Promise.resolve(0);
@@ -68,17 +72,18 @@ export class StorageCleanupDispatcher {
   start(intervalMs = 5000) {
     if (this.timer || this.stopped) return;
     const tick = () => {
-      void this.drain().catch((error: unknown) =>
+      void this.drain().catch((error: unknown) => {
         this.options.log.error(
           {
-            event: "storage_cleanup_dispatch_failed",
-            entryPoint: "storage_cleanup",
-            errorType: error instanceof Error ? error.constructor.name : typeof error,
+            event: 'storage_cleanup_dispatch_failed',
+            entryPoint: 'storage_cleanup',
+            errorType:
+              error instanceof Error ? error.constructor.name : typeof error,
             errorCode: getDatabaseErrorCode(error),
           },
-          "cleanup dispatch failed",
-        ),
-      );
+          'cleanup dispatch failed',
+        );
+      });
     };
     this.timer = setInterval(tick, intervalMs);
     this.timer.unref();
@@ -108,10 +113,28 @@ export class StorageCleanupDispatcher {
       order by next_attempt_at,created_at for update skip locked limit ${limit}
     ) update storage_object_deletions d set lease_token=${token}::uuid,lease_until=${leaseUntil.toISOString()}::timestamptz,attempts=d.attempts+1
       from due where d.id=due.id returning d.id,d.storage_path,d.shop_id,d.trace_id,d.attempts`);
+    const cleanupRows: CleanupRow[] = [];
+    for (const raw of rows) {
+      if (
+        typeof raw.id === 'string' &&
+        typeof raw.storage_path === 'string' &&
+        typeof raw.shop_id === 'string' &&
+        typeof raw.trace_id === 'string' &&
+        typeof raw.attempts === 'number'
+      ) {
+        cleanupRows.push({
+          id: raw.id,
+          storage_path: raw.storage_path,
+          shop_id: raw.shop_id,
+          trace_id: raw.trace_id,
+          attempts: raw.attempts,
+        });
+      }
+    }
     await Promise.all(
-      (rows as unknown as CleanupRow[]).map(async (row) => {
+      cleanupRows.map(async (row) => {
         const context = log.child({
-          entryPoint: "storage_cleanup",
+          entryPoint: 'storage_cleanup',
           requestId: row.id,
           traceId: row.trace_id,
           shopId: row.shop_id,
@@ -124,13 +147,17 @@ export class StorageCleanupDispatcher {
           await Promise.race([
             this.options.deleteObject(row.storage_path, controller.signal),
             new Promise<never>((_resolve, reject) => {
-              const fail = () => reject(new Error("Storage cleanup aborted"));
+              const fail = () => {
+                reject(new Error('Storage cleanup aborted'));
+              };
               if (controller.signal.aborted) {
                 fail();
                 return;
               }
-              controller.signal.addEventListener("abort", fail, { once: true });
-              timer = setTimeout(() => controller.abort(), timeout);
+              controller.signal.addEventListener('abort', fail, { once: true });
+              timer = setTimeout(() => {
+                controller.abort();
+              }, timeout);
             }),
           ]);
           const acknowledged = await db.execute(
@@ -138,8 +165,8 @@ export class StorageCleanupDispatcher {
           );
           if (acknowledged.length)
             context.info(
-              { event: "storage_cleanup_deleted", attempt: row.attempts },
-              "storage object deleted",
+              { event: 'storage_cleanup_deleted', attempt: row.attempts },
+              'storage object deleted',
             );
         } catch {
           const retryAt = new Date(
@@ -149,8 +176,8 @@ export class StorageCleanupDispatcher {
           await db.execute(sql`update storage_object_deletions set lease_token=null,lease_until=null,next_attempt_at=${retryAt.toISOString()}::timestamptz
           where id=${row.id}::uuid and lease_token=${token}::uuid`);
           context.warn(
-            { event: "storage_cleanup_retry", attempt: row.attempts },
-            "storage cleanup will retry",
+            { event: 'storage_cleanup_retry', attempt: row.attempts },
+            'storage cleanup will retry',
           );
         } finally {
           if (timer) clearTimeout(timer);

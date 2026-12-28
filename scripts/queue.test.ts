@@ -1,7 +1,13 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { z } from 'zod';
 import { DEFAULT_JOB_OPTIONS } from '../src/lib/queue.js';
+
+const exponentialBackoff = z.object({
+  type: z.literal('exponential'),
+  delay: z.number(),
+});
 
 /**
  * BullMQ's built-in `exponential` strategy is `delay * 2 ** (attemptsMade - 1)`
@@ -11,9 +17,15 @@ import { DEFAULT_JOB_OPTIONS } from '../src/lib/queue.js';
  */
 function retryDelays(): number[] {
   const attempts = DEFAULT_JOB_OPTIONS.attempts ?? 1;
-  const backoff = DEFAULT_JOB_OPTIONS.backoff as { type: string; delay: number };
-  assert.equal(backoff.type, 'exponential', 'this schedule only models exponential backoff');
-  return Array.from({ length: Math.max(attempts - 1, 0) }, (_, i) => Math.round(2 ** i * backoff.delay));
+  const backoff = exponentialBackoff.parse(DEFAULT_JOB_OPTIONS.backoff);
+  assert.equal(
+    backoff.type,
+    'exponential',
+    'this schedule only models exponential backoff',
+  );
+  return Array.from({ length: Math.max(attempts - 1, 0) }, (_, i) =>
+    Math.round(2 ** i * backoff.delay),
+  );
 }
 
 test('queue: a media job is attempted twice, not four times', () => {
@@ -21,7 +33,10 @@ test('queue: a media job is attempted twice, not four times', () => {
 });
 
 test('queue: the backoff base is 3s, down from 5s', () => {
-  assert.deepEqual(DEFAULT_JOB_OPTIONS.backoff, { type: 'exponential', delay: 3_000 });
+  assert.deepEqual(DEFAULT_JOB_OPTIONS.backoff, {
+    type: 'exponential',
+    delay: 3_000,
+  });
 });
 
 test('queue: the first retry lands at ~3s rather than ~5s', () => {
@@ -37,5 +52,8 @@ test('queue: the worst case is one 3s wait, not 5s/10s/20s', () => {
 
 test('queue: neither half of the old 4-attempt / 5s schedule survives', () => {
   assert.notEqual(DEFAULT_JOB_OPTIONS.attempts, 4);
-  assert.notEqual((DEFAULT_JOB_OPTIONS.backoff as { delay: number }).delay, 5_000);
+  assert.notEqual(
+    exponentialBackoff.parse(DEFAULT_JOB_OPTIONS.backoff).delay,
+    5_000,
+  );
 });

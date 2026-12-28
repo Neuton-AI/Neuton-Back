@@ -1,7 +1,7 @@
-import { Queue, type JobsOptions } from 'bullmq';
+import { type JobsOptions, Queue } from 'bullmq';
 import { Redis } from 'ioredis';
-import { env } from '../env.js';
 import type { MediaKind } from '../db/schema/enums.js';
+import { env } from '../env.js';
 
 export const QUEUE_NAME = 'neuton-media';
 
@@ -23,7 +23,10 @@ export interface MediaJobData {
   traceId?: string;
 }
 
-export type ReceivedMediaJob = Omit<MediaJobData, 'kind' | 'uploadId' | 'quotaLeaseToken'> & {
+export type ReceivedMediaJob = Omit<
+  MediaJobData,
+  'kind' | 'uploadId' | 'quotaLeaseToken'
+> & {
   kind: string;
   uploadId?: string;
   quotaLeaseToken?: string;
@@ -62,19 +65,23 @@ export async function enqueueMediaJobOn(
   mediaQueue: Pick<Queue<MediaJobData>, 'getJob' | 'add'>,
   data: MediaJobData,
 ): Promise<EnqueueResult> {
-  if (!data.uploadId || !data.quotaLeaseToken) throw new Error('Media jobs require an upload ID and quota reservation');
+  if (!data.uploadId || !data.quotaLeaseToken)
+    throw new Error('Media jobs require an upload ID and quota reservation');
   const jobId = mediaJobId(data.uploadId, data.quotaLeaseToken);
   const existing = await mediaQueue.getJob(jobId);
   if (existing) {
-    if (await existing.getState() === 'failed') await existing.retry();
+    if ((await existing.getState()) === 'failed') await existing.retry();
     return { queued: true, jobId: String(existing.id) };
   }
   const job = await mediaQueue.add(data.kind, data, { jobId });
   return { queued: true, jobId: String(job.id) };
 }
 
-export async function enqueueMediaJob(data: MediaJobData): Promise<EnqueueResult> {
-  if (!data.uploadId || !data.quotaLeaseToken) throw new Error('Media jobs require an upload ID and quota reservation');
+export async function enqueueMediaJob(
+  data: MediaJobData,
+): Promise<EnqueueResult> {
+  if (!data.uploadId || !data.quotaLeaseToken)
+    throw new Error('Media jobs require an upload ID and quota reservation');
   try {
     return await enqueueMediaJobOn(getMediaQueue(), data);
   } catch (error) {

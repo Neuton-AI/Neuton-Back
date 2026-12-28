@@ -1,8 +1,15 @@
-import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import request from 'supertest';
+import {
+  billingCookiePairs,
+  billingResponseString,
+  readBillingRequestJson,
+} from './support/billingTestHttp.js';
+import { requireTestValue } from './support/requireTestValue.js';
+import { skipWithoutDisposableDatabase } from './support/testEnv.js';
+import { readTestResponseField } from './support/testResponse.js';
 
 const origin = 'https://app.example.test';
 const firstCustomer = 'ctm_00000000000000000000000001';
@@ -27,37 +34,76 @@ test('portal issues fresh sessions for the selected shop and rejects unauthorize
   let mismatch = false;
   let duringProviderCall: (() => Promise<void>) | undefined;
   const originalFetch = globalThis.fetch;
-  t.mock.method(globalThis, 'fetch', async (url: URL, options?: RequestInit) => {
-    if (!(url instanceof URL) || url.hostname !== 'sandbox-api.paddle.com') return originalFetch(url, options);
-    assert.equal(options?.method, 'POST');
-    const customer = url.pathname.split('/')[2]!;
-    assert.equal(url.pathname, `/customers/${customer}/portal-sessions`);
-    assert.ok([firstCustomer, secondCustomer].includes(customer));
-    const subscription = customer === firstCustomer ? firstSubscription : secondSubscription;
-    assert.deepEqual(JSON.parse(String(options?.body)), { subscription_ids: [subscription] });
-    calls.push(customer);
-    await duringProviderCall?.();
-    const link = `https://${portalHost}/fixture?token=${customer}-${calls.length}`;
-    return Response.json({ data: {
-      customer_id: mismatch ? secondCustomer : customer,
-      urls: { general: { overview: link }, subscriptions: [
-        { id: subscription, update_subscription_payment_method: link + '&action=update' },
-      ] },
-    } }, { status: 201 });
-  });
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (url: URL, options?: RequestInit) => {
+      if (!(url instanceof URL) || url.hostname !== 'sandbox-api.paddle.com')
+        return originalFetch(url, options);
+      assert.equal(options?.method, 'POST');
+      const customer = requireTestValue(url.pathname.split('/')[2]);
+      assert.equal(url.pathname, `/customers/${customer}/portal-sessions`);
+      assert.ok([firstCustomer, secondCustomer].includes(customer));
+      const subscription =
+        customer === firstCustomer ? firstSubscription : secondSubscription;
+      assert.deepEqual(readBillingRequestJson(options.body), {
+        subscription_ids: [subscription],
+      });
+      calls.push(customer);
+      await duringProviderCall?.();
+      const link = `https://${portalHost}/fixture?token=${customer}-${calls.length}`;
+      return Response.json(
+        {
+          data: {
+            customer_id: mismatch ? secondCustomer : customer,
+            urls: {
+              general: { overview: link },
+              subscriptions: [
+                {
+                  id: subscription,
+                  update_subscription_payment_method: `${link}&action=update`,
+                },
+              ],
+            },
+          },
+        },
+        { status: 201 },
+      );
+    },
+  );
 
   const app = await buildApp({ logger: false });
   try {
     const api = request(app.getHttpServer());
-    const proof = await api.post('/api/v1/auth/csrf').set('Origin', origin).expect(200);
-    const [context] = proof.headers['set-cookie'] as unknown as string[];
-    const signup = await api.post('/api/v1/auth/signup').set({
-      Origin: origin, Cookie: context!.split(';')[0]!, 'X-CSRF-Token': proof.body.token,
-    }).send({ email: `${shopId}@example.test`, fullName: 'Portal fixture', password: 'testpass10' }).expect(201);
-    const cookie = (signup.headers['set-cookie'] as unknown as string[]).map((value) => value.split(';')[0]).join('; ');
-    const userId = signup.body.user.id as string;
-    const csrf = await api.post('/api/v1/auth/csrf').set({ Origin: origin, Cookie: cookie }).expect(200);
-    const headers = { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf.body.token };
+    const proof = await api
+      .post('/api/v1/auth/csrf')
+      .set('Origin', origin)
+      .expect(200);
+    const [context] = billingCookiePairs(proof.headers['set-cookie']);
+    const signup = await api
+      .post('/api/v1/auth/signup')
+      .set({
+        Origin: origin,
+        Cookie: requireTestValue(context),
+        'X-CSRF-Token': billingResponseString(proof.body, 'token'),
+      })
+      .send({
+        email: `${shopId}@example.test`,
+        fullName: 'Portal fixture',
+        password: 'testpass10',
+      })
+      .expect(201);
+    const cookie = billingCookiePairs(signup.headers['set-cookie']).join('; ');
+    const userId = billingResponseString(signup.body, 'user', 'id');
+    const csrf = await api
+      .post('/api/v1/auth/csrf')
+      .set({ Origin: origin, Cookie: cookie })
+      .expect(200);
+    const headers = {
+      Origin: origin,
+      Cookie: cookie,
+      'X-CSRF-Token': billingResponseString(csrf.body, 'token'),
+    };
     await sql`insert into shops (country_code, id, name, slug) values
       ('ES', ${shopId}, 'First fixture', ${shopId}), ('ES', ${secondShop}, 'Second fixture', ${secondShop}),
       ('ES', ${unrelatedShop}, 'Unrelated fixture', ${unrelatedShop})`;
@@ -68,24 +114,46 @@ test('portal issues fresh sessions for the selected shop and rejects unauthorize
       values (${shopId}, 'solo', 'sandbox', ${firstCustomer}, ${firstSubscription}, 'active', ${boundary}, ${boundary}),
         (${secondShop}, 'team', 'sandbox', ${secondCustomer}, ${secondSubscription}, 'past_due', ${boundary}, null)`;
 
-    const portal = (target: string) => api.post('/api/v1/billing/portal').set({ ...headers, 'x-shop-id': target });
-    const usage = () => api.get('/api/v1/billing/usage').set({ ...headers, 'x-shop-id': shopId });
-    assert.equal((await usage().expect(200)).body.portal, undefined);
+    const portal = (target: string) =>
+      api
+        .post('/api/v1/billing/portal')
+        .set({ ...headers, 'x-shop-id': target });
+    const usage = () =>
+      api.get('/api/v1/billing/usage').set({ ...headers, 'x-shop-id': shopId });
+    assert.equal(
+      readTestResponseField((await usage().expect(200)).body, 'portal'),
+      undefined,
+    );
     await portal(shopId).send({}).expect(403);
     await portal(unrelatedShop).send({}).expect(403);
-    await api.post('/api/v1/billing/portal').set({ Origin: origin, Cookie: cookie, 'x-shop-id': secondShop }).send({}).expect(403);
+    await api
+      .post('/api/v1/billing/portal')
+      .set({ Origin: origin, Cookie: cookie, 'x-shop-id': secondShop })
+      .send({})
+      .expect(403);
     await portal(secondShop).send({ customerId: firstCustomer }).expect(400);
     assert.equal(calls.length, 0);
 
     await sql`update shop_members set role = 'owner' where shop_id = ${shopId} and user_id = ${userId}`;
     const current = await usage().expect(200);
-    assert.equal(current.body.plan, 'solo');
-    assert.deepEqual(current.body.portal, { cancellationAt: boundary, paymentReviewAt: null });
-    const first = await portal(shopId).send({}).expect(200).expect('Cache-Control', 'no-store');
+    assert.equal(readTestResponseField(current.body, 'plan'), 'solo');
+    assert.deepEqual(readTestResponseField(current.body, 'portal'), {
+      cancellationAt: boundary,
+      paymentReviewAt: null,
+    });
+    const first = await portal(shopId)
+      .send({})
+      .expect(200)
+      .expect('Cache-Control', 'no-store');
     const renewed = await portal(shopId).send({}).expect(200);
-    assert.notEqual(first.body.url, renewed.body.url);
-    const second = await portal(secondShop).send({ destination: 'payment' }).expect(200);
-    assert.match(second.body.url, /action=update$/);
+    assert.notEqual(
+      readTestResponseField(first.body, 'url'),
+      readTestResponseField(renewed.body, 'url'),
+    );
+    const second = await portal(secondShop)
+      .send({ destination: 'payment' })
+      .expect(200);
+    assert.match(billingResponseString(second.body, 'url'), /action=update$/);
     assert.deepEqual(calls, [firstCustomer, firstCustomer, secondCustomer]);
 
     mismatch = true;

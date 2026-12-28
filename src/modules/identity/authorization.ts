@@ -53,18 +53,25 @@ const shopPermissionsByRole = {
 
 export type ShopPermission = (typeof shopPermissionsByRole)[ShopRole][number];
 
-function permissionsForRole(role: string | null | undefined): readonly ShopPermission[] {
+function permissionsForRole(
+  role: string | null | undefined,
+): readonly ShopPermission[] {
   if (role === 'member' || role === 'admin' || role === 'owner') {
     return shopPermissionsByRole[role];
   }
   return [];
 }
 
-export function getShopPermissions(role: string | null | undefined): ShopPermission[] {
+export function getShopPermissions(
+  role: string | null | undefined,
+): ShopPermission[] {
   return [...permissionsForRole(role)];
 }
 
-export function hasShopPermission(role: string | null | undefined, permission: string): boolean {
+export function hasShopPermission(
+  role: string | null | undefined,
+  permission: string,
+): boolean {
   return permissionsForRole(role).some((grant) => grant === permission);
 }
 
@@ -77,7 +84,10 @@ export function requireShopPermission(
   }
 }
 
-export function requireActorRole(actor: ActorContext, allowedRoles: readonly ShopRole[]): void {
+export function requireActorRole(
+  actor: ActorContext,
+  allowedRoles: readonly ShopRole[],
+): void {
   if (!allowedRoles.includes(actor.role)) {
     throw forbidden(`Requires one of the roles: ${allowedRoles.join(', ')}`);
   }

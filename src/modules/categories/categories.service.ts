@@ -1,19 +1,32 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { ActorContext } from '../identity/contracts.js';
-import { requireActorRole } from '../identity/authorization.js';
 import type { DatabaseTransaction } from '../../db/types.js';
+import { requireActorRole } from '../identity/authorization.js';
+import type { ActorContext } from '../identity/contracts.js';
 import { CategoriesPersistence } from './categories.persistence.js';
 import type { CategoryDto, CreateCategoryInput } from './contracts.js';
-export const CATEGORIES_COMMIT_EFFECTS = Symbol('CATEGORIES_COMMIT_EFFECTS');
+
+const CATEGORIES_COMMIT_EFFECTS = Symbol('CATEGORIES_COMMIT_EFFECTS');
 type AfterCommit = (effect: () => Promise<void>) => void;
 @Injectable()
 export class CategoriesService {
+  private readonly persistence: CategoriesPersistence;
+  private readonly afterCommit: AfterCommit | undefined;
+
   constructor(
-    @Inject(CategoriesPersistence) private readonly persistence: CategoriesPersistence,
-    @Optional() @Inject(CATEGORIES_COMMIT_EFFECTS) private readonly afterCommit?: AfterCommit,
-  ) {}
-  inTransaction(transaction: DatabaseTransaction, afterCommit: AfterCommit): CategoriesService {
-    return new CategoriesService(new CategoriesPersistence(transaction), afterCommit);
+    @Inject(CategoriesPersistence) persistence: CategoriesPersistence,
+    @Optional() @Inject(CATEGORIES_COMMIT_EFFECTS) afterCommit?: AfterCommit,
+  ) {
+    this.persistence = persistence;
+    this.afterCommit = afterCommit;
+  }
+  inTransaction(
+    transaction: DatabaseTransaction,
+    afterCommit: AfterCommit,
+  ): CategoriesService {
+    return new CategoriesService(
+      new CategoriesPersistence(transaction),
+      afterCommit,
+    );
   }
 
   private async committed(effect: () => Promise<void>): Promise<void> {
@@ -30,11 +43,12 @@ export class CategoriesService {
       actor.shop.id,
       input.name,
     );
-    await this.committed(async () => {
+    await this.committed(() => {
       actor.log.info(
         { event: 'category_created', categoryId: category.id },
         'category created',
       );
+      return Promise.resolve();
     });
     return { category };
   }

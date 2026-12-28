@@ -1,5 +1,6 @@
-import { pino, transport, type Logger as PinoLogger } from 'pino';
-import type { LokiLogLevel } from 'pino-loki';
+import { type Logger as PinoLogger, pino, transport } from 'pino';
+import type { LokiLogLevel, LokiOptions } from 'pino-loki';
+import { z } from 'zod';
 import { env } from '../../../env.js';
 import type { LogLevel } from '../types.js';
 import type { Transport, TransportContext } from './index.js';
@@ -11,7 +12,7 @@ const STRING_LEVEL_MAP = {
   warn: 'warning',
   error: 'error',
   fatal: 'critical',
-} as unknown as Record<number, LokiLogLevel>;
+} satisfies Record<string, LokiLogLevel>;
 
 interface TransportStream {
   write(chunk: string): boolean;
@@ -30,22 +31,40 @@ export class LokiTransport implements Transport {
   constructor(context: TransportContext) {
     const pushUrl = new URL(env.GRAFANA_LOG_URL);
     const { GRAFANA_LOKI_USER: username, GRAFANA_LOKI_TOKEN: token } = env;
-    const stream: TransportStream = transport({
+    const raw: unknown = transport<LokiOptions>({
       target: 'pino-loki',
       options: {
         host: pushUrl.origin,
         endpoint: `${pushUrl.pathname}${pushUrl.search}`,
         labels: { service: context.service, environment: context.environment },
-        basicAuth: username && token ? { username, password: token } : undefined,
-        headers: !username && token ? { Authorization: `Bearer ${token}` } : undefined,
+        basicAuth:
+          username && token ? { username, password: token } : undefined,
+        headers:
+          !username && token ? { Authorization: `Bearer ${token}` } : undefined,
         levelMap: STRING_LEVEL_MAP,
         batching: { interval: 5, maxBufferSize: 10_000 },
         structuredMetaKey: false,
         silenceErrors: false,
       },
     });
+    const stream = z
+      .custom<TransportStream>(
+        (value: unknown) =>
+          value !== null &&
+          typeof value === 'object' &&
+          'write' in value &&
+          typeof value.write === 'function' &&
+          'end' in value &&
+          typeof value.end === 'function' &&
+          'on' in value &&
+          typeof value.on === 'function' &&
+          'once' in value &&
+          typeof value.once === 'function',
+      )
+      .parse(raw);
     stream.on('error', (error) => {
-      if (!this.#ending) console.error(`[logger] loki transport error: ${error.message}`);
+      if (!this.#ending)
+        console.error(`[logger] loki transport error: ${error.message}`);
     });
     this.#stream = stream;
     this.#pino = pino(
@@ -65,7 +84,11 @@ export class LokiTransport implements Transport {
     );
   }
 
-  write(level: LogLevel, message: string | undefined, meta: Record<string, unknown>): void {
+  write(
+    level: LogLevel,
+    message: string | undefined,
+    meta: Record<string, unknown>,
+  ): void {
     this.#pino[level](meta, message);
   }
 

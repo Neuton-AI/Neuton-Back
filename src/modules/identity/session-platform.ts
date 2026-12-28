@@ -1,4 +1,6 @@
-export function platformFromUserAgent(userAgent: string | string[] | undefined): string {
+export function platformFromUserAgent(
+  userAgent: string | string[] | undefined,
+): string {
   const header = Array.isArray(userAgent) ? userAgent[0] : userAgent;
   const agent = header ?? '';
   if (/iPad/.test(agent)) return 'iPad';

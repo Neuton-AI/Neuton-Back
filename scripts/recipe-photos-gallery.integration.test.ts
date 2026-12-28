@@ -1,19 +1,35 @@
-import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import postgres from 'postgres';
+import test from 'node:test';
 import { drizzle } from 'drizzle-orm/postgres-js';
-import request from 'supertest';
+import postgres from 'postgres';
 import sharp from 'sharp';
+import request from 'supertest';
+import { z } from 'zod';
 import * as schema from '../src/db/schema/index.js';
-import { buildNestCatalogApp, SHOP_ID } from './support/nestCatalogApp.js';
-import { USER_ID } from './support/catalogApp.js';
-import { StorageCleanupDispatcher } from '../src/lib/storageCleanup.js';
 import { LoggerImpl } from '../src/lib/logger/index.js';
+import { StorageCleanupDispatcher } from '../src/lib/storageCleanup.js';
 import type { RecipePhotoStorageDeps } from '../src/modules/recipes/recipe-photos.persistence.js';
+import { asyncTestResult } from './support/asyncTestResult.js';
+import { USER_ID } from './support/catalogApp.js';
+import { buildNestCatalogApp, SHOP_ID } from './support/nestCatalogApp.js';
+import { requireTestValue } from './support/requireTestValue.js';
+import {
+  skipWithoutDisposableDatabase,
+  testDatabaseUrl,
+} from './support/testEnv.js';
+import { readTestResponseField } from './support/testResponse.js';
 
 const databaseUrl = testDatabaseUrl;
+const galleryPhotosSchema = z.array(
+  z.looseObject({ id: z.string(), position: z.number() }),
+);
+
+function readGalleryPhotos(body: unknown) {
+  return galleryPhotosSchema.parse(
+    readTestResponseField(body, 'recipe', 'photos'),
+  );
+}
 
 function createMemoryStorage() {
   const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
@@ -22,41 +38,55 @@ function createMemoryStorage() {
   let downloadSeq = 0;
 
   const storage: RecipePhotoStorageDeps = {
-    createPresignedUploadUrl: async (key, contentType) => {
+    createPresignedUploadUrl: (key) => {
       const url = `https://r2.test/put/${encodeURIComponent(key)}`;
       uploadTargets.set(url, key);
-      return url;
+      return Promise.resolve(url);
     },
-    createPresignedDownloadUrl: async (key) => {
+    createPresignedDownloadUrl: (key) => {
       downloadSeq += 1;
-      return `https://r2.test/get/${encodeURIComponent(key)}?sig=${downloadSeq}`;
+      return Promise.resolve(
+        `https://r2.test/get/${encodeURIComponent(key)}?sig=${downloadSeq}`,
+      );
     },
-    getObjectMetadata: async (key) => {
+    getObjectMetadata: (key) => {
       const object = objects.get(key);
       if (!object) throw new Error('NotFound');
-      return { byteSize: object.bytes.byteLength, contentType: object.contentType };
+      return Promise.resolve({
+        byteSize: object.bytes.byteLength,
+        contentType: object.contentType,
+      });
     },
-    getObjectBytes: async (key) => {
+    getObjectBytes: (key) => {
       const object = objects.get(key);
       if (!object) throw new Error('NotFound');
-      return object.bytes;
+      return Promise.resolve(object.bytes);
     },
-    putPreviewBytes: async (key, bytes) => {
-      objects.set(key, { bytes: new Uint8Array(bytes), contentType: 'image/webp' });
+    putPreviewBytes: (key, bytes) => {
+      objects.set(key, {
+        bytes: new Uint8Array(bytes),
+        contentType: 'image/webp',
+      });
+      return Promise.resolve();
     },
   };
 
-  const putByUrl = (uploadUrl: string, bytes: Uint8Array, contentType: string) => {
+  const putByUrl = (
+    uploadUrl: string,
+    bytes: Uint8Array,
+    contentType: string,
+  ) => {
     const key = uploadTargets.get(uploadUrl);
     assert.ok(key);
     objects.set(key, { bytes: new Uint8Array(bytes), contentType });
     return key;
   };
 
-  const deleteObject = async (key: string) => {
-    deletedKeys.push(key);
-    objects.delete(key);
-  };
+  const deleteObject = (key: string) =>
+    asyncTestResult(() => {
+      deletedKeys.push(key);
+      objects.delete(key);
+    });
 
   return { objects, deletedKeys, storage, putByUrl, deleteObject };
 }
@@ -66,9 +96,11 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
   timeout: 30_000,
 }, async () => {
   const namespace = `photo_gallery_${randomUUID().replaceAll('-', '')}`;
-  const connection = postgres(databaseUrl!, {
+  const connection = postgres(requireTestValue(databaseUrl), {
     max: 4,
-    onnotice() {},
+    onnotice() {
+      return undefined;
+    },
     connection: { search_path: namespace },
   });
   let editorApp: Awaited<ReturnType<typeof buildNestCatalogApp>> | undefined;
@@ -112,14 +144,23 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
 
     const database = drizzle(connection, { schema });
     const memory = createMemoryStorage();
-    editorApp = await buildNestCatalogApp(database, 'owner', { photoStorage: memory.storage });
-    viewerApp = await buildNestCatalogApp(database, 'member', { photoStorage: memory.storage });
+    editorApp = await buildNestCatalogApp(database, 'owner', {
+      photoStorage: memory.storage,
+    });
+    viewerApp = await buildNestCatalogApp(database, 'member', {
+      photoStorage: memory.storage,
+    });
 
-    const authHeaders = { cookie: '__Host-neuton-session=test', 'x-shop-id': SHOP_ID };
+    const authHeaders = {
+      cookie: '__Host-neuton-session=test',
+      'x-shop-id': SHOP_ID,
+    };
     const editorApi = request(editorApp.app.getHttpServer());
     const viewerApi = request(viewerApp.app.getHttpServer());
 
-    const jpegBytes = await sharp({ create: { width: 64, height: 48, channels: 3, background: 'orange' } })
+    const jpegBytes = await sharp({
+      create: { width: 64, height: 48, channels: 3, background: 'orange' },
+    })
       .jpeg()
       .toBuffer();
 
@@ -128,9 +169,17 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
       const presign = await editorApi
         .post(`/api/v1/recipes/${targetRecipeId}/photos/presign`)
         .set(authHeaders)
-        .send({ photoId, contentType: 'image/jpeg', byteSize: jpegBytes.byteLength });
+        .send({
+          photoId,
+          contentType: 'image/jpeg',
+          byteSize: jpegBytes.byteLength,
+        });
       assert.equal(presign.status, 200);
-      memory.putByUrl(presign.body.uploadUrl, jpegBytes, 'image/jpeg');
+      memory.putByUrl(
+        z.string().parse(readTestResponseField(presign.body, 'uploadUrl')),
+        jpegBytes,
+        'image/jpeg',
+      );
       const stage = await editorApi
         .post(`/api/v1/recipes/${targetRecipeId}/photos/${photoId}/stage`)
         .set(authHeaders)
@@ -140,17 +189,23 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
     };
 
     const currentVersion = async () => {
-      const [row] = await connection`SELECT updated_at FROM document_versions WHERE shop_id = ${SHOP_ID} AND kind = 'recipe' AND id = ${recipeId}`;
-      return Number(row!.updated_at);
+      const [row] =
+        await connection`SELECT updated_at FROM document_versions WHERE shop_id = ${SHOP_ID} AND kind = 'recipe' AND id = ${recipeId}`;
+      return Number(requireTestValue(row).updated_at);
     };
 
     let version = await currentVersion();
     const patchRecipe = (
       body: Record<string, unknown>,
-      options: { mutationId?: string; baseVersion?: number; nextVersion?: number; asViewer?: boolean } = {},
+      options: {
+        mutationId?: string;
+        baseVersion?: number;
+        nextVersion?: number;
+        asViewer?: boolean;
+      } = {},
     ) => {
       const base = options.baseVersion ?? version;
-      const next = options.nextVersion ?? (base + 1);
+      const next = options.nextVersion ?? base + 1;
       const client = options.asViewer ? viewerApi : editorApi;
       return client
         .patch(`/api/v1/recipes/${recipeId}`)
@@ -174,67 +229,121 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
       { mutationId: addThreeMutationId },
     );
     assert.equal(addThree.status, 200, JSON.stringify(addThree.body));
-    assert.deepEqual(addThree.body.recipe.photos.map((p: { id: string }) => p.id), [p1, p2, p3]);
-    assert.deepEqual(addThree.body.recipe.photos.map((p: { position: number }) => p.position), [0, 1, 2]);
-    assert.equal(addThree.body.recipe.previewPhotoId, p1);
-    assert.equal('url' in addThree.body.recipe.photos[0], false, 'snapshots must not embed expiring URLs');
+    const addedPhotos = readGalleryPhotos(addThree.body);
+    assert.deepEqual(
+      addedPhotos.map((photo) => photo.id),
+      [p1, p2, p3],
+    );
+    assert.deepEqual(
+      addedPhotos.map((photo) => photo.position),
+      [0, 1, 2],
+    );
+    assert.equal(
+      readTestResponseField(addThree.body, 'recipe', 'previewPhotoId'),
+      p1,
+    );
+    assert.equal(
+      'url' in requireTestValue(addedPhotos.at(0)),
+      false,
+      'snapshots must not embed expiring URLs',
+    );
 
     // Replay the exact same committed mutation ID (lost-response recovery).
     const replay = await patchRecipe(
       { gallery: { addPhotoIds: [p1, p2, p3] } },
-      { mutationId: addThreeMutationId, baseVersion: version, nextVersion: version + 1 },
+      {
+        mutationId: addThreeMutationId,
+        baseVersion: version,
+        nextVersion: version + 1,
+      },
     );
     assert.equal(replay.status, 200);
     assert.deepEqual(replay.body, addThree.body);
     version += 1;
 
     // 2. Viewer without recipes.edit cannot modify the gallery.
-    const viewerEdit = await patchRecipe({ gallery: { previewPhotoId: p2 } }, { asViewer: true });
+    const viewerEdit = await patchRecipe(
+      { gallery: { previewPhotoId: p2 } },
+      { asViewer: true },
+    );
     assert.equal(viewerEdit.status, 403);
 
     // 3. Cross-recipe staged photo cannot be attached to this recipe.
     const otherRecipePhoto = await stageNewPhoto(otherRecipeId);
-    const crossAttach = await patchRecipe({ gallery: { addPhotoIds: [otherRecipePhoto] } });
+    const crossAttach = await patchRecipe({
+      gallery: { addPhotoIds: [otherRecipePhoto] },
+    });
     assert.equal(crossAttach.status, 400);
 
     // 4. Add a 4th photo and explicitly choose p2 as preview.
     const p4 = await stageNewPhoto(recipeId);
-    const addFourth = await patchRecipe({ gallery: { addPhotoIds: [p4], previewPhotoId: p2 } });
+    const addFourth = await patchRecipe({
+      gallery: { addPhotoIds: [p4], previewPhotoId: p2 },
+    });
     assert.equal(addFourth.status, 200);
-    assert.equal(addFourth.body.recipe.previewPhotoId, p2);
-    assert.equal(addFourth.body.recipe.photos.length, 4);
+    assert.equal(
+      readTestResponseField(addFourth.body, 'recipe', 'previewPhotoId'),
+      p2,
+    );
+    assert.equal(
+      readTestResponseField(addFourth.body, 'recipe', 'photos', 'length'),
+      4,
+    );
     version += 1;
 
     // 5. Concurrent fifth-photo upload from two devices against the same base version.
     const p5a = await stageNewPhoto(recipeId);
     const p5b = await stageNewPhoto(recipeId);
     const [firstFifth, secondFifth] = await Promise.all([
-      patchRecipe({ gallery: { addPhotoIds: [p5a] } }, { baseVersion: version, nextVersion: version + 1 }),
-      patchRecipe({ gallery: { addPhotoIds: [p5b] } }, { baseVersion: version, nextVersion: version + 2 }),
+      patchRecipe(
+        { gallery: { addPhotoIds: [p5a] } },
+        { baseVersion: version, nextVersion: version + 1 },
+      ),
+      patchRecipe(
+        { gallery: { addPhotoIds: [p5b] } },
+        { baseVersion: version, nextVersion: version + 2 },
+      ),
     ]);
-    const winner = firstFifth.body.syncConflict ? secondFifth : firstFifth;
-    const loser = firstFifth.body.syncConflict ? firstFifth : secondFifth;
+    const firstFifthConflict = readTestResponseField(
+      firstFifth.body,
+      'syncConflict',
+    );
+    const winner = firstFifthConflict ? secondFifth : firstFifth;
+    const loser = firstFifthConflict ? firstFifth : secondFifth;
     assert.equal(winner.status, 200);
-    assert.equal(winner.body.recipe.photos.length, 5);
+    assert.equal(
+      readTestResponseField(winner.body, 'recipe', 'photos', 'length'),
+      5,
+    );
     assert.equal(loser.status, 200);
-    assert.equal(loser.body.syncConflict, true);
+    assert.equal(readTestResponseField(loser.body, 'syncConflict'), true);
     version = await currentVersion();
 
     // Rebased retry of the losing 5th photo against the now-full 5-photo gallery gets 409 RECIPE_GALLERY_FULL.
-    const losingPhotoId = firstFifth.body.syncConflict ? p5a : p5b;
-    const winningPhotoId = firstFifth.body.syncConflict ? p5b : p5a;
-    const fullReject = await patchRecipe({ gallery: { addPhotoIds: [losingPhotoId] } });
+    const losingPhotoId = firstFifthConflict ? p5a : p5b;
+    const winningPhotoId = firstFifthConflict ? p5b : p5a;
+    const fullReject = await patchRecipe({
+      gallery: { addPhotoIds: [losingPhotoId] },
+    });
     assert.equal(fullReject.status, 409);
-    assert.equal(fullReject.body.error.code, 'RECIPE_GALLERY_FULL');
+    assert.equal(
+      readTestResponseField(fullReject.body, 'error', 'code'),
+      'RECIPE_GALLERY_FULL',
+    );
 
     // Committed gallery remains intact at 5 photos after the rejected 6th addition.
-    const detailAfterReject = await viewerApi.get(`/api/v1/recipes/${recipeId}`).set(authHeaders);
+    const detailAfterReject = await viewerApi
+      .get(`/api/v1/recipes/${recipeId}`)
+      .set(authHeaders);
     assert.equal(detailAfterReject.status, 200);
     assert.deepEqual(
-      detailAfterReject.body.recipe.photos.map((p: { id: string }) => p.id),
+      readGalleryPhotos(detailAfterReject.body).map((photo) => photo.id),
       [p1, p2, p3, p4, winningPhotoId],
     );
-    assert.equal(detailAfterReject.body.recipe.previewPhotoId, p2);
+    assert.equal(
+      readTestResponseField(detailAfterReject.body, 'recipe', 'previewPhotoId'),
+      p2,
+    );
 
     // 6. Five-photo gallery coexists independently with a five-source extraction upload on the same recipe.
     const fiveSources = Array.from({ length: 5 }, (_, index) => ({
@@ -253,15 +362,19 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
       gallery: { removePhotoIds: [p2], addPhotoIds: [losingPhotoId] },
     });
     assert.equal(replaceAtCap.status, 200, JSON.stringify(replaceAtCap.body));
+    const replacedPhotos = readGalleryPhotos(replaceAtCap.body);
     assert.deepEqual(
-      replaceAtCap.body.recipe.photos.map((p: { id: string }) => p.id),
+      replacedPhotos.map((photo) => photo.id),
       [p1, p3, p4, winningPhotoId, losingPhotoId],
     );
     assert.deepEqual(
-      replaceAtCap.body.recipe.photos.map((p: { position: number }) => p.position),
+      replacedPhotos.map((photo) => photo.position),
       [0, 1, 2, 3, 4],
     );
-    assert.equal(replaceAtCap.body.recipe.previewPhotoId, p1);
+    assert.equal(
+      readTestResponseField(replaceAtCap.body, 'recipe', 'previewPhotoId'),
+      p1,
+    );
     version += 1;
 
     // Drain cleanup outbox and verify removed p2 rendition is deleted while committed p1 rendition stays intact.
@@ -270,7 +383,7 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
     const dispatcher = new StorageCleanupDispatcher({
       db: database,
       deleteObject: memory.deleteObject,
-      log: new LoggerImpl({ write: () => {} }, {}, 'error'),
+      log: new LoggerImpl({ write: () => undefined }, {}, 'error'),
     });
     await dispatcher.drain();
     assert.ok(memory.deletedKeys.includes(p2Path));
@@ -278,21 +391,46 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
     assert.equal(memory.objects.has(p1Path), true);
 
     // 8. Incremental sync changes + snapshot download + catalog list expose ordered gallery and preview.
-    const changes = await viewerApi.post('/api/v1/sync/changes').set(authHeaders).send({});
+    const changes = await viewerApi
+      .post('/api/v1/sync/changes')
+      .set(authHeaders)
+      .send({});
     assert.equal(changes.status, 200);
-    assert.ok(changes.body.documents.some((doc: { kind: string; id: string }) => doc.kind === 'recipe' && doc.id === recipeId));
+    assert.ok(
+      z
+        .array(z.object({ kind: z.string(), id: z.string() }))
+        .parse(readTestResponseField(changes.body, 'documents'))
+        .some((doc) => doc.kind === 'recipe' && doc.id === recipeId),
+    );
 
     const snapshot = await viewerApi
       .get(`/api/v1/recipes/${recipeId}`)
       .set({ ...authHeaders, 'x-sync-snapshot': 'true' });
     assert.equal(snapshot.status, 200);
-    assert.equal(snapshot.body.syncVersion, version);
-    assert.equal(snapshot.body.recipe.previewPhotoId, p1);
-    assert.equal(snapshot.body.recipe.photos.length, 5);
+    assert.equal(readTestResponseField(snapshot.body, 'syncVersion'), version);
+    assert.equal(
+      readTestResponseField(snapshot.body, 'recipe', 'previewPhotoId'),
+      p1,
+    );
+    assert.equal(
+      readTestResponseField(snapshot.body, 'recipe', 'photos', 'length'),
+      5,
+    );
 
     const catalog = await viewerApi.get('/api/v1/recipes').set(authHeaders);
     assert.equal(catalog.status, 200);
-    const catalogRecipe = catalog.body.recipes.find((row: { id: string }) => row.id === recipeId);
+    const recipes = z
+      .array(
+        z.object({
+          id: z.string(),
+          previewPhotoId: z.string().nullable(),
+          photos: galleryPhotosSchema,
+        }),
+      )
+      .parse(readTestResponseField(catalog.body, 'recipes'));
+    const catalogRecipe = requireTestValue(
+      recipes.find((row) => row.id === recipeId),
+    );
     assert.equal(catalogRecipe.previewPhotoId, p1);
     assert.equal(catalogRecipe.photos.length, 5);
 
@@ -302,19 +440,30 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
       .set(authHeaders)
       .send({});
     assert.equal(download1.status, 200);
-    assert.ok(download1.body.url.includes(encodeURIComponent(p1Path)));
-    assert.equal(download1.body.expiresIn, 3600);
+    assert.ok(
+      z
+        .string()
+        .parse(readTestResponseField(download1.body, 'url'))
+        .includes(encodeURIComponent(p1Path)),
+    );
+    assert.equal(readTestResponseField(download1.body, 'expiresIn'), 3600);
 
     const download2 = await viewerApi
       .post(`/api/v1/recipes/${recipeId}/photos/${p1}/download-url`)
       .set(authHeaders)
       .send({});
     assert.equal(download2.status, 200);
-    assert.notEqual(download2.body.url, download1.body.url, 'refresh issues a fresh signed URL');
+    assert.notEqual(
+      readTestResponseField(download2.body, 'url'),
+      readTestResponseField(download1.body, 'url'),
+      'refresh issues a fresh signed URL',
+    );
 
     // Uncommitted photo, cross-recipe photo, and cross-shop recipe are denied with 404.
     const uncommittedDownload = await viewerApi
-      .post(`/api/v1/recipes/${otherRecipeId}/photos/${otherRecipePhoto}/download-url`)
+      .post(
+        `/api/v1/recipes/${otherRecipeId}/photos/${otherRecipePhoto}/download-url`,
+      )
       .set(authHeaders)
       .send({});
     assert.equal(uncommittedDownload.status, 404);
@@ -336,8 +485,14 @@ test('recipe gallery commits atomically, enforces capacity and replay idempotenc
       gallery: { removePhotoIds: [p1, p3, p4, winningPhotoId, losingPhotoId] },
     });
     assert.equal(clearAll.status, 200);
-    assert.deepEqual(clearAll.body.recipe.photos, []);
-    assert.equal(clearAll.body.recipe.previewPhotoId, null);
+    assert.deepEqual(
+      readTestResponseField(clearAll.body, 'recipe', 'photos'),
+      [],
+    );
+    assert.equal(
+      readTestResponseField(clearAll.body, 'recipe', 'previewPhotoId'),
+      null,
+    );
   } finally {
     await editorApp?.close();
     await viewerApp?.close();

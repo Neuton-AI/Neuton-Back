@@ -1,15 +1,15 @@
 import {
-  S3Client,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
+  S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../env.js';
 import { badRequest } from './errors.js';
 
-export const ALLOWED_CONTENT_TYPES = [
+const ALLOWED_CONTENT_TYPES = [
   'image/jpeg',
   'image/png',
   'image/webp',
@@ -36,7 +36,8 @@ export const RECIPE_PHOTO_CONTENT_TYPES = [
   'image/heif',
 ] as const;
 
-export type RecipePhotoContentType = (typeof RECIPE_PHOTO_CONTENT_TYPES)[number];
+export type RecipePhotoContentType =
+  (typeof RECIPE_PHOTO_CONTENT_TYPES)[number];
 
 const r2 = new S3Client({
   region: 'auto',
@@ -48,10 +49,11 @@ const r2 = new S3Client({
 });
 
 export function assertContentType(contentType: string): AllowedContentType {
-  if (!(ALLOWED_CONTENT_TYPES as readonly string[]).includes(contentType)) {
+  const allowed = ALLOWED_CONTENT_TYPES.find((type) => type === contentType);
+  if (allowed === undefined) {
     throw badRequest(`Unsupported content type: ${contentType}`);
   }
-  return contentType as AllowedContentType;
+  return allowed;
 }
 
 export function buildStoragePath(input: {
@@ -63,7 +65,8 @@ export function buildStoragePath(input: {
   const ext =
     input.extension ??
     EXTENSION_BY_TYPE[input.contentType] ??
-    (input.contentType.split('/')[1] ?? 'bin');
+    input.contentType.split('/')[1] ??
+    'bin';
   const unique = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   return `${input.shopId}/${input.kind}/${unique}.${ext}`;
 }
@@ -87,7 +90,10 @@ export function buildRecipePhotoRenditionPath(input: {
   return `${input.shopId}/recipe-photos/${input.recipeId}/${input.photoId}/photo.webp`;
 }
 
-export async function createPresignedUploadUrl(key: string, contentType: string) {
+export async function createPresignedUploadUrl(
+  key: string,
+  contentType: string,
+) {
   return getSignedUrl(
     r2,
     new PutObjectCommand({
@@ -100,27 +106,48 @@ export async function createPresignedUploadUrl(key: string, contentType: string)
 }
 
 export async function createPresignedDownloadUrl(key: string) {
-  return getSignedUrl(r2, new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }), {
-    expiresIn: 3600,
-  });
+  return getSignedUrl(
+    r2,
+    new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+    {
+      expiresIn: 3600,
+    },
+  );
 }
 
-export async function putPreviewBytes(key: string, bytes: Uint8Array): Promise<void> {
-  await r2.send(new PutObjectCommand({
-    Bucket: env.R2_BUCKET_NAME,
-    Key: key,
-    Body: bytes,
-    ContentType: 'image/webp',
-    CacheControl: 'private, max-age=3600',
-  }), { abortSignal: AbortSignal.timeout(15_000) });
+export async function putPreviewBytes(
+  key: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  await r2.send(
+    new PutObjectCommand({
+      Bucket: env.R2_BUCKET_NAME,
+      Key: key,
+      Body: bytes,
+      ContentType: 'image/webp',
+      CacheControl: 'private, max-age=3600',
+    }),
+    { abortSignal: AbortSignal.timeout(15_000) },
+  );
 }
 
-export async function deleteObject(key: string, signal?: AbortSignal): Promise<void> {
-  await r2.send(new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }), { abortSignal: signal });
+export async function deleteObject(
+  key: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await r2.send(
+    new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+    { abortSignal: signal },
+  );
 }
 
-export async function getObjectBytes(key: string, maxBytes = env.MAX_UPLOAD_BYTES): Promise<Uint8Array> {
-  const result = await r2.send(new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }));
+export async function getObjectBytes(
+  key: string,
+  maxBytes = env.MAX_UPLOAD_BYTES,
+): Promise<Uint8Array> {
+  const result = await r2.send(
+    new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+  );
   if (!result.Body) throw new Error(`R2 object ${key} has no body`);
   const bytes = await result.Body.transformToByteArray();
   if (bytes.byteLength > maxBytes) {
@@ -130,11 +157,11 @@ export async function getObjectBytes(key: string, maxBytes = env.MAX_UPLOAD_BYTE
 }
 
 export async function getObjectMetadata(key: string) {
-  const result = await r2.send(new HeadObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }));
-  return { byteSize: result.ContentLength ?? 0, contentType: result.ContentType ?? '' };
-}
-
-export function publicAssetUrl(key: string | null | undefined): string | null {
-  if (!key) return null;
-  return `${env.R2_BUCKET_NAME}/${key}`;
+  const result = await r2.send(
+    new HeadObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+  );
+  return {
+    byteSize: result.ContentLength ?? 0,
+    contentType: result.ContentType ?? '',
+  };
 }

@@ -1,8 +1,9 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
-import {httpClient} from './support/httpClient.js';
+import { z } from 'zod';
 import { buildApp } from '../src/app.js';
+import { httpClient } from './support/httpClient.js';
 
 /**
  * Regression net for N-3.
@@ -25,11 +26,15 @@ after(async () => {
   await app.close();
 });
 
-interface AppEnvelope {
-  code: unknown;
-  message: unknown;
-  details?: unknown;
-}
+const responseBodySchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    details: z.unknown().optional(),
+  }),
+});
+
+type AppEnvelope = z.infer<typeof responseBodySchema>['error'];
 
 function assertAppEnvelope(
   response: { statusCode: number; body: string; json: () => unknown },
@@ -42,7 +47,7 @@ function assertAppEnvelope(
     `expected ${expectedStatus}, got ${response.statusCode}: ${response.body}`,
   );
 
-  const payload = response.json() as Record<string, unknown>;
+  const payload = responseBodySchema.parse(response.json());
 
   assert.deepEqual(
     Object.keys(payload),
@@ -50,10 +55,13 @@ function assertAppEnvelope(
     `error body must have exactly one top-level "error" key: ${response.body}`,
   );
 
-  const envelope = payload.error as AppEnvelope;
-  assert.equal(envelope.code, expectedCode, `unexpected code in: ${response.body}`);
-  assert.equal(typeof envelope.message, 'string');
-  assert.ok((envelope.message as string).length > 0, 'message must not be empty');
+  const { error: envelope } = payload;
+  assert.equal(
+    envelope.code,
+    expectedCode,
+    `unexpected code in: ${response.body}`,
+  );
+  assert.ok(envelope.message.length > 0, 'message must not be empty');
 
   return envelope;
 }
@@ -78,7 +86,10 @@ test('every guarded route surfaces the canonical error envelope', async () => {
 });
 
 test('unknown route uses the app 404 envelope', async () => {
-  const response = await app.inject({ method: 'GET', url: '/api/v1/does-not-exist' });
+  const response = await app.inject({
+    method: 'GET',
+    url: '/api/v1/does-not-exist',
+  });
   assertAppEnvelope(response, 404, 'NOT_FOUND');
 });
 

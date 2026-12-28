@@ -1,4 +1,5 @@
-export type SyncEvent = 'document-change' | 'access-change' | 'reconcile' | 'unavailable' | 'removed';
+export type SyncEvent =
+  'document-change' | 'access-change' | 'reconcile' | 'unavailable' | 'removed';
 export const invitationEventChannel = 'neuton_invitation_changes';
 export const membershipEventChannel = 'neuton_membership_changes';
 
@@ -15,7 +16,10 @@ export abstract class SyncEventSource {
 }
 
 export class SyncEvents {
-  private readonly subscriptions = new Map<string, Set<(event: SyncEvent) => void>>();
+  private readonly subscriptions = new Map<
+    string,
+    Set<(event: SyncEvent) => void>
+  >();
   subscribe(scope: string, receive: (event: SyncEvent) => void) {
     const listeners = this.subscriptions.get(scope) ?? new Set();
     this.subscriptions.set(scope, listeners);
@@ -25,9 +29,11 @@ export class SyncEvents {
       if (!listeners.size) this.subscriptions.delete(scope);
     };
   }
-  changed(scope: string, event: 'document-change' | 'access-change' = 'document-change') {
-    for (const receive of this.subscriptions.get(scope) ?? [])
-      receive(event);
+  changed(
+    scope: string,
+    event: 'document-change' | 'access-change' = 'document-change',
+  ) {
+    for (const receive of this.subscriptions.get(scope) ?? []) receive(event);
   }
   recovered() {
     for (const listeners of this.subscriptions.values())
@@ -38,6 +44,7 @@ export class SyncEvents {
       for (const receive of [...listeners]) receive('unavailable');
   }
   removed(shop: string) {
-    for (const receive of [...(this.subscriptions.get(shop) ?? [])]) receive('removed');
+    for (const receive of [...(this.subscriptions.get(shop) ?? [])])
+      receive('removed');
   }
 }

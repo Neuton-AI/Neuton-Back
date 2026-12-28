@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { VOLUME_UNIT_ML } from '../src/lib/supermarket/conversion.js';
 import {
   applyConversionFactor,
   calculateDiscrepancyPct,
@@ -12,6 +11,8 @@ import {
   resolveIngredientConversionPlan,
   roundBaseUnitAmount,
 } from '../src/lib/recipeIngredientConversion.js';
+import { VOLUME_UNIT_ML } from '../src/lib/supermarket/conversion.js';
+import { requireTestValue } from './support/requireTestValue.js';
 
 test('factor math: 240 / 473.176 g/ml applied to 1 cup, 1 tbsp, and 1 tsp yields 120.000, 7.500, and 2.500 g', () => {
   const twoCupsMl = 2 * VOLUME_UNIT_ML.cup;
@@ -27,7 +28,10 @@ test('factor math: 240 / 473.176 g/ml applied to 1 cup, 1 tbsp, and 1 tsp yields
   // Also verify with 12-decimal persisted factor precision (numeric(24, 12)).
   const persistedFactor = Number(factor.toFixed(12));
   assert.equal(applyConversionFactor(VOLUME_UNIT_ML.cup, persistedFactor), 120);
-  assert.equal(applyConversionFactor(VOLUME_UNIT_ML.tbsp, persistedFactor), 7.5);
+  assert.equal(
+    applyConversionFactor(VOLUME_UNIT_ML.tbsp, persistedFactor),
+    7.5,
+  );
   assert.equal(applyConversionFactor(VOLUME_UNIT_ML.tsp, persistedFactor), 2.5);
 });
 
@@ -55,12 +59,32 @@ test('factor math: rejects zero, negative, non-finite, out-of-bounds, and zero-r
 });
 
 test('calculateDiscrepancyPct computes relative difference against cached factor', () => {
-  const cached = computeConversionFactor(VOLUME_UNIT_ML.cup, 120)!;
-  const withinTolerance = computeConversionFactor(VOLUME_UNIT_ML.cup, 138)!;
-  const aboveTolerance = computeConversionFactor(VOLUME_UNIT_ML.cup, 200)!;
+  const cached = requireTestValue(
+    computeConversionFactor(VOLUME_UNIT_ML.cup, 120),
+  );
+  const withinTolerance = requireTestValue(
+    computeConversionFactor(VOLUME_UNIT_ML.cup, 138),
+  );
+  const aboveTolerance = requireTestValue(
+    computeConversionFactor(VOLUME_UNIT_ML.cup, 200),
+  );
 
-  assert.equal(Number(calculateDiscrepancyPct(cached, withinTolerance)!.toFixed(4)), 15);
-  assert.equal(Number(calculateDiscrepancyPct(cached, aboveTolerance)!.toFixed(2)), 66.67);
+  assert.equal(
+    Number(
+      requireTestValue(
+        calculateDiscrepancyPct(cached, withinTolerance),
+      ).toFixed(4),
+    ),
+    15,
+  );
+  assert.equal(
+    Number(
+      requireTestValue(calculateDiscrepancyPct(cached, aboveTolerance)).toFixed(
+        2,
+      ),
+    ),
+    66.67,
+  );
   assert.equal(calculateDiscrepancyPct(0, withinTolerance), null);
   assert.equal(calculateDiscrepancyPct(cached, -1), null);
 });
@@ -206,7 +230,10 @@ test('product matching: brand names and package weights do not affect canonical 
       rawMaterialName: 'all-purpose flour',
       canonicalIngredient: 'all_purpose_flour',
     },
-    { name: 'Brand A All-Purpose Wheat Flour 1kg', rawMaterialName: 'all-purpose wheat flour' },
+    {
+      name: 'Brand A All-Purpose Wheat Flour 1kg',
+      rawMaterialName: 'all-purpose wheat flour',
+    },
   );
   const brandB = evaluateProductMatch(
     {
@@ -243,7 +270,11 @@ test('resolveIngredientConversionPlan: compatible units use deterministic math a
       preparation: 'standard',
       estimatedEquivalents: { g: 9999 },
     },
-    product: { name: 'All-Purpose Flour 1kg', rawMaterialName: 'all-purpose flour', baseUnit: 'g' },
+    product: {
+      name: 'All-Purpose Flour 1kg',
+      rawMaterialName: 'all-purpose flour',
+      baseUnit: 'g',
+    },
     targetBaseUnit: 'g',
   });
   assert.deepEqual(compatible, {
@@ -264,7 +295,11 @@ test('resolveIngredientConversionPlan: compatible units use deterministic math a
       canonicalIngredient: 'almond_flour',
       preparation: 'standard',
     },
-    product: { name: 'Wheat Flour 1kg', rawMaterialName: 'wheat flour', baseUnit: 'g' },
+    product: {
+      name: 'Wheat Flour 1kg',
+      rawMaterialName: 'wheat flour',
+      baseUnit: 'g',
+    },
     targetBaseUnit: 'g',
   });
   assert.equal(contradictedSameUnit.status, 'contradicted');
@@ -286,7 +321,11 @@ test('resolveIngredientConversionPlan: clarified sifted flour keeps sifted prepa
       estimateAssumedPreparation: 'sifted',
       estimatedEquivalents: { g: 110 },
     },
-    product: { name: 'All-purpose wheat flour 1kg', rawMaterialName: 'all-purpose wheat flour', baseUnit: 'g' },
+    product: {
+      name: 'All-purpose wheat flour 1kg',
+      rawMaterialName: 'all-purpose wheat flour',
+      baseUnit: 'g',
+    },
     targetBaseUnit: 'g',
   });
 
@@ -316,13 +355,20 @@ test('resolveIngredientConversionPlan: clarified sifted flour keeps sifted prepa
       estimateAssumedPreparation: 'sifted',
       estimatedEquivalents: { g: 110 },
     },
-    product: { name: 'All-purpose wheat flour 1kg', rawMaterialName: 'all-purpose wheat flour', baseUnit: 'g' },
+    product: {
+      name: 'All-purpose wheat flour 1kg',
+      rawMaterialName: 'all-purpose wheat flour',
+      baseUnit: 'g',
+    },
     targetBaseUnit: 'g',
   });
 
   assert.equal(explicitEstimate.status, 'needs_conversion');
   assert.equal(explicitEstimate.freshEstimate.eligible, true);
-  assert.equal(explicitEstimate.freshEstimate.estimate.roundedBaseUnitAmount, 110);
+  assert.equal(
+    explicitEstimate.freshEstimate.estimate.roundedBaseUnitAmount,
+    110,
+  );
 
   const genericMatchedToGeneric = resolveIngredientConversionPlan({
     countryCode: 'IL',
@@ -656,7 +702,10 @@ test('reverse direction, single-direction enforcement, conflicting equivalents, 
   assert.equal(englishUS.status, 'needs_conversion');
   assert.deepEqual(englishIL.key, hebrewIL.key);
   assert.notEqual(englishIL.key.countryCode, englishUS.key.countryCode);
-  assert.equal(englishIL.key.measurementConvention, englishUS.key.measurementConvention);
+  assert.equal(
+    englishIL.key.measurementConvention,
+    englishUS.key.measurementConvention,
+  );
 });
 
 test('estimate eligibility: rejects mismatched assumed preparation, omitted assumption after clarification, and wrong-direction equivalents', () => {
@@ -693,12 +742,21 @@ test('estimate eligibility: rejects mismatched assumed preparation, omitted assu
       preparation: 'sifted',
       estimatedEquivalents: { g: 110 },
     },
-    product: { name: 'All-Purpose Wheat Flour 1kg', rawMaterialName: 'all-purpose wheat flour' },
+    product: {
+      name: 'All-Purpose Wheat Flour 1kg',
+      rawMaterialName: 'all-purpose wheat flour',
+    },
     targetBaseUnit: 'g',
   });
   assert.equal(omittedAssumptionAfterClarification.status, 'needs_conversion');
-  assert.equal(omittedAssumptionAfterClarification.key.canonicalIngredient, 'all_purpose_flour');
-  assert.equal(omittedAssumptionAfterClarification.freshEstimate.eligible, false);
+  assert.equal(
+    omittedAssumptionAfterClarification.key.canonicalIngredient,
+    'all_purpose_flour',
+  );
+  assert.equal(
+    omittedAssumptionAfterClarification.freshEstimate.eligible,
+    false,
+  );
 
   const wrongDirectionOnly = resolveIngredientConversionPlan({
     countryCode: 'IL',

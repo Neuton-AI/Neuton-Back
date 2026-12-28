@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { asyncTestResult } from './support/asyncTestResult.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
@@ -15,30 +17,30 @@ const {
 // Regression cover for N-101: the vision model frequently answers numerics as
 // strings despite `responseSchema`, and the old `typeof === 'number'` check
 // nulled every one of them — which the UI then rendered as $0.00 per line.
-test('asNumber: real numbers pass through untouched', async () => {
+test('asNumber: real numbers pass through untouched', () => {
   assert.equal(asNumber(3.5), 3.5);
   assert.equal(asNumber(0), 0);
   assert.equal(asNumber(-12.9), -12.9);
 });
 
-test('asNumber: non-finite numbers are null, never stored', async () => {
+test('asNumber: non-finite numbers are null, never stored', () => {
   assert.equal(asNumber(NaN), null);
   assert.equal(asNumber(Infinity), null);
 });
 
-test('asNumber: plain numeric strings coerce', async () => {
+test('asNumber: plain numeric strings coerce', () => {
   assert.equal(asNumber('3.00'), 3);
   assert.equal(asNumber(' 1.50 '), 1.5);
   assert.equal(asNumber('-12.9'), -12.9);
 });
 
-test('asNumber: currency symbols and grouping commas are stripped', async () => {
+test('asNumber: currency symbols and grouping commas are stripped', () => {
   assert.equal(asNumber('₪12.90'), 12.9);
   assert.equal(asNumber('$1,290.50'), 1290.5);
   assert.equal(asNumber('ILS 7'), 7);
 });
 
-test('asNumber: the unknowable stays null', async () => {
+test('asNumber: the unknowable stays null', () => {
   assert.equal(asNumber(null), null);
   assert.equal(asNumber(undefined), null);
   assert.equal(asNumber(''), null);
@@ -59,22 +61,33 @@ test('asNumber: fractions and decimal commas normalize without guessing ambiguou
 });
 
 test('EXTRACT_RECIPE_PROMPT embeds shared volume conversion ratios', () => {
-  assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 cup\\s*=\\s*${VOLUME_UNIT_ML.cup}\\s*ml`));
-  assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 tbsp\\s*=\\s*${VOLUME_UNIT_ML.tbsp}\\s*ml`));
-  assert.match(EXTRACT_RECIPE_PROMPT, new RegExp(`1 tsp\\s*=\\s*${VOLUME_UNIT_ML.tsp}\\s*ml`));
+  assert.match(
+    EXTRACT_RECIPE_PROMPT,
+    new RegExp(`1 cup\\s*=\\s*${VOLUME_UNIT_ML.cup}\\s*ml`),
+  );
+  assert.match(
+    EXTRACT_RECIPE_PROMPT,
+    new RegExp(`1 tbsp\\s*=\\s*${VOLUME_UNIT_ML.tbsp}\\s*ml`),
+  );
+  assert.match(
+    EXTRACT_RECIPE_PROMPT,
+    new RegExp(`1 tsp\\s*=\\s*${VOLUME_UNIT_ML.tsp}\\s*ml`),
+  );
 });
 
 test('RECIPE_SCHEMA requires at least one non-null numeric equivalent for each ingredient', () => {
-  const schema = JSON.parse(RECIPE_SCHEMA) as {
-    properties: {
-      ingredients: {
-        items: {
-          properties: Record<string, unknown>;
-          required: string[];
-        };
-      };
-    };
-  };
+  const schema = z
+    .object({
+      properties: z.object({
+        ingredients: z.object({
+          items: z.object({
+            properties: z.record(z.string(), z.unknown()),
+            required: z.array(z.string()),
+          }),
+        }),
+      }),
+    })
+    .parse(JSON.parse(RECIPE_SCHEMA));
   const ingredientItems = schema.properties.ingredients.items;
 
   assert.deepEqual(ingredientItems.required, [
@@ -89,19 +102,27 @@ test('RECIPE_SCHEMA requires at least one non-null numeric equivalent for each i
   assert.ok(ingredientItems.properties.pieceDescriptor);
   assert.ok(ingredientItems.properties.estimateAssumedIngredient);
   assert.ok(ingredientItems.properties.estimateAssumedPreparation);
-  const equivalents = ingredientItems.properties.estimatedEquivalents as {
-    type: string;
-    nullable?: boolean;
-    minProperties: string;
-    properties: Record<string, { type: string; nullable?: boolean }>;
-  };
+  const equivalents = z
+    .object({
+      type: z.string(),
+      nullable: z.boolean().optional(),
+      minProperties: z.string(),
+      properties: z.record(
+        z.string(),
+        z.object({
+          type: z.string(),
+          nullable: z.boolean().optional(),
+        }),
+      ),
+    })
+    .parse(ingredientItems.properties.estimatedEquivalents);
   assert.equal(equivalents.type, 'object');
   assert.notEqual(equivalents.nullable, true);
   assert.equal(equivalents.minProperties, '1');
   assert.deepEqual(Object.keys(equivalents.properties), ['g', 'ml', 'each']);
-  for (const unit of Object.keys(equivalents.properties)) {
-    assert.equal(equivalents.properties[unit]?.type, 'number');
-    assert.notEqual(equivalents.properties[unit]?.nullable, true);
+  for (const equivalent of Object.values(equivalents.properties)) {
+    assert.equal(equivalent.type, 'number');
+    assert.notEqual(equivalent.nullable, true);
   }
 });
 
@@ -206,14 +227,16 @@ test('parseRecipeExtraction omits missing or malformed optional conversion field
 
 function mockGeminiResponses(t: TestContext, payloads: unknown[]) {
   let calls = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
-    assert.ok(calls < payloads.length, 'unexpected model attempt');
-    const text = JSON.stringify(payloads[calls++]);
-    return new Response(
-      JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
-      { headers: { 'content-type': 'application/json' } },
-    );
-  });
+  t.mock.method(globalThis, 'fetch', () =>
+    asyncTestResult(() => {
+      assert.ok(calls < payloads.length, 'unexpected model attempt');
+      const text = JSON.stringify(payloads[calls++]);
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
+        { headers: { 'content-type': 'application/json' } },
+      );
+    }),
+  );
   return () => calls;
 }
 
@@ -235,12 +258,19 @@ test('extractRecipe surfaces the winning modelVersion on primary success', async
     },
   ]);
 
-  const recipe = await extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' });
+  const recipe = await extractRecipe({
+    mimeType: 'image/png',
+    data: 'dGVzdA==',
+  });
 
   assert.equal(calls(), 1);
-  assert.equal(recipe?.modelVersion, 'gemini-primary-test');
-  assert.equal(recipe?.ingredients[0]?.canonicalIngredient, 'all_purpose_flour');
-  assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { g: 240 });
+  assert.ok(recipe);
+  assert.equal(recipe.modelVersion, 'gemini-primary-test');
+  assert.equal(
+    recipe.ingredients.at(0)?.canonicalIngredient,
+    'all_purpose_flour',
+  );
+  assert.deepEqual(recipe.ingredients.at(0)?.estimatedEquivalents, { g: 240 });
 });
 
 test('extractRecipe surfaces the fallback winning modelVersion after a primary failure', async (t) => {
@@ -262,12 +292,19 @@ test('extractRecipe surfaces the fallback winning modelVersion after a primary f
     },
   ]);
 
-  const recipe = await extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' });
+  const recipe = await extractRecipe({
+    mimeType: 'image/png',
+    data: 'dGVzdA==',
+  });
 
   assert.equal(calls(), 2);
-  assert.equal(recipe?.modelVersion, 'gemini-fallback-test');
-  assert.equal(recipe?.name, 'Fallback Bread');
-  assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { g: 110, each: 1 });
+  assert.ok(recipe);
+  assert.equal(recipe.modelVersion, 'gemini-fallback-test');
+  assert.equal(recipe.name, 'Fallback Bread');
+  assert.deepEqual(recipe.ingredients.at(0)?.estimatedEquivalents, {
+    g: 110,
+    each: 1,
+  });
 });
 
 const oilIngredient = {
@@ -277,18 +314,32 @@ const oilIngredient = {
   rawSrcUnit: 'g',
 };
 
-for (const invalid of [undefined, null, {}, { g: null, ml: null, each: null }, { ml: 0 }]) {
+for (const invalid of [
+  undefined,
+  null,
+  {},
+  { g: null, ml: null, each: null },
+  { ml: 0 },
+]) {
   test(`extractRecipe falls back when an ingredient lacks a usable estimate (${JSON.stringify(invalid)})`, async (t) => {
     const calls = mockGeminiResponses(t, [
       { ingredients: [{ ...oilIngredient, estimatedEquivalents: invalid }] },
-      { ingredients: [{ ...oilIngredient, estimatedEquivalents: { ml: 100 } }] },
+      {
+        ingredients: [{ ...oilIngredient, estimatedEquivalents: { ml: 100 } }],
+      },
     ]);
 
-    const recipe = await extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' });
+    const recipe = await extractRecipe({
+      mimeType: 'image/png',
+      data: 'dGVzdA==',
+    });
 
     assert.equal(calls(), 2);
-    assert.equal(recipe?.modelVersion, 'gemini-fallback-test');
-    assert.deepEqual(recipe?.ingredients[0]?.estimatedEquivalents, { ml: 100 });
+    assert.ok(recipe);
+    assert.equal(recipe.modelVersion, 'gemini-fallback-test');
+    assert.deepEqual(recipe.ingredients.at(0)?.estimatedEquivalents, {
+      ml: 100,
+    });
   });
 }
 
@@ -298,6 +349,8 @@ test('extractRecipe rejects when all models leave a line without an estimate', a
     { ingredients: [{ ...oilIngredient, estimatedEquivalents: { ml: null } }] },
   ]);
 
-  await assert.rejects(extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' }));
+  await assert.rejects(
+    extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' }),
+  );
   assert.equal(calls(), 2);
 });

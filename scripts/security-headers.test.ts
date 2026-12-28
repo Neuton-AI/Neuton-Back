@@ -1,8 +1,7 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
-import {probeApplication} from './support/probeApp.js';
-
+import { probeApplication } from './support/probeApp.js';
 
 /**
  * N-115: `helmet({ contentSecurityPolicy: false })` shipped every Helmet
@@ -14,7 +13,7 @@ import {probeApplication} from './support/probeApp.js';
  * that only decorates matched routes would satisfy a `/health`-only test.
  */
 
-let app:Awaited<ReturnType<typeof probeApplication>>;
+let app: Awaited<ReturnType<typeof probeApplication>>;
 
 before(async () => {
   app = await probeApplication();
@@ -24,7 +23,8 @@ after(async () => {
   await app.close();
 });
 
-const EXPECTED_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const EXPECTED_CSP =
+  "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /** Helmet serializes directives in its own order, so compare as a set. */
 function normalizeCsp(value: string): string[] {
@@ -35,12 +35,17 @@ function normalizeCsp(value: string): string[] {
     .sort();
 }
 
-function assertCspHeader(headers: Record<string, unknown>, context: string): void {
+function assertCspHeader(
+  headers: Record<string, unknown>,
+  context: string,
+): void {
   const csp = headers['content-security-policy'];
-  assert.equal(typeof csp, 'string', `missing content-security-policy header on ${context}`);
+  if (typeof csp !== 'string') {
+    assert.fail(`missing content-security-policy header on ${context}`);
+  }
   for (const directive of normalizeCsp(EXPECTED_CSP)) {
     assert.ok(
-      (csp as string).includes(directive),
+      csp.includes(directive),
       `expected "${directive}" in content-security-policy on ${context}, got: ${csp}`,
     );
   }
@@ -73,7 +78,10 @@ test('a 404 carries the CSP header', async () => {
 });
 
 test('a 500 carries the CSP header', async () => {
-  const response = await app.inject({ method: 'GET', url: '/__/boom/security-headers' });
+  const response = await app.inject({
+    method: 'GET',
+    url: '/__/boom/security-headers',
+  });
 
   assert.equal(response.statusCode, 500, response.body);
   assertCspHeader(response.headers, '500');

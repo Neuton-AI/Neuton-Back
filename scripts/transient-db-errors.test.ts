@@ -1,12 +1,8 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
-import { probeApplication } from './support/probeApp.js';
-import { FakeDb } from './support/fakeDb.js';
-import { httpClient, testApplication } from './support/httpClient.js';
+import { z } from 'zod';
 import { AppModule } from '../src/app.js';
-import { LoggerImpl } from '../src/lib/logger/index.js';
-import { SessionService } from '../src/modules/identity/session.service.js';
 import {
   getSafeErrorDiagnostics,
   isTransientDatabaseError,
@@ -14,6 +10,20 @@ import {
   SERVICE_UNAVAILABLE_CODE,
   SERVICE_UNAVAILABLE_MESSAGE,
 } from '../src/lib/dbErrors.js';
+import { LoggerImpl } from '../src/lib/logger/index.js';
+import { SessionService } from '../src/modules/identity/session.service.js';
+import { FakeDb } from './support/fakeDb.js';
+import { httpClient, testApplication } from './support/httpClient.js';
+import { probeApplication } from './support/probeApp.js';
+import { testDatabase } from './support/testDatabase.js';
+
+const errorBodySchema = z.strictObject({
+  error: z.looseObject({
+    code: z.string(),
+    message: z.string(),
+    traceId: z.string(),
+  }),
+});
 
 /**
  * N-110: transient DB failures (database cold start, dropped connection, server
@@ -154,9 +164,7 @@ test('a transient DB failure answers 503 with Retry-After and a traceId', async 
   assert.equal(response.headers['retry-after'], String(RETRY_AFTER_SECONDS));
   assert.equal(response.headers['x-trace-id'], 'n110-test-abc');
 
-  const body = response.json() as {
-    error: { code: string; message: string; traceId: string };
-  };
+  const body = errorBodySchema.parse(response.json());
   assert.deepEqual(Object.keys(body), ['error']);
   assert.equal(body.error.code, SERVICE_UNAVAILABLE_CODE);
   assert.equal(body.error.message, SERVICE_UNAVAILABLE_MESSAGE);
@@ -181,7 +189,7 @@ test('a permanent unhandled error still answers 500, but carries a traceId and n
     'no Retry-After on a permanent 500',
   );
 
-  const body = response.json() as { error: { code: string; traceId: string } };
+  const body = errorBodySchema.parse(response.json());
   assert.equal(body.error.code, 'INTERNAL_ERROR');
   assert.equal(body.error.traceId, 'n110-permanent-123');
 });
@@ -194,7 +202,7 @@ test('auth 4xx envelopes carry the traceId too', async () => {
   });
 
   assert.equal(response.statusCode, 401, response.body);
-  const body = response.json() as { error: { code: string; traceId: string } };
+  const body = errorBodySchema.parse(response.json());
   assert.equal(body.error.code, 'UNAUTHORIZED');
   assert.equal(body.error.traceId, 'n110-auth-456');
 });
@@ -236,12 +244,26 @@ test('transient failures retain safe stack frames and correlation without privat
 
 test('logs the SQLSTATE of a failed query without exposing database details', async () => {
   const lines: Array<Record<string, unknown>> = [];
-  const log = new LoggerImpl({ write: (_level, _message, meta) => { lines.push(meta); } }, {}, 'debug');
+  const log = new LoggerImpl(
+    {
+      write: (_level, _message, meta) => {
+        lines.push(meta);
+      },
+    },
+    {},
+    'debug',
+  );
   const probe = await probeApplication(log);
   try {
-    const response = await probe.inject({ method: 'GET', url: '/__/boom/permanent' });
+    const response = await probe.inject({
+      method: 'GET',
+      url: '/__/boom/permanent',
+    });
     assert.equal(response.statusCode, 500);
-    assert.equal(lines.find((row) => row.event === 'http_request_failed')?.sqlState, '42703');
+    assert.equal(
+      lines.find((row) => row.event === 'http_request_failed')?.sqlState,
+      '42703',
+    );
     assert.doesNotMatch(JSON.stringify(lines), /private-column/);
     assert.doesNotMatch(response.body, /42703|private-column/);
   } finally {
@@ -251,10 +273,20 @@ test('logs the SQLSTATE of a failed query without exposing database details', as
 
 test('session store failures log safe database diagnostics with the response trace ID', async () => {
   const lines: Record<string, unknown>[] = [];
-  const logger = new LoggerImpl({ write: (_level, _message, meta) => { lines.push(meta); } }, {}, 'debug');
+  const logger = new LoggerImpl(
+    {
+      write: (_level, _message, meta) => {
+        lines.push(meta);
+      },
+    },
+    {},
+    'debug',
+  );
   const db = new FakeDb();
-  const sessions = new SessionService(db as unknown as ConstructorParameters<typeof SessionService>[0]);
-  const api = httpClient(await testApplication(AppModule, [[SessionService, sessions]], { logger }));
+  const sessions = new SessionService(testDatabase(db));
+  const api = httpClient(
+    await testApplication(AppModule, [[SessionService, sessions]], { logger }),
+  );
   try {
     for (const [driverCode, expectedCode, expectedSqlState] of [
       ['CONNECT_TIMEOUT', 'CONNECT_TIMEOUT', undefined],
@@ -262,26 +294,50 @@ test('session store failures log safe database diagnostics with the response tra
       ['PRIVATE_DRIVER_FIELD', undefined, undefined],
     ] as const) {
       const secret = 'a'.repeat(43);
-      const driverError = Object.assign(new Error('private driver message'), { code: driverCode });
-      db.failOn('select', 'userSessions', new Error('private SQL and parameters', { cause: driverError }));
+      const driverError = Object.assign(new Error('private driver message'), {
+        code: driverCode,
+      });
+      db.failOn(
+        'select',
+        'userSessions',
+        new Error('private SQL and parameters', { cause: driverError }),
+      );
       const traceId = `session-store-${lines.length}`;
       const response = await api.inject({
         method: 'GET',
         url: '/api/v1/session',
-        headers: { cookie: `__Host-neuton-session=${secret}`, 'x-trace-id': traceId },
+        headers: {
+          cookie: `__Host-neuton-session=${secret}`,
+          'x-trace-id': traceId,
+        },
       });
 
       assert.equal(response.statusCode, 503);
       assert.equal(response.headers['x-trace-id'], traceId);
-      assert.deepEqual(response.json(), { error: { code: 'SERVICE_UNAVAILABLE', message: 'Session store unavailable', traceId } });
-      const failures = lines.filter(line => line.event === 'http_request_failed' && line.traceId === traceId);
+      assert.deepEqual(response.json(), {
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          message: 'Session store unavailable',
+          traceId,
+        },
+      });
+      const failures = lines.filter(
+        (line) =>
+          line.event === 'http_request_failed' && line.traceId === traceId,
+      );
       assert.equal(failures.length, 1);
       const [failure] = failures;
       assert.ok(failure);
       assert.equal(failure.databaseErrorCode, expectedCode);
       assert.equal(failure.sqlState, expectedSqlState);
-      assert.ok(typeof failure.sessionStoreDurationMs === 'number' && failure.sessionStoreDurationMs >= 0);
-      assert.doesNotMatch(JSON.stringify(failure), /private driver message|private SQL|PRIVATE_DRIVER_FIELD|a{43}/);
+      assert.ok(
+        typeof failure.sessionStoreDurationMs === 'number' &&
+          failure.sessionStoreDurationMs >= 0,
+      );
+      assert.doesNotMatch(
+        JSON.stringify(failure),
+        /private driver message|private SQL|PRIVATE_DRIVER_FIELD|a{43}/,
+      );
     }
   } finally {
     await api.close();
@@ -289,13 +345,16 @@ test('session store failures log safe database diagnostics with the response tra
 });
 
 test('getSafeErrorDiagnostics extracts Postgres schema metadata and stack frames without leaking messages', () => {
-  const pgError = Object.assign(new Error('insert into recipe_ingredients failed with secret-user-value'), {
-    code: '42703',
-    table_name: 'recipe_ingredients',
-    column_name: 'extracted_name',
-    constraint_name: 'recipe_ingredients_conversion_mode_check',
-    routine: 'errorMissingColumn',
-  });
+  const pgError = Object.assign(
+    new Error('insert into recipe_ingredients failed with secret-user-value'),
+    {
+      code: '42703',
+      table_name: 'recipe_ingredients',
+      column_name: 'extracted_name',
+      constraint_name: 'recipe_ingredients_conversion_mode_check',
+      routine: 'errorMissingColumn',
+    },
+  );
   const wrapped = new Error('drizzle wrapper secret-param', { cause: pgError });
 
   const diagnostics = getSafeErrorDiagnostics(wrapped);
@@ -304,10 +363,19 @@ test('getSafeErrorDiagnostics extracts Postgres schema metadata and stack frames
   assert.equal(diagnostics.databaseErrorCode, '42703');
   assert.equal(diagnostics.pgTable, 'recipe_ingredients');
   assert.equal(diagnostics.pgColumn, 'extracted_name');
-  assert.equal(diagnostics.pgConstraint, 'recipe_ingredients_conversion_mode_check');
+  assert.equal(
+    diagnostics.pgConstraint,
+    'recipe_ingredients_conversion_mode_check',
+  );
   assert.equal(diagnostics.pgRoutine, 'errorMissingColumn');
-  assert.ok(Array.isArray(diagnostics.stackFrames) && diagnostics.stackFrames.length > 0);
-  assert.doesNotMatch(JSON.stringify(diagnostics), /secret-user-value|secret-param/);
+  assert.ok(
+    Array.isArray(diagnostics.stackFrames) &&
+      diagnostics.stackFrames.length > 0,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(diagnostics),
+    /secret-user-value|secret-param/,
+  );
 
   const unsafe = getSafeErrorDiagnostics(
     Object.assign(new Error('boom'), {

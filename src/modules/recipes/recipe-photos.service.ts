@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ActorContext } from '../identity/contracts.js';
 import { requireShopPermission } from '../identity/authorization.js';
+import type { ActorContext } from '../identity/contracts.js';
 import type {
   PresignedRecipePhotoDto,
   RecipePhotoPresignInput,
@@ -10,10 +10,14 @@ import { RecipePhotosPersistence } from './recipe-photos.persistence.js';
 
 @Injectable()
 export class RecipePhotosService {
+  private readonly persistence: RecipePhotosPersistence;
+
   constructor(
     @Inject(RecipePhotosPersistence)
-    private readonly persistence: RecipePhotosPersistence,
-  ) {}
+    persistence: RecipePhotosPersistence,
+  ) {
+    this.persistence = persistence;
+  }
 
   presign(
     actor: ActorContext,

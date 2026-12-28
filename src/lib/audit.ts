@@ -1,4 +1,4 @@
-import { db, type Database } from '../db/client.js';
+import { type Database, db } from '../db/client.js';
 import { auditLogs } from '../db/schema/index.js';
 
 export type AuditEvent =
@@ -33,7 +33,10 @@ export interface AuditInput {
   metadata?: Record<string, unknown> | null;
 }
 
-export async function recordAudit(input: AuditInput, database: Pick<Database, 'insert'> = db): Promise<void> {
+export async function recordAudit(
+  input: AuditInput,
+  database: Pick<Database, 'insert'> = db,
+): Promise<void> {
   await database.insert(auditLogs).values({
     shopId: input.shopId,
     userId: input.userId,

@@ -44,11 +44,11 @@ The discussion reached this decision in three steps:
 
 ## Alternatives considered
 
-| Option | Benefit discussed | Why we chose otherwise |
-| --- | --- | --- |
-| Keep standalone Fastify and impose our own layers | Capable framework; retain existing infrastructure | We preferred a framework providing repeatable application conventions as the product grew. |
-| NestJS with Fastify | Same Nest architecture, lower HTTP overhead, potential reuse of plugins, hooks, logging, and HTTP tests | We prioritized the conventional Nest integration path and maintenance over performance headroom. |
-| NestJS with Express | Default Nest ecosystem path and broad middleware compatibility | Selected; accepted replacing Fastify-specific infrastructure and potentially higher HTTP overhead. |
+| Option                                            | Benefit discussed                                                                                       | Why we chose otherwise                                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Keep standalone Fastify and impose our own layers | Capable framework; retain existing infrastructure                                                       | We preferred a framework providing repeatable application conventions as the product grew.         |
+| NestJS with Fastify                               | Same Nest architecture, lower HTTP overhead, potential reuse of plugins, hooks, logging, and HTTP tests | We prioritized the conventional Nest integration path and maintenance over performance headroom.   |
+| NestJS with Express                               | Default Nest ecosystem path and broad middleware compatibility                                          | Selected; accepted replacing Fastify-specific infrastructure and potentially higher HTTP overhead. |
 
 No application benchmark established a performance need, and no required
 integration had been identified that forced Express. Webhooks, presigned R2

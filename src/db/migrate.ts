@@ -15,7 +15,10 @@ const LEDGER_DDL = `
 `;
 
 function checksum(raw: string): string {
-  return createHash('sha256').update(raw.replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
+  return createHash('sha256')
+    .update(raw.replace(/\r\n/g, '\n'))
+    .digest('hex')
+    .slice(0, 16);
 }
 
 function splitStatements(raw: string): string[] {
@@ -31,7 +34,7 @@ async function main() {
     .sort();
 
   if (files.length === 0) {
-    console.log('No migrations found in ./drizzle');
+    process.stdout.write('No migrations found in ./drizzle\n');
     return;
   }
 
@@ -53,7 +56,7 @@ async function main() {
           `migration ${file} was already applied with checksum ${applied.checksum} but the file now hashes to ${hash}`,
         );
       }
-      console.log(`skipped ${file} (already applied)`);
+      process.stdout.write(`skipped ${file} (already applied)\n`);
       continue;
     }
 
@@ -75,7 +78,7 @@ async function main() {
         if (state?.populated) {
           throw new Error(
             `Fresh baseline ${file} requires an empty public schema and migration history. ` +
-            'An existing legacy database needs a separate upgrade before using the baseline migration chain.',
+              'An existing legacy database needs a separate upgrade before using the baseline migration chain.',
           );
         }
       }
@@ -86,14 +89,14 @@ async function main() {
       await tx`insert into public.__neuton_migrations (name, checksum) values (${file}, ${hash})`;
     });
 
-    console.log(`applied ${file} (${statements.length} statements)`);
+    process.stdout.write(`applied ${file} (${statements.length} statements)\n`);
   }
 }
 
 main()
   .then(() => sql.end({ timeout: 5 }))
   .then(() => process.exit(0))
-  .catch(async (error) => {
+  .catch(async (error: unknown) => {
     console.error(error);
     await sql.end({ timeout: 5 }).catch(() => undefined);
     process.exit(1);

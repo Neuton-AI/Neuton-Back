@@ -1,37 +1,62 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { ingredientConversionDiscrepancies, ingredientConversions } from '../db/schema/index.js';
+import {
+  ingredientConversionDiscrepancies,
+  ingredientConversions,
+} from '../db/schema/index.js';
 import type { DatabaseTransaction } from '../db/types.js';
 import { env } from '../env.js';
-import { applyConversionFactor, calculateDiscrepancyPct } from './recipeIngredientConversion.js';
 import type {
   EstimateEvaluation,
   IngredientConversionKey,
+} from './recipeIngredientConversion.js';
+import {
+  applyConversionFactor,
+  calculateDiscrepancyPct,
 } from './recipeIngredientConversion.js';
 
 const factors = ingredientConversions;
 const active = sql`${factors.status} = 'active'`;
 const keyColumns = [
-  factors.countryCode, factors.canonicalIngredient, factors.preparation,
-  factors.fromUnit, factors.toUnit, factors.measurementConvention,
+  factors.countryCode,
+  factors.canonicalIngredient,
+  factors.preparation,
+  factors.fromUnit,
+  factors.toUnit,
+  factors.measurementConvention,
 ];
 const factorFields = {
   id: factors.id,
   factor: factors.factor,
   source: factors.source,
 };
-type FactorRecord = Pick<typeof factors.$inferSelect, 'id' | 'factor' | 'source'>;
-type Discrepancy = Omit<typeof ingredientConversionDiscrepancies.$inferSelect, 'id' | 'observedAt'>;
+type FactorRecord = Pick<
+  typeof factors.$inferSelect,
+  'id' | 'factor' | 'source'
+>;
+type Discrepancy = Omit<
+  typeof ingredientConversionDiscrepancies.$inferSelect,
+  'id' | 'observedAt'
+>;
 
-function readActiveFactor(tx: DatabaseTransaction, key: IngredientConversionKey) {
-  return tx.select(factorFields).from(factors).where(and(
-    eq(factors.countryCode, key.countryCode),
-    eq(factors.canonicalIngredient, key.canonicalIngredient),
-    eq(factors.preparation, key.preparation),
-    eq(factors.fromUnit, key.fromUnit),
-    eq(factors.toUnit, key.toUnit),
-    eq(factors.measurementConvention, key.measurementConvention),
-    active,
-  )).for('no key update');
+function readActiveFactor(
+  tx: DatabaseTransaction,
+  key: IngredientConversionKey,
+) {
+  return tx
+    .select(factorFields)
+    .from(factors)
+    .where(
+      and(
+        eq(factors.countryCode, key.countryCode),
+        eq(factors.canonicalIngredient, key.canonicalIngredient),
+        eq(factors.preparation, key.preparation),
+        eq(factors.fromUnit, key.fromUnit),
+        eq(factors.toUnit, key.toUnit),
+        eq(factors.measurementConvention, key.measurementConvention),
+        active,
+      ),
+    )
+    .for('no key update');
 }
 
 async function compareEstimate(
@@ -45,9 +70,10 @@ async function compareEstimate(
   const differencePct = calculateDiscrepancyPct(cachedFactor, freshFactor);
   if (differencePct === null) return null;
   const tolerancePct = env.RECIPE_CONVERSION_DISCREPANCY_PCT;
-  const storageErrorPct = (100 + tolerancePct) * 0.5e-12 / cachedFactor;
+  const storageErrorPct = ((100 + tolerancePct) * 0.5e-12) / cachedFactor;
   if (differencePct - tolerancePct <= storageErrorPct) {
-    await tx.update(factors)
+    await tx
+      .update(factors)
       .set({ confirmationCount: sql`${factors.confirmationCount} + 1` })
       .where(eq(factors.id, saved.id));
     return null;
@@ -62,7 +88,8 @@ async function compareEstimate(
     tolerancePct: tolerancePct.toFixed(4),
     freshModelVersion,
   };
-  await tx.update(factors)
+  await tx
+    .update(factors)
     .set({ discrepancyCount: sql`${factors.discrepancyCount} + 1` })
     .where(eq(factors.id, saved.id));
   await tx.insert(ingredientConversionDiscrepancies).values(discrepancy);
@@ -82,7 +109,8 @@ export async function resolveCachedConversion(
     const factor = fresh.estimate.factor.toFixed(12);
     const amount = applyConversionFactor(sourceBaseAmount, Number(factor));
     if (amount === null) return { outcome: 'miss' as const, conversion: null };
-    const [inserted] = await tx.insert(factors)
+    const [inserted] = await tx
+      .insert(factors)
       .values({ ...key, factor, source: 'gemini', modelVersion })
       .onConflictDoNothing({ target: keyColumns, where: active })
       .returning(factorFields);
@@ -106,12 +134,15 @@ export async function resolveCachedConversion(
     ? await compareEstimate(tx, key, saved, fresh.estimate.factor, modelVersion)
     : null;
   const amount = applyConversionFactor(sourceBaseAmount, Number(saved.factor));
-  const conversion = amount === null ? null : {
-    baseUnitAmount: amount,
-    conversionFactorId: saved.id,
-    appliedConversionFactor: saved.factor,
-    conversionSource: saved.source,
-    conversionMode: 'cache_hit' as const,
-  };
+  const conversion =
+    amount === null
+      ? null
+      : {
+          baseUnitAmount: amount,
+          conversionFactorId: saved.id,
+          appliedConversionFactor: saved.factor,
+          conversionSource: saved.source,
+          conversionMode: 'cache_hit' as const,
+        };
   return { outcome: 'hit' as const, conversion, discrepancy };
 }

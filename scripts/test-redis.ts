@@ -1,18 +1,26 @@
-import { enqueueMediaJob, getMediaQueue, QUEUE_NAME } from '../src/lib/queue.js';
 import { randomUUID } from 'node:crypto';
-
-/** Verifies the Redis/BullMQ link on its own, without touching R2 or Gemini. */
+import {
+  enqueueMediaJob,
+  getMediaQueue,
+  QUEUE_NAME,
+} from '../src/lib/queue.js';
 
 async function main() {
   const shopId = '00000000-0000-0000-0000-00000000ff02';
-  console.log('--- Redis/BullMQ ---');
+  process.stdout.write('--- Redis/BullMQ ---\n');
 
   const queue = getMediaQueue();
-  const counts = await queue.getJobCounts('wait', 'active', 'completed', 'failed');
-  console.log(`queue "${QUEUE_NAME}" existing counts: ${JSON.stringify(counts)}`);
+  const counts = await queue.getJobCounts(
+    'wait',
+    'active',
+    'completed',
+    'failed',
+  );
+  process.stdout.write(
+    `queue "${QUEUE_NAME}" existing counts: ${JSON.stringify(counts)}\n`,
+  );
 
   const queued = await enqueueMediaJob({
-    // An unassociated group is safely ignored by a running worker.
     uploadId: randomUUID(),
     shopId,
     uploadedBy: null,
@@ -22,25 +30,37 @@ async function main() {
     originalFilename: 'redis-only-check.png',
   });
 
-  if (!queued.queued) throw new Error(`enqueue failed: ${queued.reason ?? 'unknown reason'}`);
-  console.log(`ok   enqueued job ${queued.jobId}`);
+  if (!queued.queued)
+    throw new Error(`enqueue failed: ${queued.reason ?? 'unknown reason'}`);
+  if (queued.jobId === null)
+    throw new Error('The queue did not return a job ID');
+  process.stdout.write(`ok   enqueued job ${queued.jobId}\n`);
 
-  const job = await queue.getJob(queued.jobId!);
+  const job = await queue.getJob(queued.jobId);
   if (!job) throw new Error(`job ${queued.jobId} not retrievable from Redis`);
   const state = await job.getState();
-  console.log(`ok   fetched from Redis: name="${job.name}" state="${state}"`);
-  console.log(`     payload: ${JSON.stringify(job.data)}`);
+  process.stdout.write(
+    `ok   fetched from Redis: name="${job.name}" state="${state}"\n`,
+  );
+  process.stdout.write(`     payload: ${JSON.stringify(job.data)}\n`);
 
-  const after = await queue.getJobCounts('wait', 'active', 'completed', 'failed');
-  console.log(`     counts after enqueue: ${JSON.stringify(after)}`);
+  const after = await queue.getJobCounts(
+    'wait',
+    'active',
+    'completed',
+    'failed',
+  );
+  process.stdout.write(`     counts after enqueue: ${JSON.stringify(after)}\n`);
 
   await job.remove();
-  console.log('ok   job removed');
+  process.stdout.write('ok   job removed\n');
 }
 
 main()
   .then(() => process.exit(0))
-  .catch((error) => {
-    console.error(`\nREDIS CHECK FAILED: ${error instanceof Error ? error.message : String(error)}`);
+  .catch((error: unknown) => {
+    console.error(
+      `\nREDIS CHECK FAILED: ${error instanceof Error ? error.message : String(error)}`,
+    );
     process.exit(1);
   });

@@ -8,16 +8,16 @@ Live checkout is not enabled. `PADDLE_CHECKOUT_ENVIRONMENT` is unset in this wor
 
 These happened against Paddle sandbox in earlier slices. This readiness pass did not create another sandbox purchase.
 
-| Check | Evidence |
-|---|---|
-| Catalog | Product `pro_01m8mg4xarfmb8mb0gjeztappr`. Solo `pri_01m8mg4xer766rrq7cpxaw9q59` at $26.99. Team `pri_01m8mg4xjhdwjtj9ktdj02zqkw` at $84.99. Both prices use location-based tax. |
-| Checkout | Solo invoice `157000-10003` completed after one sandbox transaction. The shop stayed Free until reconciliation, then became Solo. |
-| Portal | Sandbox invoice `157000-10004` opened for the owning shop. A second shop kept a separate customer and invoice history. The test payment method was replaced in the portal. |
+| Check             | Evidence                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Catalog           | Product `pro_01m8mg4xarfmb8mb0gjeztappr`. Solo `pri_01m8mg4xer766rrq7cpxaw9q59` at $26.99. Team `pri_01m8mg4xjhdwjtj9ktdj02zqkw` at $84.99. Both prices use location-based tax.                  |
+| Checkout          | Solo invoice `157000-10003` completed after one sandbox transaction. The shop stayed Free until reconciliation, then became Solo.                                                                |
+| Portal            | Sandbox invoice `157000-10004` opened for the owning shop. A second shop kept a separate customer and invoice history. The test payment method was replaced in the portal.                       |
 | Downgrade renewal | Team purchase `txn_01m8mk12kyxhty46r3pn8ac88r` on `sub_01m8mk3er3ffg0tjbdzr4gn1n9`, then completed Solo renewal invoice `157000-10002`, transaction `txn_01m8mn1cb656vq26ss2cbdjvz1`, at $26.99. |
-| Upgrade | Approved sandbox invoice `157000-10009` moved the shop to Team and kept the current receipt count. A declined payment stayed on Solo. |
-| Cancellation | A sandbox cancellation event kept Solo through the paid period and moved the shop to Free at the cutoff. |
-| Refunds | Disposable PostgreSQL applied approved full refunds and chargebacks to the matching transaction only. No separate sandbox refund invoice was created in that slice. |
-| Public prices | Landing and Plan & usage show Free $0, Solo $26.99, and Team $84.99, with the location tax wording and a link to the Paddle refund policy. |
+| Upgrade           | Approved sandbox invoice `157000-10009` moved the shop to Team and kept the current receipt count. A declined payment stayed on Solo.                                                            |
+| Cancellation      | A sandbox cancellation event kept Solo through the paid period and moved the shop to Free at the cutoff.                                                                                         |
+| Refunds           | Disposable PostgreSQL applied approved full refunds and chargebacks to the matching transaction only. No separate sandbox refund invoice was created in that slice.                              |
+| Public prices     | Landing and Plan & usage show Free $0, Solo $26.99, and Team $84.99, with the location tax wording and a link to the Paddle refund policy.                                                       |
 
 The sandbox default payment link is still `https://localhost:4492/checkout`. Paddle rejected clearing it. Replace it with the hosted sandbox URL before shared sandbox testing, and with an approved domain before any live checkout.
 
@@ -33,12 +33,12 @@ Quota enforcement is active from the first request and uses the shop's effective
 
 Watch the worker logs for these events. They include shop, checkout, or event identifiers and do not include API keys or webhook secrets.
 
-| Event | Meaning | Action |
-|---|---|---|
-| `billing_checkout_stuck` | An open checkout has had a create attempt for at least 15 minutes. | Read that shop's checkout intent and reconcile it before retrying a purchase. |
-| `billing_event_failed` | A signed Paddle event is still unprocessed after at least one attempt. | Read the event id, fix the handler, and let the retry lease run. |
-| `billing_reservation_abandoned` | A recipe or receipt hold is past its lease. | Confirm the upload is not still queued, then let the sweep release it. |
-| `Paddle billing read will retry` | A provider read failed. | Leave the local entitlement unchanged until a later read succeeds. |
+| Event                            | Meaning                                                                | Action                                                                        |
+| -------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `billing_checkout_stuck`         | An open checkout has had a create attempt for at least 15 minutes.     | Read that shop's checkout intent and reconcile it before retrying a purchase. |
+| `billing_event_failed`           | A signed Paddle event is still unprocessed after at least one attempt. | Read the event id, fix the handler, and let the retry lease run.              |
+| `billing_reservation_abandoned`  | A recipe or receipt hold is past its lease.                            | Confirm the upload is not still queued, then let the sweep release it.        |
+| `Paddle billing read will retry` | A provider read failed.                                                | Leave the local entitlement unchanged until a later read succeeds.            |
 
 After the first approved live purchase, confirm one subscription for that shop, the plan matching the paid price, and a `2xx` webhook delivery in Paddle. If a second subscription appears, or the plan does not match the completed transaction, set `BILLING_CHECKOUT_ENABLED=false` and investigate before another purchase.
 

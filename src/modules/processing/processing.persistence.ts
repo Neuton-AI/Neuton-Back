@@ -1,55 +1,54 @@
-import { ReceiptAttemptFailure, type ProcessingDocument } from './contracts.js';
 import { and, eq, inArray } from 'drizzle-orm';
-import { db, type Database } from '../../db/client.js';
-import type { DatabaseTransaction } from '../../db/types.js';
-import { prepareSourcePreviews } from '../../lib/documentPreviews.js';
+import type { Database } from '../../db/client.js';
 import {
+  mediaUploads,
   receiptItems,
   receipts,
-  recipes,
   recipeIngredients,
+  recipes,
   shops,
-  mediaUploads,
 } from '../../db/schema/index.js';
-import { type MediaJobData } from '../../lib/queue.js';
-
-import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
-import { ExtractionTimeoutError, publicFailureMessage } from '../../lib/jobErrors.js';
+import type { ReceiptProgressStage } from '../../db/schema/receipts.js';
+import type { DatabaseTransaction } from '../../db/types.js';
 import { getSafeErrorDiagnostics } from '../../lib/dbErrors.js';
+import { prepareSourcePreviews } from '../../lib/documentPreviews.js';
 import { badRequest } from '../../lib/errors.js';
-import { money, quantity as qty, unitCost } from '../../lib/money.js';
+import type { ReceiptExtraction, RecipeExtraction } from '../../lib/gemini.js';
 import { findOrCreateInventoryItem as findOrCreateInventoryItemOn } from '../../lib/inventory.js';
-
+import {
+  ExtractionTimeoutError,
+  publicFailureMessage,
+} from '../../lib/jobErrors.js';
 import { workerLogger } from '../../lib/logger/index.js';
-
-import type { PreparedRecipePrices } from '../../lib/recipePriceFallback.js';
-import { resolveRecipeLines } from './processing.recipe-lines.js';
+import type { Logger } from '../../lib/logger/types.js';
+import { validateSourceLimits } from '../../lib/mediaUploads.js';
+import { money, quantity as qty, unitCost } from '../../lib/money.js';
+import type { MediaJobData } from '../../lib/queue.js';
+import type { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
 import { resolveRecipeInventoryLinks } from '../../lib/recipeInventory.js';
 import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
-
-import { type ReceiptProgressStage } from '../../db/schema/receipts.js';
-import { setUnitsData } from '../../lib/supermarket/conversion.js';
-import { validateSourceLimits } from '../../lib/mediaUploads.js';
-import { matchesUploadHold, releaseUploadHold, settleUploadUsage } from '../billing/quota.persistence.js';
-
-import type {
-  ReceiptExtraction,
-  RecipeExtraction,
-} from '../../lib/gemini.js';
-import type { Logger } from '../../lib/logger/types.js';
-import type { WorkerDeps } from './processing.service.js';
+import type { PreparedRecipePrices } from '../../lib/recipePriceFallback.js';
+import type { setUnitsData } from '../../lib/supermarket/conversion.js';
+import {
+  matchesUploadHold,
+  releaseUploadHold,
+  settleUploadUsage,
+} from '../billing/quota.persistence.js';
+import { type ProcessingDocument, ReceiptAttemptFailure } from './contracts.js';
+import { resolveRecipeLines } from './processing.recipe-lines.js';
+import type { WorkerCommitDeps, WorkerDeps } from './processing.service.js';
 export function committedLog(
-  deps: WorkerDeps,
+  deps: Pick<WorkerDeps, 'afterCommit'>,
   log: Logger,
   meta: Record<string, unknown> | string,
   message?: string,
 ) {
-  const effect = async () => {
+  const effect = () => {
     if (typeof meta === 'string') log.info(meta);
     else log.info({ event: 'document_processing_committed', ...meta }, message);
   };
   if (deps.afterCommit) deps.afterCommit(effect);
-  else void effect();
+  else effect();
 }
 export async function updateReceiptProgress(
   deps: WorkerDeps,
@@ -67,7 +66,11 @@ export async function updateReceiptProgress(
       updatedAt: new Date(),
     })
     .where(
-      and(eq(receipts.shopId, shopId), eq(receipts.id, receiptId), eq(receipts.processingStartedAt, startedAt)),
+      and(
+        eq(receipts.shopId, shopId),
+        eq(receipts.id, receiptId),
+        eq(receipts.processingStartedAt, startedAt),
+      ),
     );
 }
 
@@ -88,10 +91,7 @@ export async function startReceipt(
       updatedAt: new Date(),
     })
     .where(
-      and(
-        eq(receipts.shopId, data.shopId),
-        eq(receipts.id, data.documentId),
-      ),
+      and(eq(receipts.shopId, data.shopId), eq(receipts.id, data.documentId)),
     );
 }
 export async function saveReceipt(
@@ -108,7 +108,8 @@ export async function saveReceipt(
   for (const { item } of itemsWithUnitsAmounts) {
     checkDeadline(deadline);
 
-    let { quantity, unitPrice, totalPrice } = item;
+    const { quantity } = item;
+    let { unitPrice, totalPrice } = item;
     if (totalPrice === null && quantity !== null && unitPrice !== null) {
       totalPrice = quantity * unitPrice;
     } else if (
@@ -136,8 +137,7 @@ export async function saveReceipt(
       baseUnitAmount:
         item.baseUnitAmount === null ? null : qty(item.baseUnitAmount),
       rawSku: item.rawSku,
-      confidence:
-        item.confidence === null ? null : item.confidence.toFixed(3),
+      confidence: item.confidence === null ? null : item.confidence.toFixed(3),
     });
   }
 
@@ -166,17 +166,14 @@ export async function saveReceipt(
     .where(eq(receipts.id, receiptId));
 }
 export async function claimRecipe(
-  deps: WorkerDeps,
+  deps: Pick<WorkerCommitDeps, 'db'>,
   data: ProcessingDocument,
 ) {
   const claimRows = await deps.db
     .select({ id: recipes.id, status: recipes.status })
     .from(recipes)
     .where(
-      and(
-        eq(recipes.shopId, data.shopId),
-        eq(recipes.id, data.documentId),
-      ),
+      and(eq(recipes.shopId, data.shopId), eq(recipes.id, data.documentId)),
     )
     .limit(1);
   const existingRecipe = claimRows[0];
@@ -192,11 +189,13 @@ export async function claimRecipe(
   await deps.db
     .update(recipes)
     .set({ status: 'processing', errorMessage: null, updatedAt: new Date() })
-    .where(and(
-      eq(recipes.id, data.documentId),
-      eq(recipes.shopId, data.shopId),
-      inArray(recipes.status, ['pending', 'processing', 'failed']),
-    ));
+    .where(
+      and(
+        eq(recipes.id, data.documentId),
+        eq(recipes.shopId, data.shopId),
+        inArray(recipes.status, ['pending', 'processing', 'failed']),
+      ),
+    );
 
   return existingRecipe;
 }
@@ -222,7 +221,7 @@ export function recipeLinks(
   return resolveRecipeInventoryLinks(deps.db, shopId, ingredients);
 }
 export async function saveRecipe(
-  deps: WorkerDeps,
+  deps: WorkerCommitDeps,
   data: ProcessingDocument,
   recipe: RecipeExtraction,
   linkedIngredientIds: (string | null)[],
@@ -270,21 +269,31 @@ export async function saveRecipe(
       .where(eq(recipeIngredients.recipeId, data.documentId));
 
     const { bill, events } = await resolveRecipeLines(
-      tx, data, recipe, linkedIngredientIds, fallbackPrices, shop.countryCode,
+      tx,
+      data,
+      recipe,
+      linkedIngredientIds,
+      fallbackPrices,
+      shop.countryCode,
     );
     if (bill.length) await tx.insert(recipeIngredients).values(bill);
     return events;
   });
 
   for (const event of conversionEvents) {
-    committedLog(deps, workerLogger, { event: 'recipe_conversion', ...event }, 'recipe ingredient conversion');
+    committedLog(
+      deps,
+      workerLogger,
+      { event: 'recipe_conversion', ...event },
+      'recipe ingredient conversion',
+    );
   }
   committedLog(
     deps,
     jobLogger,
     {
       recipeId: data.documentId,
-      hourlyLaborCost: shop?.hourlyLaborCost,
+      hourlyLaborCost: shop.hourlyLaborCost,
     },
     'recipe extracted and set to unverified',
   );
@@ -300,16 +309,35 @@ export async function recordTerminalFailure(
   const attempt = error instanceof ReceiptAttemptFailure ? error : undefined;
   const reason = attempt ? attempt.cause : error;
   const message = publicFailureMessage(reason);
-  const isTimeout = reason instanceof ExtractionTimeoutError ||
+  const isTimeout =
+    reason instanceof ExtractionTimeoutError ||
     (reason instanceof Error && reason.message.includes('deadline exceeded'));
   try {
     await deps.db.transaction(async (tx) => {
       const group = await lockGroupedUpload(tx, data);
-      if (!group?.upload.queuedAt || !(await matchesUploadHold(tx, group.upload, token, expiredBefore))) return;
-      if (attempt && group.receipt?.processingStartedAt?.getTime() !== attempt.startedAt.getTime()) return;
-      await writeTerminalFailure(tx, data, group.documentId, message, isTimeout);
+      if (
+        !group?.upload.queuedAt ||
+        !(await matchesUploadHold(tx, group.upload, token, expiredBefore))
+      )
+        return;
+      if (
+        attempt &&
+        group.receipt?.processingStartedAt?.getTime() !==
+          attempt.startedAt.getTime()
+      )
+        return;
+      await writeTerminalFailure(
+        tx,
+        data,
+        group.documentId,
+        message,
+        isTimeout,
+      );
       await releaseUploadHold(tx, group.upload, token);
-      await tx.update(mediaUploads).set({ queuedAt: null }).where(eq(mediaUploads.id, group.upload.id));
+      await tx
+        .update(mediaUploads)
+        .set({ queuedAt: null })
+        .where(eq(mediaUploads.id, group.upload.id));
     });
   } catch (updateError) {
     workerLogger
@@ -327,7 +355,11 @@ export async function recordTerminalFailure(
 }
 
 async function writeTerminalFailure(
-  database: Pick<Database, 'update'>, data: MediaJobData, documentId: string, message: string, isTimeout: boolean,
+  database: Pick<Database, 'update'>,
+  data: MediaJobData,
+  documentId: string,
+  message: string,
+  isTimeout: boolean,
 ) {
   if (data.kind === 'receipt') {
     await database
@@ -346,7 +378,7 @@ async function writeTerminalFailure(
           inArray(receipts.status, ['pending', 'processing', 'failed']),
         ),
       );
-  } else if (data.kind === 'recipe') {
+  } else {
     await database
       .update(recipes)
       .set({
@@ -389,20 +421,32 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
       ),
     )
     .limit(1);
-  if (!association || association.processedAt || association.kind !== data.kind) return;
+  if (!association || association.processedAt || association.kind !== data.kind)
+    return;
   const isReceipt = data.kind === 'receipt';
   const documentId = isReceipt ? association.receiptId : association.recipeId;
   if (!documentId) throw badRequest('Upload has no associated document');
-  let receipt;
+  let receipt:
+    | Pick<typeof receipts.$inferSelect, 'status' | 'processingStartedAt'>
+    | undefined;
   if (isReceipt) {
-    [receipt] = await tx.select({ status: receipts.status, processingStartedAt: receipts.processingStartedAt })
-      .from(receipts).where(and(eq(receipts.id, documentId), eq(receipts.shopId, data.shopId)))
-      .limit(1).for('update');
+    [receipt] = await tx
+      .select({
+        status: receipts.status,
+        processingStartedAt: receipts.processingStartedAt,
+      })
+      .from(receipts)
+      .where(and(eq(receipts.id, documentId), eq(receipts.shopId, data.shopId)))
+      .limit(1)
+      .for('update');
     if (!receipt) return;
   } else {
-    const [recipe] = await tx.select({ id: recipes.id }).from(recipes)
+    const [recipe] = await tx
+      .select({ id: recipes.id })
+      .from(recipes)
       .where(and(eq(recipes.id, documentId), eq(recipes.shopId, data.shopId)))
-      .limit(1).for('update');
+      .limit(1)
+      .for('update');
     if (!recipe) return;
   }
   const [upload] = await tx
@@ -426,8 +470,13 @@ async function lockGroupedUpload(tx: DatabaseTransaction, data: MediaJobData) {
 
 async function lockQueuedGroup(tx: DatabaseTransaction, data: MediaJobData) {
   const group = await lockGroupedUpload(tx, data);
-  if (!group || !(await matchesUploadHold(tx, group.upload, data.quotaLeaseToken))) return;
-  if (!group.upload.queuedAt) throw badRequest('Document has not completed uploading');
+  if (
+    !group ||
+    !(await matchesUploadHold(tx, group.upload, data.quotaLeaseToken))
+  )
+    return;
+  if (!group.upload.queuedAt)
+    throw badRequest('Document has not completed uploading');
   validateSourceLimits(group.upload.sources);
   return group;
 }
@@ -436,17 +485,34 @@ export async function claimRecipeGroup(deps: WorkerDeps, data: MediaJobData) {
   return deps.db.transaction(async (tx) => {
     const group = await lockQueuedGroup(tx, data);
     if (!group) return;
-    const current = { ...data, documentId: group.documentId, sources: group.upload.sources };
-    const recipe = await claimRecipe({ ...deps, db: tx as unknown as Database }, current);
+    const current = {
+      ...data,
+      documentId: group.documentId,
+      sources: group.upload.sources,
+    };
+    const recipe = await claimRecipe({ db: tx }, current);
     return { current, recipe };
   });
 }
 
-export async function claimReceiptGroup(deps: WorkerDeps, data: MediaJobData, timeoutMs: number) {
+export async function claimReceiptGroup(
+  deps: WorkerDeps,
+  data: MediaJobData,
+  timeoutMs: number,
+) {
   return deps.db.transaction(async (tx) => {
     const group = await lockQueuedGroup(tx, data);
-    if (!group?.receipt || group.receipt.status === 'verified' || group.receipt.status === 'unverified') return;
-    const current = { ...data, documentId: group.documentId, sources: group.upload.sources };
+    if (
+      !group?.receipt ||
+      group.receipt.status === 'verified' ||
+      group.receipt.status === 'unverified'
+    )
+      return;
+    const current = {
+      ...data,
+      documentId: group.documentId,
+      sources: group.upload.sources,
+    };
     const previousStart = group.receipt.processingStartedAt?.getTime() ?? 0;
     const startedAt = new Date(Math.max(Date.now(), previousStart + 1));
     const deadline = new Date(startedAt.getTime() + timeoutMs);
@@ -455,7 +521,10 @@ export async function claimReceiptGroup(deps: WorkerDeps, data: MediaJobData, ti
   });
 }
 
-export function captureGroupSources(deps: WorkerDeps, current: ProcessingDocument) {
+export function captureGroupSources(
+  deps: WorkerDeps,
+  current: ProcessingDocument,
+) {
   const sourceBytes = new Map<string, Uint8Array>();
   const createPreview = deps.createSourcePreview;
   return {
@@ -466,16 +535,26 @@ export function captureGroupSources(deps: WorkerDeps, current: ProcessingDocumen
     },
     previews: () => {
       if (!createPreview) return current.sources;
-      return prepareSourcePreviews(current.sources, async (source) => {
-        const bytes = sourceBytes.get(source.storagePath);
-        if (!bytes) throw new Error('Source bytes unavailable');
-        return createPreview(source, bytes);
-      }, (source) => {
-        workerLogger.warn({
-          event: 'document_preview_failed', shopId: current.shopId, uploadId: current.uploadId,
-          sourceId: source.sourceId, contentType: source.contentType,
-        }, 'preview unavailable; original retained');
-      });
+      return prepareSourcePreviews(
+        current.sources,
+        async (source) => {
+          const bytes = sourceBytes.get(source.storagePath);
+          if (!bytes) throw new Error('Source bytes unavailable');
+          return createPreview(source, bytes);
+        },
+        (source) => {
+          workerLogger.warn(
+            {
+              event: 'document_preview_failed',
+              shopId: current.shopId,
+              uploadId: current.uploadId,
+              sourceId: source.sourceId,
+              contentType: source.contentType,
+            },
+            'preview unavailable; original retained',
+          );
+        },
+      );
     },
   };
 }
@@ -483,21 +562,35 @@ export function captureGroupSources(deps: WorkerDeps, current: ProcessingDocumen
 export async function processGroup(
   deps: WorkerDeps,
   data: MediaJobData,
-  operation: (deps: WorkerDeps, data: ProcessingDocument) => Promise<void>,
-  prepared: { current: ProcessingDocument; sources: ProcessingDocument['sources']; receiptStartedAt?: Date },
+  operation: (
+    deps: WorkerCommitDeps,
+    data: ProcessingDocument,
+  ) => Promise<void>,
+  prepared: {
+    current: ProcessingDocument;
+    sources: ProcessingDocument['sources'];
+    receiptStartedAt?: Date;
+  },
 ) {
   await deps.db.transaction(async (tx) => {
     const group = await lockQueuedGroup(tx, data);
     if (!group) return;
     const { upload, documentId } = group;
-    if (prepared.receiptStartedAt && (group.receipt?.status !== 'processing' ||
-        group.receipt.processingStartedAt?.getTime() !== prepared.receiptStartedAt.getTime())) {
+    if (
+      prepared.receiptStartedAt &&
+      (group.receipt?.status !== 'processing' ||
+        group.receipt.processingStartedAt?.getTime() !==
+          prepared.receiptStartedAt.getTime())
+    ) {
       return;
     }
     const current = { ...data, documentId, sources: upload.sources };
-    const transactionDeps = { ...deps, db: tx as unknown as Database };
-    if (prepared.current.documentId !== documentId ||
-        JSON.stringify(prepared.current.sources) !== JSON.stringify(upload.sources)) {
+    const transactionDeps = { ...deps, db: tx };
+    if (
+      prepared.current.documentId !== documentId ||
+      JSON.stringify(prepared.current.sources) !==
+        JSON.stringify(upload.sources)
+    ) {
       throw new Error('Document sources changed during processing');
     }
     await operation(transactionDeps, current);

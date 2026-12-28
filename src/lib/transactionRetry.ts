@@ -1,8 +1,10 @@
 import { getDatabaseErrorCode } from './dbErrors.js';
 
-export async function retryTransaction<T>(operation: () => Promise<T>): Promise<T> {
+export async function retryTransaction<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
   let attempts = 0;
-  while (true) {
+  for (;;) {
     try {
       return await operation();
     } catch (error) {

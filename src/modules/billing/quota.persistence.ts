@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, isNotNull, lte, sql } from 'drizzle-orm';
+import type { Database } from '../../db/client.js';
 import { documentUsage, receiptUsagePeriods } from '../../db/schema/billing.js';
 import type { mediaUploads } from '../../db/schema/uploads.js';
-import type { Database } from '../../db/client.js';
 import type { DatabaseTransaction } from '../../db/types.js';
 import { env } from '../../env.js';
 import { AppError } from '../../lib/errors.js';
@@ -19,92 +19,184 @@ function leaseEnd(now: Date) {
 }
 
 function uploadUsageScope(shopId: string, kind: UsageKind, uploadId: string) {
-  return and(eq(documentUsage.shopId, shopId), eq(documentUsage.kind, kind), eq(documentUsage.documentId, uploadId));
+  return and(
+    eq(documentUsage.shopId, shopId),
+    eq(documentUsage.kind, kind),
+    eq(documentUsage.documentId, uploadId),
+  );
 }
 
-export async function lockShopQuota(transaction: DatabaseTransaction, shopId: string) {
-  await transaction.execute(sql`SELECT id FROM shops WHERE id = ${shopId} FOR NO KEY UPDATE`);
+export async function lockShopQuota(
+  transaction: DatabaseTransaction,
+  shopId: string,
+) {
+  await transaction.execute(
+    sql`SELECT id FROM shops WHERE id = ${shopId} FOR NO KEY UPDATE`,
+  );
 }
 
-export async function assertRecipeCapacity(transaction: DatabaseTransaction, shopId: string) {
+export async function assertRecipeCapacity(
+  transaction: DatabaseTransaction,
+  shopId: string,
+) {
   await lockShopQuota(transaction, shopId);
-  assertCapacity(await readShopUsage(transaction, shopId, new Date()), 'recipes');
+  assertCapacity(
+    await readShopUsage(transaction, shopId, new Date()),
+    'recipes',
+  );
 }
 
 function assertCapacity(usage: Usage, resource: Resource) {
   const { used, reserved, limit } = usage[resource];
   if (used + reserved >= limit) {
-    const details = resource === 'receipts' ? { resource, limit, resetsAt: usage.receipts.resetsAt } : { resource, limit };
-    const message = resource === 'receipts' ? 'Monthly receipt limit reached' : 'Recipe limit reached';
+    const details =
+      resource === 'receipts'
+        ? { resource, limit, resetsAt: usage.receipts.resetsAt }
+        : { resource, limit };
+    const message =
+      resource === 'receipts'
+        ? 'Monthly receipt limit reached'
+        : 'Recipe limit reached';
     throw new AppError(409, 'QUOTA_EXCEEDED', message, details);
   }
 }
 
 export async function reserveUploadCapacity(
-  transaction: DatabaseTransaction, shopId: string, kind: UsageKind, documentId: string, replace = false,
+  transaction: DatabaseTransaction,
+  shopId: string,
+  kind: UsageKind,
+  documentId: string,
+  replace = false,
 ) {
   await lockShopQuota(transaction, shopId);
   const now = new Date();
-  assertCapacity(await readShopUsage(transaction, shopId, now), kind === 'receipt' ? 'receipts' : 'recipes');
+  assertCapacity(
+    await readShopUsage(transaction, shopId, now),
+    kind === 'receipt' ? 'receipts' : 'recipes',
+  );
   let periodStart: Date | null = null;
   if (kind === 'receipt') {
     const period = await receiptPeriod(transaction, shopId, now);
     periodStart = new Date(period.startsAt);
-    await transaction.insert(receiptUsagePeriods).values({
-      shopId, startsAt: periodStart, endsAt: new Date(period.endsAt), timezone: period.timezone,
-    }).onConflictDoNothing();
+    await transaction
+      .insert(receiptUsagePeriods)
+      .values({
+        shopId,
+        startsAt: periodStart,
+        endsAt: new Date(period.endsAt),
+        timezone: period.timezone,
+      })
+      .onConflictDoNothing();
   }
-  const hold = { periodStart, leaseUntil: leaseEnd(now), leaseToken: randomUUID(), releasedAt: null };
+  const hold = {
+    periodStart,
+    leaseUntil: leaseEnd(now),
+    leaseToken: randomUUID(),
+    releasedAt: null,
+  };
   if (replace) {
-    await transaction.update(documentUsage).set(hold).where(uploadUsageScope(shopId, kind, documentId));
+    await transaction
+      .update(documentUsage)
+      .set(hold)
+      .where(uploadUsageScope(shopId, kind, documentId));
   } else {
-    await transaction.insert(documentUsage).values({ shopId, kind, documentId, ...hold });
+    await transaction
+      .insert(documentUsage)
+      .values({ shopId, kind, documentId, ...hold });
   }
   return hold.leaseToken;
 }
 
 export async function settleUploadUsage(
-  transaction: DatabaseTransaction, upload: Upload, token: string, now: Date,
+  transaction: DatabaseTransaction,
+  upload: Upload,
+  token: string,
+  now: Date,
 ) {
-  const [settled] = await transaction.update(documentUsage).set({ committedAt: now, leaseUntil: null })
-    .where(and(uploadUsageScope(upload.shopId, upload.kind, upload.id), eq(documentUsage.leaseToken, token),
-      isNotNull(documentUsage.leaseUntil))).returning({ id: documentUsage.documentId });
+  const [settled] = await transaction
+    .update(documentUsage)
+    .set({ committedAt: now, leaseUntil: null })
+    .where(
+      and(
+        uploadUsageScope(upload.shopId, upload.kind, upload.id),
+        eq(documentUsage.leaseToken, token),
+        isNotNull(documentUsage.leaseUntil),
+      ),
+    )
+    .returning({ id: documentUsage.documentId });
   if (!settled) throw new Error('Upload reservation could not be settled');
 }
 
-async function readUploadHold(transaction: DatabaseTransaction, upload: Upload) {
-  const [hold] = await transaction.select().from(documentUsage)
-    .where(uploadUsageScope(upload.shopId, upload.kind, upload.id)).limit(1);
+async function readUploadHold(
+  transaction: DatabaseTransaction,
+  upload: Upload,
+) {
+  const [hold] = await transaction
+    .select()
+    .from(documentUsage)
+    .where(uploadUsageScope(upload.shopId, upload.kind, upload.id))
+    .limit(1);
   return hold;
 }
 
-export async function refreshUploadHold(transaction: DatabaseTransaction, upload: Upload) {
+export async function refreshUploadHold(
+  transaction: DatabaseTransaction,
+  upload: Upload,
+) {
   const hold = await readUploadHold(transaction, upload);
   if (!hold) throw new Error('Upload reservation is missing');
   if (upload.processedAt || hold.committedAt) return hold.leaseToken;
 
   const now = new Date();
   if (hold.leaseUntil && (hold.leaseUntil > now || upload.queuedAt)) {
-    await transaction.update(documentUsage).set({ leaseUntil: leaseEnd(now) })
+    await transaction
+      .update(documentUsage)
+      .set({ leaseUntil: leaseEnd(now) })
       .where(uploadUsageScope(upload.shopId, upload.kind, upload.id));
     return hold.leaseToken;
   }
 
-  if (hold.leaseUntil) await releaseUploadHold(transaction, upload, hold.leaseToken, now);
-  return reserveUploadCapacity(transaction, upload.shopId, upload.kind, upload.id, true);
+  if (hold.leaseUntil)
+    await releaseUploadHold(transaction, upload, hold.leaseToken, now);
+  return reserveUploadCapacity(
+    transaction,
+    upload.shopId,
+    upload.kind,
+    upload.id,
+    true,
+  );
 }
 
-export async function matchesUploadHold(transaction: DatabaseTransaction, upload: Upload, token: string, expiredBefore?: Date) {
+export async function matchesUploadHold(
+  transaction: DatabaseTransaction,
+  upload: Upload,
+  token: string,
+  expiredBefore?: Date,
+) {
   const hold = await readUploadHold(transaction, upload);
-  return hold?.leaseUntil != null && hold.leaseToken === token &&
-    (!expiredBefore || hold.leaseUntil <= expiredBefore);
+  return (
+    hold?.leaseUntil != null &&
+    hold.leaseToken === token &&
+    (!expiredBefore || hold.leaseUntil <= expiredBefore)
+  );
 }
 
-export async function releaseUploadHold(transaction: DatabaseTransaction, upload: Upload, token: string, now = new Date()) {
-  await transaction.update(documentUsage).set({ releasedAt: now, leaseUntil: null }).where(and(
-    uploadUsageScope(upload.shopId, upload.kind, upload.id),
-    eq(documentUsage.leaseToken, token), isNotNull(documentUsage.leaseUntil),
-  ));
+export async function releaseUploadHold(
+  transaction: DatabaseTransaction,
+  upload: Upload,
+  token: string,
+  now = new Date(),
+) {
+  await transaction
+    .update(documentUsage)
+    .set({ releasedAt: now, leaseUntil: null })
+    .where(
+      and(
+        uploadUsageScope(upload.shopId, upload.kind, upload.id),
+        eq(documentUsage.leaseToken, token),
+        isNotNull(documentUsage.leaseUntil),
+      ),
+    );
 }
 
 export async function releaseAbandonedUploads(database: Database) {
@@ -124,7 +216,10 @@ export async function releaseAbandonedUploads(database: Database) {
 
 export async function findExpiredQueuedUploads(database: Database, now: Date) {
   return database.execute<{
-    uploadId: string; shopId: string; quotaLeaseToken: string; kind: UsageKind;
+    uploadId: string;
+    shopId: string;
+    quotaLeaseToken: string;
+    kind: UsageKind;
   }>(sql`
     SELECT u.id AS "uploadId", u.shop_id AS "shopId", d.lease_token AS "quotaLeaseToken", u.kind
     FROM document_usage d JOIN media_uploads u ON u.id = d.document_id AND u.shop_id = d.shop_id
@@ -134,9 +229,22 @@ export async function findExpiredQueuedUploads(database: Database, now: Date) {
   `);
 }
 
-export async function deferQueuedUploadExpiry(database: Database, shopId: string, uploadId: string, token: string, cutoff: Date) {
-  await database.update(documentUsage).set({ leaseUntil: new Date(cutoff.getTime() + 5 * 60_000) }).where(and(
-    eq(documentUsage.shopId, shopId), eq(documentUsage.documentId, uploadId), eq(documentUsage.leaseToken, token),
-    lte(documentUsage.leaseUntil, cutoff),
-  ));
+export async function deferQueuedUploadExpiry(
+  database: Database,
+  shopId: string,
+  uploadId: string,
+  token: string,
+  cutoff: Date,
+) {
+  await database
+    .update(documentUsage)
+    .set({ leaseUntil: new Date(cutoff.getTime() + 5 * 60_000) })
+    .where(
+      and(
+        eq(documentUsage.shopId, shopId),
+        eq(documentUsage.documentId, uploadId),
+        eq(documentUsage.leaseToken, token),
+        lte(documentUsage.leaseUntil, cutoff),
+      ),
+    );
 }

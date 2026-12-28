@@ -1,15 +1,23 @@
 import { Client } from 'pg';
-import { invitationEventChannel, invitationEventScope, membershipEventChannel, SyncEventSource, type SyncEvents } from './sync-events.js';
+import {
+  invitationEventChannel,
+  invitationEventScope,
+  membershipEventChannel,
+  SyncEventSource,
+  type SyncEvents,
+} from './sync-events.js';
 
 export class PostgresSyncEvents extends SyncEventSource {
   private client?: Client;
   private starting?: Promise<void>;
   private stopped = false;
-  constructor(
-    private readonly url: string,
-    private readonly events: SyncEvents,
-  ) {
+  private readonly url: string;
+  private readonly events: SyncEvents;
+
+  constructor(url: string, events: SyncEvents) {
     super();
+    this.url = url;
+    this.events = events;
   }
   ready() {
     if (this.stopped) return Promise.reject(new Error('Sync listener stopped'));
@@ -31,13 +39,18 @@ export class PostgresSyncEvents extends SyncEventSource {
     client.on('error', lost);
     client.on('end', lost);
     client.on('notification', ({ channel, payload }) => {
-      if (channel === membershipEventChannel && payload && /^[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(payload)) {
+      if (
+        channel === membershipEventChannel &&
+        payload &&
+        /^[0-9a-f-]{36}:[0-9a-f-]{36}$/i.test(payload)
+      ) {
         this.events.changed(payload, 'access-change');
         return;
       }
       if (!payload || !/^[0-9a-f-]{36}$/i.test(payload)) return;
       if (channel === 'neuton_document_changes') this.events.changed(payload);
-      if (channel === invitationEventChannel) this.events.changed(invitationEventScope(payload));
+      if (channel === invitationEventChannel)
+        this.events.changed(invitationEventScope(payload));
     });
     this.starting = (async () => {
       try {

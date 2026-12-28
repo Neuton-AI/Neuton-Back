@@ -1,7 +1,10 @@
-import { convertRecipeToBaseUnits } from './recipeConversion.js';
+import type {
+  IngredientConversionSource,
+  RecipeConversionMode,
+} from '../db/schema/enums.js';
 import type { RecipeIngredient } from './gemini.js';
 import { quantity, toNumber } from './money.js';
-import type { IngredientConversionSource, RecipeConversionMode } from '../db/schema/enums.js';
+import { convertRecipeToBaseUnits } from './recipeConversion.js';
 
 type EditedIngredient = {
   extractedName: string;
@@ -35,24 +38,37 @@ export interface CatalogLinkBaseUnits {
   generalPriceBaseUnits: ReadonlyMap<string, string | null>;
 }
 
-export function convertEditedIngredients<T extends EditedIngredient>(ingredients: readonly T[]) {
+export function convertEditedIngredients<T extends EditedIngredient>(
+  ingredients: readonly T[],
+) {
   const converted = convertRecipeToBaseUnits({
-    name: null, description: null, prepTimeMinutes: null,
-    yieldQuantity: null, yieldUnit: null, allergens: [], steps: [],
-    ingredients: ingredients.map((ingredient): RecipeIngredient => ({
-      extractedName: ingredient.extractedName,
-      rawMaterialName: ingredient.rawMaterialName,
-      quantity: ingredient.quantity,
-      rawSrcUnit: ingredient.rawSrcUnit,
-      baseUnit: null,
-      baseUnitAmount: null,
-    })),
+    name: null,
+    description: null,
+    prepTimeMinutes: null,
+    yieldQuantity: null,
+    yieldUnit: null,
+    allergens: [],
+    steps: [],
+    ingredients: ingredients.map(
+      (ingredient): RecipeIngredient => ({
+        extractedName: ingredient.extractedName,
+        rawMaterialName: ingredient.rawMaterialName,
+        quantity: ingredient.quantity,
+        rawSrcUnit: ingredient.rawSrcUnit,
+        baseUnit: null,
+        baseUnitAmount: null,
+      }),
+    ),
   });
-  return ingredients.map((ingredient, index) => ({
-    ...ingredient,
-    baseUnit: converted.ingredients[index]!.baseUnit,
-    baseUnitAmount: converted.ingredients[index]!.baseUnitAmount,
-  }));
+  return ingredients.map((ingredient, index) => {
+    const conversion = converted.ingredients[index];
+    if (!conversion) throw new Error('Missing converted recipe ingredient');
+    return {
+      ...ingredient,
+      baseUnit: conversion.baseUnit,
+      baseUnitAmount: conversion.baseUnitAmount,
+    };
+  });
 }
 
 function targetProductBaseUnit(
@@ -63,7 +79,9 @@ function targetProductBaseUnit(
     return linkUnits.inventoryBaseUnits.get(ingredient.inventoryItemId) ?? null;
   }
   if (ingredient.generalPriceId) {
-    return linkUnits.generalPriceBaseUnits.get(ingredient.generalPriceId) ?? null;
+    return (
+      linkUnits.generalPriceBaseUnits.get(ingredient.generalPriceId) ?? null
+    );
   }
   return null;
 }
@@ -90,7 +108,10 @@ function hasSameProductLink(
 ): boolean {
   const submittedInventoryId = submitted.inventoryItemId ?? null;
   const submittedPriceId = submitted.generalPriceId ?? null;
-  return saved.inventoryItemId === submittedInventoryId && saved.generalPriceId === submittedPriceId;
+  return (
+    saved.inventoryItemId === submittedInventoryId &&
+    saved.generalPriceId === submittedPriceId
+  );
 }
 
 function findPreservedLineIndex(
@@ -102,10 +123,12 @@ function findPreservedLineIndex(
   if (targetBaseUnit === null) return -1;
   const submittedQuantity = quantity(submitted.quantity);
   let fallbackIndex = -1;
-  for (let index = 0; index < savedIngredients.length; index++) {
+  for (const [index, saved] of savedIngredients.entries()) {
     if (usedIndices.has(index)) continue;
-    const saved = savedIngredients[index]!;
-    if (!matchesUnchangedLine(submitted, submittedQuantity, targetBaseUnit, saved)) continue;
+    if (
+      !matchesUnchangedLine(submitted, submittedQuantity, targetBaseUnit, saved)
+    )
+      continue;
     if (hasSameProductLink(submitted, saved)) return index;
     if (fallbackIndex === -1) fallbackIndex = index;
   }
@@ -131,7 +154,8 @@ export function resolveEditedIngredients<T extends EditableRecipeIngredient>(
 
     if (matchIndex !== -1) {
       usedSavedIndices.add(matchIndex);
-      const saved = savedIngredients[matchIndex]!;
+      const saved = savedIngredients[matchIndex];
+      if (!saved) throw new Error('Missing matched recipe ingredient');
       return {
         ...ingredient,
         baseUnit: saved.baseUnit,

@@ -5,10 +5,18 @@ export interface ProcessingJob {
   id?: string;
   updateProgress(value: number): Promise<unknown>;
 }
-export type ProcessingDocument = MediaJobData & { documentId: string; sources: UploadSource[] };
+export type ProcessingDocument = MediaJobData & {
+  documentId: string;
+  sources: UploadSource[];
+};
 
 export class ReceiptAttemptFailure extends Error {
-  constructor(readonly startedAt: Date, override readonly cause: unknown) {
+  readonly startedAt: Date;
+  override readonly cause: unknown;
+
+  constructor(startedAt: Date, cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.startedAt = startedAt;
+    this.cause = cause;
   }
 }

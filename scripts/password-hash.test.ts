@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hashPassword, verifyPassword } from '../src/modules/identity/password-hash.js';
+import {
+  hashPassword,
+  verifyPassword,
+} from '../src/modules/identity/password-hash.js';
 
 test('password hashes use salted Argon2id and require the exact password', async () => {
   const password = ' my exact password ';

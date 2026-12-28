@@ -17,7 +17,7 @@ function loadEnv(overrides: Record<string, string | undefined>) {
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) {
-      delete childEnv[key];
+      Reflect.deleteProperty(childEnv, key);
     } else {
       childEnv[key] = value;
     }
@@ -38,10 +38,16 @@ function loadEnv(overrides: Record<string, string | undefined>) {
 test('GOOGLE_LINK_REDIRECT_PATH defaults to /settings/security and validates safe relative paths', async () => {
   const { googleLinkRedirectPathSchema } = await import('../src/env.js');
 
-  assert.equal(googleLinkRedirectPathSchema.parse(undefined), '/settings/security');
+  assert.equal(
+    googleLinkRedirectPathSchema.parse(undefined),
+    '/settings/security',
+  );
   assert.equal(googleLinkRedirectPathSchema.parse(''), '/settings/security');
   assert.equal(googleLinkRedirectPathSchema.parse('   '), '/settings/security');
-  assert.equal(googleLinkRedirectPathSchema.parse('/settings/security'), '/settings/security');
+  assert.equal(
+    googleLinkRedirectPathSchema.parse('/settings/security'),
+    '/settings/security',
+  );
   assert.equal(googleLinkRedirectPathSchema.parse('/profile'), '/profile');
   assert.equal(googleLinkRedirectPathSchema.parse('/'), '/');
 
@@ -60,20 +66,32 @@ test('GOOGLE_LINK_REDIRECT_PATH defaults to /settings/security and validates saf
 
   for (const candidate of invalidPaths) {
     const parsed = googleLinkRedirectPathSchema.safeParse(candidate);
-    assert.equal(parsed.success, false, `Expected "${candidate}" to be rejected`);
+    assert.equal(
+      parsed.success,
+      false,
+      `Expected "${candidate}" to be rejected`,
+    );
   }
 });
 
 test('env startup enforces GOOGLE_LINK_REDIRECT_PATH default, custom relative override, and rejects unsafe values', () => {
   const defaultRun = loadEnv({ GOOGLE_LINK_REDIRECT_PATH: undefined });
   assert.equal(defaultRun.status, 0, defaultRun.stderr);
-  assert.deepEqual(JSON.parse(defaultRun.stdout.trim()), { path: '/settings/security' });
+  assert.deepEqual(JSON.parse(defaultRun.stdout.trim()), {
+    path: '/settings/security',
+  });
 
   const customRun = loadEnv({ GOOGLE_LINK_REDIRECT_PATH: '/custom/security' });
   assert.equal(customRun.status, 0, customRun.stderr);
-  assert.deepEqual(JSON.parse(customRun.stdout.trim()), { path: '/custom/security' });
+  assert.deepEqual(JSON.parse(customRun.stdout.trim()), {
+    path: '/custom/security',
+  });
 
-  for (const unsafe of ['//evil.example', 'https://evil.example/settings', 'settings/security']) {
+  for (const unsafe of [
+    '//evil.example',
+    'https://evil.example/settings',
+    'settings/security',
+  ]) {
     const rejected = loadEnv({ GOOGLE_LINK_REDIRECT_PATH: unsafe });
     assert.equal(rejected.status, 1, `Expected "${unsafe}" to fail startup`);
     assert.match(rejected.stderr, /GOOGLE_LINK_REDIRECT_PATH/);
@@ -83,10 +101,18 @@ test('env startup enforces GOOGLE_LINK_REDIRECT_PATH default, custom relative ov
 test('AuthController uses default GOOGLE_LINK_REDIRECT_PATH (/settings/security) for link callback and completion', async () => {
   const { createHttpApplication } = await import('../src/http/application.js');
   const { LoggerImpl } = await import('../src/lib/logger/index.js');
-  const { AuthController } = await import('../src/modules/identity/auth.controller.js');
-  const { AuthService } = await import('../src/modules/identity/auth.service.js');
-  const { SessionService } = await import('../src/modules/identity/session.service.js');
-  const { GoogleFlowService } = await import('../src/modules/identity/google-flow.service.js');
+  const { AuthController } = await import(
+    '../src/modules/identity/auth.controller.js'
+  );
+  const { AuthService } = await import(
+    '../src/modules/identity/auth.service.js'
+  );
+  const { SessionService } = await import(
+    '../src/modules/identity/session.service.js'
+  );
+  const { GoogleFlowService } = await import(
+    '../src/modules/identity/google-flow.service.js'
+  );
   const { csrfProof } = await import('../src/modules/identity/session-http.js');
 
   const fakeSession = {
@@ -101,23 +127,27 @@ test('AuthController uses default GOOGLE_LINK_REDIRECT_PATH (/settings/security)
     absoluteExpiresAt: new Date(Date.now() + 3_600_000),
   };
 
-  let callbackResult: { completionId: string } | { error: string } | 'throw' = { completionId: validCompletionId };
+  let callbackResult: { completionId: string } | { error: string } | 'throw' = {
+    completionId: validCompletionId,
+  };
 
   const googleStub = {
-    async callback(_binding: unknown, _query: unknown) {
+    callback() {
       if (callbackResult === 'throw') {
-        throw new Error('upstream failure');
+        return Promise.reject(new Error('upstream failure'));
       }
-      return callbackResult;
+      return Promise.resolve(callbackResult);
     },
-    async completeLink(_binding: unknown, _completionId: string) {
-      return 'linked' as const;
+    completeLink() {
+      return Promise.resolve('linked');
     },
   };
 
   const sessionStub = {
-    async resolve(secret: string | undefined) {
-      return secret === sessionSecretValue ? fakeSession : null;
+    resolve(secret: string | undefined) {
+      return Promise.resolve(
+        secret === sessionSecretValue ? fakeSession : null,
+      );
     },
   };
 
@@ -129,9 +159,11 @@ test('AuthController uses default GOOGLE_LINK_REDIRECT_PATH (/settings/security)
       { provide: GoogleFlowService, useValue: googleStub },
     ],
   })
-  class TestAuthModule {}
+  class TestAuthModule {
+    readonly marker = true;
+  }
 
-  const logger = new LoggerImpl({ write: () => {} }, {}, 'error');
+  const logger = new LoggerImpl({ write: () => undefined }, {}, 'error');
   const app = await createHttpApplication(TestAuthModule, {
     origins: [origin],
     bodyLimit: 1024,
@@ -173,7 +205,10 @@ test('AuthController uses default GOOGLE_LINK_REDIRECT_PATH (/settings/security)
       .set('Cookie', cookieHeader)
       .query({ state: validState, code: 'good-code' })
       .expect(303)
-      .expect('Location', `/auth/complete#completionId=${validCompletionId}&purpose=link`);
+      .expect(
+        'Location',
+        `/auth/complete#completionId=${validCompletionId}&purpose=link`,
+      );
 
     const completed = await api
       .post('/api/v1/auth/google/complete')

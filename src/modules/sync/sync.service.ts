@@ -1,22 +1,41 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import type { ActorContext } from '../identity/contracts.js';
-import { requireShopPermission } from '../identity/authorization.js';
-import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
-import { documentReadPermissions, syncVersionSchema, type ChangesRequest, type DocumentKind, type ParsedSyncMutation, type SyncMutation } from './contracts.js';
-import { retryTransaction } from '../../lib/transactionRetry.js';
+import { parseRequest } from '../../http/parse-request.js';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
+import { retryTransaction } from '../../lib/transactionRetry.js';
+import { requireShopPermission } from '../identity/authorization.js';
+import type { ActorContext } from '../identity/contracts.js';
+import {
+  type ChangesRequest,
+  type DocumentKind,
+  documentReadPermissions,
+  type ParsedSyncMutation,
+  type SyncMutation,
+  syncVersionSchema,
+} from './contracts.js';
+import { SyncPersistence, type SyncTransaction } from './sync.persistence.js';
 export type CommitEffect = (effect: () => Promise<void>) => void;
-type MutationOperation<T> = (tx: SyncTransaction, afterCommit: CommitEffect, version: number) => Promise<T>;
+type MutationOperation<T> = (
+  tx: SyncTransaction,
+  afterCommit: CommitEffect,
+  version: number,
+) => Promise<T>;
 @Injectable()
 export class SyncService {
-  constructor(
-    @Inject(SyncPersistence) private readonly persistence: SyncPersistence,
-  ) {}
+  private readonly persistence: SyncPersistence;
+
+  constructor(@Inject(SyncPersistence) persistence: SyncPersistence) {
+    this.persistence = persistence;
+  }
   changes(actor: ActorContext, request: ChangesRequest) {
     return this.persistence.changes(actor.shop.id, actor.user.id, request);
   }
-  async snapshot<T extends object>(actor: ActorContext, kind: DocumentKind, id: string, read: () => Promise<T>) {
+  async snapshot<T extends object>(
+    actor: ActorContext,
+    kind: DocumentKind,
+    id: string,
+    read: () => Promise<T>,
+  ) {
     requireShopPermission(actor, documentReadPermissions[kind]);
     for (let attempt = 0; attempt < 3; attempt++) {
       const before = await this.persistence.version(actor.shop.id, kind, id);
@@ -25,22 +44,39 @@ export class SyncService {
       const after = await this.persistence.version(actor.shop.id, kind, id);
       if (before === after) return { ...document, syncVersion: after };
     }
-    throw new AppError(503, 'SYNC_SNAPSHOT_RETRY', 'Document changed during download; retry sync');
+    throw new AppError(
+      503,
+      'SYNC_SNAPSHOT_RETRY',
+      'Document changed during download; retry sync',
+    );
   }
   async mutate<T>(
     actor: ActorContext,
-    input: SyncMutation,
+    input: Omit<SyncMutation, 'action'> & Partial<Pick<SyncMutation, 'action'>>,
     operation: MutationOperation<T>,
   ): Promise<{ status: number; body: unknown }> {
-    if (!input.action) throw forbidden();
-    requireShopPermission(actor, input.action.permission);
-    const { projectResponse } = input;
-    let result;
+    const { action, projectResponse } = input;
+    if (!action) throw forbidden();
+    requireShopPermission(actor, action.permission);
+    let result: Awaited<ReturnType<SyncService['commitMutation']>>;
     try {
-      result = await this.commitMutation(actor, input, operation);
+      result = await this.commitMutation(
+        actor,
+        { ...input, action },
+        operation,
+      );
     } catch (error) {
-      if (projectResponse && error instanceof AppError && error.details !== undefined) {
-        throw new AppError(error.statusCode, error.code, error.message, projectResponse(actor, error.details));
+      if (
+        projectResponse &&
+        error instanceof AppError &&
+        error.details !== undefined
+      ) {
+        throw new AppError(
+          error.statusCode,
+          error.code,
+          error.message,
+          projectResponse(actor, error.details),
+        );
       }
       throw error;
     }
@@ -57,11 +93,18 @@ export class SyncService {
     if (documentId === null && baseVersion !== undefined) {
       throw badRequest('A create mutation has no base version');
     }
-    const id = z.string().uuid().parse(mutationId);
-    const parsedVersion = syncVersionSchema.parse(version);
+    const id = parseRequest(z.guid(), mutationId);
+    const parsedVersion = parseRequest(syncVersionSchema, version);
     const parsed: ParsedSyncMutation = {
-      ...request, id, parsedVersion,
-      ...(documentId === null ? { documentId } : { documentId, baseVersion: syncVersionSchema.parse(baseVersion) }),
+      ...request,
+      id,
+      parsedVersion,
+      ...(documentId === null
+        ? { documentId }
+        : {
+            documentId,
+            baseVersion: parseRequest(syncVersionSchema, baseVersion),
+          }),
     };
     const effects: Array<() => Promise<void>> = [];
     let attempts = 0;
@@ -69,15 +112,32 @@ export class SyncService {
       effects.length = 0;
       attempts++;
       if (attempts > 1) {
-        actor.log.info({ event: 'sync_transaction_retry', kind: input.kind, attempt: attempts }, 'retrying rolled-back sync transaction');
+        actor.log.info(
+          {
+            event: 'sync_transaction_retry',
+            kind: input.kind,
+            attempt: attempts,
+          },
+          'retrying rolled-back sync transaction',
+        );
       }
       return this.persistence.mutate(
         { shopId: actor.shop.id, userId: actor.user.id },
         parsed,
-        (tx) => operation(tx, (effect) => { effects.push(effect); }, parsedVersion),
+        (tx) =>
+          operation(
+            tx,
+            (effect) => {
+              effects.push(effect);
+            },
+            parsedVersion,
+          ),
       );
     };
-    const result = input.transactionIsolation === 'serializable' ? await retryTransaction(run) : await run();
+    const result =
+      input.transactionIsolation === 'serializable'
+        ? await retryTransaction(run)
+        : await run();
     for (const effect of effects) {
       try {
         await effect();

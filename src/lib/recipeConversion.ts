@@ -1,10 +1,22 @@
-import type { RecipeExtraction, RecipeIngredient } from './gemini.js';
-import { convertSrcAmountToBase, getBaseAndCurrentUnit } from './supermarket/conversion.js';
+import type {
+  ExtractedLineItem,
+  RecipeExtraction,
+  RecipeIngredient,
+} from './gemini.js';
+import {
+  convertSrcAmountToBase,
+  getBaseAndCurrentUnit,
+} from './supermarket/conversion.js';
 
 function convertIngredient(ingredient: RecipeIngredient): RecipeIngredient {
   const unresolved = { ...ingredient, baseUnit: null, baseUnitAmount: null };
   const { quantity, rawSrcUnit } = ingredient;
-  if (quantity === null || !Number.isFinite(quantity) || quantity <= 0 || !rawSrcUnit?.trim()) {
+  if (
+    quantity === null ||
+    !Number.isFinite(quantity) ||
+    quantity <= 0 ||
+    !rawSrcUnit?.trim()
+  ) {
     return unresolved;
   }
 
@@ -13,18 +25,32 @@ function convertIngredient(ingredient: RecipeIngredient): RecipeIngredient {
     return unresolved;
   }
   const found = getBaseAndCurrentUnit(unit);
-  const converted = convertSrcAmountToBase({
+  const converted = convertSrcAmountToBase<
+    Pick<
+      ExtractedLineItem,
+      'srcUnit' | 'srcUnitAmount' | 'baseUnit' | 'baseUnitAmount'
+    >
+  >({
     srcUnit: found.current,
     srcUnitAmount: quantity,
     baseUnit: found.base,
-    baseUnitAmount: null as number | null,
+    baseUnitAmount: null,
   });
-  if (converted.baseUnitAmount === null || !Number.isFinite(converted.baseUnitAmount)) {
+  if (
+    converted.baseUnitAmount === null ||
+    !Number.isFinite(converted.baseUnitAmount)
+  ) {
     return unresolved;
   }
-  return { ...ingredient, baseUnit: converted.baseUnit, baseUnitAmount: converted.baseUnitAmount };
+  return {
+    ...ingredient,
+    baseUnit: converted.baseUnit,
+    baseUnitAmount: converted.baseUnitAmount,
+  };
 }
 
-export function convertRecipeToBaseUnits<T extends RecipeExtraction>(recipe: T): T {
+export function convertRecipeToBaseUnits<T extends RecipeExtraction>(
+  recipe: T,
+): T {
   return { ...recipe, ingredients: recipe.ingredients.map(convertIngredient) };
 }

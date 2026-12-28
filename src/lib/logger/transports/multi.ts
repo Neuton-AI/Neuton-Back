@@ -2,7 +2,11 @@ import type { LogLevel } from '../types.js';
 import type { Transport } from './index.js';
 
 export class MultiTransport implements Transport {
-  constructor(private readonly transports: Transport[]) {}
+  private readonly transports: Transport[];
+
+  constructor(transports: Transport[]) {
+    this.transports = transports;
+  }
 
   write(
     level: LogLevel,
@@ -26,7 +30,7 @@ export class MultiTransport implements Transport {
 
   async flush(): Promise<void> {
     await Promise.allSettled(
-      this.transports.map((transport) => transport.flush?.()),
+      this.transports.map((transport) => Promise.resolve(transport.flush?.())),
     );
   }
 }

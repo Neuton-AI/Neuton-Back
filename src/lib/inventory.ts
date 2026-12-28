@@ -1,13 +1,14 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull } from 'drizzle-orm';
-import { inventoryItems, receiptItems, receipts } from '../db/schema/index.js';
+import type { Database } from '../db/client.js';
 import { INVENTORY_UNITS, type InventoryUnit } from '../db/schema/enums.js';
+import { inventoryItems, receiptItems, receipts } from '../db/schema/index.js';
 import { quantity as qty, unitCost } from './money.js';
 import { applyWeightedAverage, type InventoryCostUpdate } from './pricing.js';
 
 export interface InventorySnapshot {
   currentQuantity: string;
-  averageUnitCost: string;
-  unit: InventoryUnit;
+  averageUnitCost: string | null;
+  unit: InventoryUnit | null;
   baseUnit: string;
   baseUnitAmount: string;
 }
@@ -20,16 +21,13 @@ export interface InventoryMaterial {
   baseUnitAverageCost: number;
 }
 
-export type InventoryDb = any;
+type InventoryDb = Pick<Database, 'select' | 'insert' | 'update'>;
 
 function normalizeName(name: string): string {
-  return name
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-export async function findInventoryItem(
+async function findInventoryItem(
   db: InventoryDb,
   shopId: string,
   rawMaterialName: string,
@@ -67,9 +65,8 @@ export async function findOrCreateInventoryItem(
   const name = rawMaterialName.trim();
   if (name.length === 0) return null;
 
-  const inventoryUnit = (INVENTORY_UNITS as readonly string[]).includes(unit ?? '')
-    ? (unit as InventoryUnit)
-    : 'unit';
+  const inventoryUnit =
+    INVENTORY_UNITS.find((candidate) => candidate === unit) ?? 'unit';
 
   const created = await db
     .insert(inventoryItems)
@@ -96,7 +93,9 @@ export async function lockInventoryRows(
   const locked = new Map<string, InventorySnapshot>();
   if (inventoryItemIds.length === 0) return locked;
 
-  const ordered = [...new Set(inventoryItemIds)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const ordered = [...new Set(inventoryItemIds)].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
 
   const rows = await db
     .select({
@@ -108,7 +107,12 @@ export async function lockInventoryRows(
       baseUnitAmount: inventoryItems.baseUnitAmount,
     })
     .from(inventoryItems)
-    .where(and(inArray(inventoryItems.id, ordered), shopId ? eq(inventoryItems.shopId, shopId) : undefined))
+    .where(
+      and(
+        inArray(inventoryItems.id, ordered),
+        shopId ? eq(inventoryItems.shopId, shopId) : undefined,
+      ),
+    )
     .orderBy(asc(inventoryItems.id))
     .for('update');
 
@@ -154,27 +158,39 @@ export async function loadBaseUnitPurchases(
   inventoryItemId: string,
   baseUnit: string,
 ): Promise<BaseUnitPurchase[]> {
-  return db.select({
-    baseUnitCost: receiptItems.baseUnitCost,
-    baseUnitAmount: receiptItems.baseUnitAmount,
-  })
+  const rows = await db
+    .select({
+      baseUnitCost: receiptItems.baseUnitCost,
+      baseUnitAmount: receiptItems.baseUnitAmount,
+    })
     .from(receiptItems)
     .innerJoin(receipts, eq(receipts.id, receiptItems.receiptId))
-    .where(and(
-      eq(receiptItems.shopId, shopId),
-      eq(receipts.shopId, shopId),
-      eq(receiptItems.inventoryItemId, inventoryItemId),
-      eq(receipts.status, 'verified'),
-      eq(receiptItems.baseUnit, baseUnit),
-      gt(receiptItems.quantity, '0'),
-      gt(receiptItems.baseUnitAmount, '0'),
-      isNotNull(receiptItems.baseUnitCost),
-    ))
-    .orderBy(desc(receipts.verifiedAt), desc(receipts.id), desc(receiptItems.id))
+    .where(
+      and(
+        eq(receiptItems.shopId, shopId),
+        eq(receipts.shopId, shopId),
+        eq(receiptItems.inventoryItemId, inventoryItemId),
+        eq(receipts.status, 'verified'),
+        eq(receiptItems.baseUnit, baseUnit),
+        gt(receiptItems.quantity, '0'),
+        gt(receiptItems.baseUnitAmount, '0'),
+        isNotNull(receiptItems.baseUnitCost),
+      ),
+    )
+    .orderBy(
+      desc(receipts.verifiedAt),
+      desc(receipts.id),
+      desc(receiptItems.id),
+    )
     .limit(20);
+  return rows.flatMap(({ baseUnitCost, baseUnitAmount }) =>
+    baseUnitCost === null || baseUnitAmount === null
+      ? []
+      : [{ baseUnitCost, baseUnitAmount }],
+  );
 }
 
-export async function writeInventoryState(
+async function writeInventoryState(
   db: InventoryDb,
   inventoryItemId: string,
   next: InventoryCostUpdate,
@@ -199,7 +215,10 @@ export async function applyPurchaseFrom(
 ): Promise<InventorySnapshot | undefined> {
   if (!snapshot) return undefined;
 
-  const next = applyWeightedAverage(snapshot, { quantity: purchasedQuantity, unitPrice });
+  const next = applyWeightedAverage(snapshot, {
+    quantity: purchasedQuantity,
+    unitPrice,
+  });
   await writeInventoryState(db, inventoryItemId, next);
 
   return {

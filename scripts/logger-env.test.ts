@@ -8,12 +8,18 @@ function bootEnv(overrides: Record<string, string | undefined>) {
   delete env.GRAFANA_LOKI_TOKEN;
   delete env.SEND_LOCAL_LOGS;
   for (const [key, value] of Object.entries(overrides)) {
-    if (value === undefined) delete env[key];
+    if (value === undefined) Reflect.deleteProperty(env, key);
     else env[key] = value;
   }
   return spawnSync(
     process.execPath,
-    ['--import', 'tsx', '--input-type=module', '-e', `await import('./src/env.ts');`],
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `await import('./src/env.ts');`,
+    ],
     { env, encoding: 'utf8', windowsHide: true },
   );
 }
@@ -31,7 +37,10 @@ function assertRejectsToken(overrides: Record<string, string | undefined>) {
 }
 
 test('production requires GRAFANA_LOKI_TOKEN regardless of SEND_LOCAL_LOGS', () => {
-  assertRejectsToken({ NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.test' });
+  assertRejectsToken({
+    NODE_ENV: 'production',
+    APP_ORIGIN: 'https://app.example.test',
+  });
   assertRejectsToken({
     NODE_ENV: 'production',
     APP_ORIGIN: 'https://app.example.test',

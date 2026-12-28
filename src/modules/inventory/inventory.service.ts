@@ -1,15 +1,21 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ActorContext } from '../identity/contracts.js';
-import { requireShopPermission } from '../identity/authorization.js';
+import { parseRequest } from '../../http/parse-request.js';
+import {
+  inventoryAdjustmentKeySchema,
+  inventoryAdjustmentSchema,
+} from '../../lib/inventoryAdjustments.js';
 import { toNumber } from '../../lib/money.js';
+import { requireShopPermission } from '../identity/authorization.js';
+import type { ActorContext } from '../identity/contracts.js';
+import type { InventoryDto, InventoryQuery } from './contracts.js';
 import { InventoryPersistence } from './inventory.persistence.js';
-import type { InventoryQuery, InventoryDto } from './contracts.js';
-import { inventoryAdjustmentKeySchema, inventoryAdjustmentSchema } from '../../lib/inventoryAdjustments.js';
 @Injectable()
 export class InventoryService {
-  constructor(
-    @Inject(InventoryPersistence) private readonly persistence: InventoryPersistence,
-  ) {}
+  private readonly persistence: InventoryPersistence;
+
+  constructor(@Inject(InventoryPersistence) persistence: InventoryPersistence) {
+    this.persistence = persistence;
+  }
 
   async adjustInventory(
     actor: ActorContext,
@@ -20,8 +26,8 @@ export class InventoryService {
     return this.persistence.adjust({
       shopId: actor.shop.id,
       userId: actor.user.id,
-      key: inventoryAdjustmentKeySchema.parse(key),
-      adjustments: inventoryAdjustmentSchema.parse(body).adjustments,
+      key: parseRequest(inventoryAdjustmentKeySchema, key),
+      adjustments: parseRequest(inventoryAdjustmentSchema, body).adjustments,
     });
   }
 

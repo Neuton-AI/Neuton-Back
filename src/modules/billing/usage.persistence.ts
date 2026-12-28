@@ -1,11 +1,15 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
-import { plans, type Plan } from './plans.js';
+import { type Plan, plans } from './plans.js';
 
 type Queryable = Pick<Database, 'execute'>;
 type Period = { startsAt: string; endsAt: string; timezone: string };
 
-export async function receiptPeriod(database: Queryable, shopId: string, now: Date): Promise<Period> {
+export async function receiptPeriod(
+  database: Queryable,
+  shopId: string,
+  now: Date,
+): Promise<Period> {
   const instant = now.toISOString();
   const [period] = await database.execute<Period>(sql`
     WITH settings AS (
@@ -46,7 +50,11 @@ type UsageCounts = {
   reservedReceipts: number;
 };
 
-export async function readShopUsage(database: Queryable, shopId: string, now: Date) {
+export async function readShopUsage(
+  database: Queryable,
+  shopId: string,
+  now: Date,
+) {
   const period = await receiptPeriod(database, shopId, now);
   const [counts] = await database.execute<UsageCounts>(sql`
     SELECT coalesce((SELECT CASE
@@ -69,7 +77,11 @@ export async function readShopUsage(database: Queryable, shopId: string, now: Da
   const limits = plans[counts.plan];
   return {
     plan: counts.plan,
-    recipes: { used: counts.savedRecipes, reserved: counts.reservedRecipes, limit: limits.recipeLimit },
+    recipes: {
+      used: counts.savedRecipes,
+      reserved: counts.reservedRecipes,
+      limit: limits.recipeLimit,
+    },
     receipts: {
       used: counts.processedReceipts,
       reserved: counts.reservedReceipts,

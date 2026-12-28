@@ -1,12 +1,15 @@
 import { and, eq, ne } from 'drizzle-orm';
 import slugify from 'slugify';
 import type { Database } from '../db/client.js';
-import { shops } from '../db/schema/index.js';
 import { RESERVED_SLUGS } from '../db/schema/enums.js';
+import { shops } from '../db/schema/index.js';
+
+type SlugDatabase =
+  Database | Parameters<Parameters<Database['transaction']>[0]>[0];
 
 export async function generateUniqueSlug(
   shopName: string,
-  db: Database,
+  db: SlugDatabase,
   options: { excludeShopId?: string } = {},
 ): Promise<string> {
   const baseSlug = slugify(shopName, { lower: true, strict: true, trim: true });
@@ -27,7 +30,7 @@ export async function generateUniqueSlug(
     return rows.length > 0;
   };
 
-  const safeBase = (RESERVED_SLUGS as readonly string[]).includes(baseSlug)
+  const safeBase = RESERVED_SLUGS.some((reserved) => reserved === baseSlug)
     ? `${baseSlug}-shop`
     : baseSlug;
 

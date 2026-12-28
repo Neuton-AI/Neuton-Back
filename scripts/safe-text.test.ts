@@ -12,9 +12,14 @@ import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { HTML_SAFE_MESSAGE, htmlFree, isHtmlSafe, stripHtml } from '../src/lib/safeText.js';
+import {
+  HTML_SAFE_MESSAGE,
+  htmlFree,
+  isHtmlSafe,
+  stripHtml,
+} from '../src/lib/safeText.js';
 
-function issuesOf(result: z.SafeParseReturnType<unknown, unknown>): z.ZodIssue[] {
+function issuesOf(result: z.ZodSafeParseResult<unknown>): z.core.$ZodIssue[] {
   if (result.success) throw new Error('expected the parse to fail');
   return result.error.issues;
 }
@@ -44,7 +49,7 @@ test('htmlFree: a plain value parses and comes back trimmed, not rewritten', () 
   const schema = htmlFree(z.string().trim().max(160));
   const parsed = schema.safeParse("  Dana O'Brien & Sons  ");
   assert.equal(parsed.success, true);
-  assert.equal(parsed.success && parsed.data, "Dana O'Brien & Sons");
+  assert.equal(parsed.data, "Dana O'Brien & Sons");
 });
 
 test('htmlFree: payloads fail with the shared message on the offending path', () => {
@@ -70,8 +75,14 @@ test('htmlFree: null and undefined still pass through the wrappers the DTOs chai
   assert.equal(field.safeParse(undefined).success, true);
   assert.equal(field.safeParse('<svg onload=alert(3)>').success, false);
 
-  const defaulted = htmlFree(z.string().trim().min(1).max(24)).default('portion');
-  assert.equal(defaulted.safeParse(undefined).success, true, 'the default value itself is safe');
+  const defaulted = htmlFree(z.string().trim().min(1).max(24)).default(
+    'portion',
+  );
+  assert.equal(
+    defaulted.safeParse(undefined).success,
+    true,
+    'the default value itself is safe',
+  );
   const applied = defaulted.safeParse('<b>portion</b>');
   assert.equal(applied.success, false, 'a supplied value is still checked');
 });
@@ -85,6 +96,13 @@ test('stripHtml: tags go, the text inside them stays', () => {
 
 test('stripHtml: stray angle brackets are removed too, plain text is untouched', () => {
   assert.equal(stripHtml('a < b'), 'a  b');
-  assert.equal(stripHtml("Dana O'Brien — 100% fresh"), "Dana O'Brien — 100% fresh");
-  assert.equal(isHtmlSafe(stripHtml('<i>a</i> <b>b</b>')), true, 'output upholds the invariant');
+  assert.equal(
+    stripHtml("Dana O'Brien — 100% fresh"),
+    "Dana O'Brien — 100% fresh",
+  );
+  assert.equal(
+    isHtmlSafe(stripHtml('<i>a</i> <b>b</b>')),
+    true,
+    'output upholds the invariant',
+  );
 });

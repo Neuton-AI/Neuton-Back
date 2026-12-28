@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { readTestResponseField } from './support/testResponse.js';
 /**
  * Sequential per-shop order numbers against a live Postgres (N-105).
  *
@@ -7,7 +9,7 @@
  * circulation instead of freeing it. Each case seeds its own shop in the
  * disposable PostgreSQL database and drops it afterwards.
  */
-import { skipWithoutDisposableDatabase } from './support/testEnv.js';
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { asc, eq, sql } from 'drizzle-orm';
@@ -19,8 +21,9 @@ import {
   recipes,
   shops,
 } from '../src/db/schema/index.js';
-import { buildOrdersApp, SHOP_ID, USER_ID } from './support/ordersApp.js';
 import { cancelProcessingOrder } from '../src/modules/orders/order-cancellation.persistence.js';
+import { buildOrdersApp, SHOP_ID, USER_ID } from './support/ordersApp.js';
+import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 
 const skip = skipWithoutDisposableDatabase;
 
@@ -35,7 +38,9 @@ async function seedShop(): Promise<string> {
   await db.delete(shops).where(eq(shops.id, SHOP_ID));
   await db.execute(sql`delete from public.users where id = ${USER_ID}`);
 
-  await db.execute(sql`insert into public.users (id, email, password_hash) VALUES (${USER_ID}, 'n105@example.com', 'unused-fixture-hash') on conflict do nothing`);
+  await db.execute(
+    sql`insert into public.users (id, email, password_hash) VALUES (${USER_ID}, 'n105@example.com', 'unused-fixture-hash') on conflict do nothing`,
+  );
   await db.insert(shops).values({
     id: SHOP_ID,
     countryCode: 'ES',
@@ -45,7 +50,17 @@ async function seedShop(): Promise<string> {
 
   const [flour] = await db
     .insert(inventoryItems)
-    .values({ shopId: SHOP_ID, name: 'Flour', rawMaterialName: 'Flour', unit: 'kg', averageUnitCost: '2.00', baseUnit: 'g', baseUnitAmount: '1000.000', baseUnitCost: '0.002000', baseUnitAverageCost: '0.002000' })
+    .values({
+      shopId: SHOP_ID,
+      name: 'Flour',
+      rawMaterialName: 'Flour',
+      unit: 'kg',
+      averageUnitCost: '2.00',
+      baseUnit: 'g',
+      baseUnitAmount: '1000.000',
+      baseUnitCost: '0.002000',
+      baseUnitAverageCost: '0.002000',
+    })
     .returning();
   if (!flour) throw new Error('fixture: inventory insert returned no row');
 
@@ -76,10 +91,12 @@ async function dropShop(): Promise<void> {
   await db.execute(sql`delete from public.users where id = ${USER_ID}`);
 }
 
-test('parallel creates come out as one gapless per-shop sequence', { skip }, async () => {
+test('parallel creates come out as one gapless per-shop sequence', {
+  skip,
+}, async () => {
   const recipeId = await seedShop();
   const testApp = await buildOrdersApp('owner');
-  testApp.use({ db: db as never });
+  testApp.use({ db: db });
 
   try {
     const PARALLEL = 10;
@@ -103,7 +120,10 @@ test('parallel creates come out as one gapless per-shop sequence', { skip }, asy
     assert.deepEqual(
       responses
         .filter((response) => response.statusCode !== 201)
-        .map((response) => ({ status: response.statusCode, body: response.json() })),
+        .map((response) => ({
+          status: response.statusCode,
+          body: response.json(),
+        })),
       [],
       'every concurrent create has to succeed for the sequence to mean anything',
     );
@@ -125,10 +145,12 @@ test('parallel creates come out as one gapless per-shop sequence', { skip }, asy
   }
 });
 
-test('a cancelled order keeps its number and it is never handed out again', { skip }, async () => {
+test('a cancelled order keeps its number and it is never handed out again', {
+  skip,
+}, async () => {
   const recipeId = await seedShop();
   const testApp = await buildOrdersApp('owner');
-  testApp.use({ db: db as never });
+  testApp.use({ db: db });
 
   const create = () =>
     testApp.app.inject({
@@ -147,11 +169,19 @@ test('a cancelled order keeps its number and it is never handed out again', { sk
   try {
     const first = await create();
     assert.equal(first.statusCode, 201);
-    const issued = first.json().order as { id: string; orderNumber: number };
+    const issued = z
+      .object({ id: z.string(), orderNumber: z.number() })
+      .parse(readTestResponseField(first.json(), 'order'));
     assert.equal(issued.orderNumber, 1);
 
-    const cancel = (orderId: string, madeItems: boolean) => db.transaction(tx => cancelProcessingOrder(tx,
-      { shopId: SHOP_ID, userId: USER_ID, orderId }, { madeItems, stockItems: [] }));
+    const cancel = (orderId: string, madeItems: boolean) =>
+      db.transaction((tx) =>
+        cancelProcessingOrder(
+          tx,
+          { shopId: SHOP_ID, userId: USER_ID, orderId },
+          { madeItems, stockItems: [] },
+        ),
+      );
     assert.equal(await cancel(issued.id, true), 'cancelled');
 
     const [voided] = await db
@@ -160,12 +190,16 @@ test('a cancelled order keeps its number and it is never handed out again', { sk
       .where(eq(orders.id, issued.id));
     assert.ok(voided, 'the row must survive the cancel');
     assert.equal(voided.status, 'cancelled');
-    assert.equal(voided.orderNumber, 1, 'the void keeps the number it was issued');
+    assert.equal(
+      voided.orderNumber,
+      1,
+      'the void keeps the number it was issued',
+    );
 
     const next = await create();
     assert.equal(next.statusCode, 201);
     assert.equal(
-      (next.json().order as { orderNumber: number }).orderNumber,
+      readTestResponseField(next.json(), 'order', 'orderNumber'),
       2,
       'a cancelled number is out of circulation, not back in the pool',
     );
@@ -175,11 +209,24 @@ test('a cancelled order keeps its number and it is never handed out again', { sk
       url: `/api/v1/orders/${issued.id}`,
     });
     assert.equal(read.statusCode, 200);
-    const shown = read.json().order as { status: string; orderNumber: number };
-    assert.equal(shown.status, 'cancelled');
-    assert.equal(shown.orderNumber, 1, 'the void stays readable, number and all');
-    assert.equal(await cancel(next.json().order.id, false), 'deleted');
-    assert.equal((await create()).json().order.orderNumber, 3);
+    const shown = readTestResponseField(read.json(), 'order');
+    assert.equal(readTestResponseField(shown, 'status'), 'cancelled');
+    assert.equal(
+      readTestResponseField(shown, 'orderNumber'),
+      1,
+      'the void stays readable, number and all',
+    );
+    assert.equal(
+      await cancel(
+        z.string().parse(readTestResponseField(next.json(), 'order', 'id')),
+        false,
+      ),
+      'deleted',
+    );
+    assert.equal(
+      readTestResponseField((await create()).json(), 'order', 'orderNumber'),
+      3,
+    );
   } finally {
     await testApp.close();
     await dropShop();

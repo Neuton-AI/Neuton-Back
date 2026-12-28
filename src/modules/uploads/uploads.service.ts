@@ -1,17 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { forbidden } from '../../lib/errors.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { UploadsPersistence } from './uploads.persistence.js';
 import type {
-  PresignedDocumentDto,
   CompletedDocumentDto,
+  PresignedDocumentDto,
 } from './contracts.js';
+import { UploadsPersistence } from './uploads.persistence.js';
 @Injectable()
 export class UploadsService {
-  constructor(
-    @Inject(UploadsPersistence)
-    private readonly persistence: UploadsPersistence,
-  ) {}
+  private readonly persistence: UploadsPersistence;
+
+  constructor(@Inject(UploadsPersistence) persistence: UploadsPersistence) {
+    this.persistence = persistence;
+  }
   async presign(
     actor: ActorContext,
     body: unknown,

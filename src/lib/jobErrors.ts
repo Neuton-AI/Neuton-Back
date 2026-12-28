@@ -1,4 +1,3 @@
-
 export class ExtractionTimeoutError extends Error {
   constructor(timeoutMs: number) {
     super(`Gemini extraction timed out after ${timeoutMs}ms`);
@@ -8,10 +7,16 @@ export class ExtractionTimeoutError extends Error {
 
 export function httpStatus(error: unknown): number | null {
   if (typeof error !== 'object' || error === null) return null;
-  const status = (error as { status?: unknown }).status;
-  if (typeof status === 'number' && status >= 400 && status < 600) return status;
+  const status = 'status' in error ? error.status : undefined;
+  if (typeof status === 'number' && status >= 400 && status < 600)
+    return status;
 
-  const message = error instanceof Error ? error.message : String(error);
+  const message =
+    error instanceof Error
+      ? error.message
+      : 'message' in error && typeof error.message === 'string'
+        ? error.message
+        : '';
   const match = message.match(/"code"\s*:\s*(\d{3})/);
   if (match) return Number(match[1]);
   return null;
@@ -29,7 +34,14 @@ export function isPermanentError(error: unknown): boolean {
   if (isUnknownModelError(error)) return false;
   const status = httpStatus(error);
   if (status === null) return false;
-  return status === 400 || status === 401 || status === 402 || status === 403 || status === 413 || status === 422;
+  return (
+    status === 400 ||
+    status === 401 ||
+    status === 402 ||
+    status === 403 ||
+    status === 413 ||
+    status === 422
+  );
 }
 
 export function publicFailureMessage(error: unknown): string {
@@ -51,8 +63,10 @@ export function publicFailureMessage(error: unknown): string {
   if (status !== null && status >= 500) {
     return 'The AI vision service is busy right now and every model was out of capacity. Upload the document again in a few minutes.';
   }
-  if (raw.includes('NoSuchKey')) return 'The uploaded document is no longer in storage.';
-  if (raw.includes('exceeds MAX_UPLOAD_BYTES')) return 'The uploaded document is larger than the configured limit.';
+  if (raw.includes('NoSuchKey'))
+    return 'The uploaded document is no longer in storage.';
+  if (raw.includes('exceeds MAX_UPLOAD_BYTES'))
+    return 'The uploaded document is larger than the configured limit.';
 
   return raw.length > 500 ? `${raw.slice(0, 500)}...` : raw;
 }

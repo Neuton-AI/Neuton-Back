@@ -4,8 +4,8 @@ import {
   applyWeightedAverage,
   average,
   calculateDeliveryFee,
-  calculateOrderTotals,
   calculateOrderPricing,
+  calculateOrderTotals,
   calculateRetailPrice,
   calculateUnitCost,
   checkBatchStock,
@@ -44,7 +44,15 @@ test('unit cost: accepts decimal strings from numeric columns', () => {
 });
 
 test('unit cost: invalid yield has no manufactured unit price', () => {
-  for (const yieldQuantity of [0, -1, null, undefined, '', 'invalid', Infinity]) {
+  for (const yieldQuantity of [
+    0,
+    -1,
+    null,
+    undefined,
+    '',
+    'invalid',
+    Infinity,
+  ]) {
     const result = calculateUnitCost({
       ingredients: [{ quantity: 10, averageUnitCost: 1 }],
       prepTimeMinutes: 0,
@@ -60,14 +68,22 @@ test('unit cost: invalid yield has no manufactured unit price', () => {
 test('order pricing: complete recipes preserve shop and recipe markup', () => {
   const breakdown = calculateUnitCost({
     ingredients: [{ quantity: 2, averageUnitCost: 3 }],
-    prepTimeMinutes: 30, hourlyLaborCost: 12, yieldQuantity: 3,
+    prepTimeMinutes: 30,
+    hourlyLaborCost: 12,
+    yieldQuantity: 3,
   });
   assert.deepEqual(calculateOrderPricing(breakdown, '30', null), {
     orderPricing: { unitPrice: '5.20', unitCost: '4.0000', costComplete: true },
     orderPricingError: null,
   });
-  assert.equal(calculateOrderPricing(breakdown, '30', '50').orderPricing?.unitPrice, '6.00');
-  assert.equal(calculateOrderPricing(breakdown, '30', '0').orderPricing?.unitPrice, '4.00');
+  assert.equal(
+    calculateOrderPricing(breakdown, '30', '50').orderPricing?.unitPrice,
+    '6.00',
+  );
+  assert.equal(
+    calculateOrderPricing(breakdown, '30', '0').orderPricing?.unitPrice,
+    '4.00',
+  );
 });
 
 test('order pricing: partial prices use known cost plus labor without markup', () => {
@@ -76,10 +92,16 @@ test('order pricing: partial prices use known cost plus labor without markup', (
       { quantity: 1, averageUnitCost: 1 },
       { quantity: 1, averageUnitCost: null },
     ],
-    prepTimeMinutes: 30, hourlyLaborCost: 18, yieldQuantity: 3,
+    prepTimeMinutes: 30,
+    hourlyLaborCost: 18,
+    yieldQuantity: 3,
   });
   assert.deepEqual(calculateOrderPricing(breakdown, '30', '50'), {
-    orderPricing: { unitPrice: '3.33', unitCost: '3.3333', costComplete: false },
+    orderPricing: {
+      unitPrice: '3.33',
+      unitCost: '3.3333',
+      costComplete: false,
+    },
     orderPricingError: null,
   });
 });
@@ -92,22 +114,32 @@ test('order pricing: labor-only, unresolved and free recipes can have zero price
     [[{ quantity: 1, averageUnitCost: 0 }], 0, '0.00', true],
   ] as const) {
     const breakdown = calculateUnitCost({
-      ingredients: [...ingredients], prepTimeMinutes: 30, hourlyLaborCost, yieldQuantity: 1,
+      ingredients: [...ingredients],
+      prepTimeMinutes: 30,
+      hourlyLaborCost,
+      yieldQuantity: 1,
     });
     const result = calculateOrderPricing(breakdown, '30', '50');
-    assert.equal(result.orderPricing?.unitPrice, expectedPrice);
-    assert.equal(result.orderPricing?.costComplete, complete);
+    const orderPricing = result.orderPricing;
+    assert.ok(orderPricing);
+    assert.equal(orderPricing.unitPrice, expectedPrice);
+    assert.equal(orderPricing.costComplete, complete);
   }
 });
 
 test('order pricing: malformed yield returns a recoverable data error', () => {
   const breakdown = calculateUnitCost({
     ingredients: [{ quantity: 1, averageUnitCost: 2 }],
-    prepTimeMinutes: 0, hourlyLaborCost: 0, yieldQuantity: 0,
+    prepTimeMinutes: 0,
+    hourlyLaborCost: 0,
+    yieldQuantity: 0,
   });
   assert.deepEqual(calculateOrderPricing(breakdown, '30'), {
     orderPricing: null,
-    orderPricingError: { code: 'INVALID_RECIPE_YIELD', message: 'Recipe yield must be a finite positive number' },
+    orderPricingError: {
+      code: 'INVALID_RECIPE_YIELD',
+      message: 'Recipe yield must be a finite positive number',
+    },
   });
 });
 
@@ -163,21 +195,27 @@ test('weighted average: returns the old average instead of dividing by zero', ()
 });
 
 test('stock check: in stock, short, and batch ceiling', () => {
-  assert.deepEqual(checkBatchStock({ requiredQuantity: 4, currentQuantity: 10 }), {
-    inStock: true,
-    batchesAvailable: 2.5,
-    shortfall: 0,
-  });
+  assert.deepEqual(
+    checkBatchStock({ requiredQuantity: 4, currentQuantity: 10 }),
+    {
+      inStock: true,
+      batchesAvailable: 2.5,
+      shortfall: 0,
+    },
+  );
 
   const short = checkBatchStock({ requiredQuantity: 10, currentQuantity: 4 });
   assert.equal(short.inStock, false);
   assert.equal(short.shortfall, 6);
 
-  assert.deepEqual(checkBatchStock({ requiredQuantity: 0, currentQuantity: 0 }), {
-    inStock: true,
-    batchesAvailable: 0,
-    shortfall: 0,
-  });
+  assert.deepEqual(
+    checkBatchStock({ requiredQuantity: 0, currentQuantity: 0 }),
+    {
+      inStock: true,
+      batchesAvailable: 0,
+      shortfall: 0,
+    },
+  );
 });
 
 test('order totals: profit is billed minus delivery minus production cost', () => {
@@ -211,22 +249,56 @@ test('median and average handle empty and even-length input', () => {
   assert.equal(average([1, 2, 3, 4]), 2.5);
 });
 test('converted amounts preserve precision and valid zero prices', () => {
-  for (const [quantity, price, expected] of [[200, 0.01, 2], [250, 0.004, 1], [3, 0.25, 0.75], [200, 0, 0], [123.456, 0.012345, 1.5241]]) {
-    const result = calculateUnitCost({ ingredients: [{ quantity, averageUnitCost: price }], prepTimeMinutes: 0, hourlyLaborCost: 0, yieldQuantity: 1 });
+  for (const [quantity, price, expected] of [
+    [200, 0.01, 2],
+    [250, 0.004, 1],
+    [3, 0.25, 0.75],
+    [200, 0, 0],
+    [123.456, 0.012345, 1.5241],
+  ]) {
+    const result = calculateUnitCost({
+      ingredients: [{ quantity, averageUnitCost: price }],
+      prepTimeMinutes: 0,
+      hourlyLaborCost: 0,
+      yieldQuantity: 1,
+    });
     assert.equal(result.ingredientsCost, expected);
     assert.equal(result.costComplete, true);
   }
-  const result = calculateUnitCost({ ingredients: [{ quantity: 200, averageUnitCost: 0.01 }], prepTimeMinutes: 30, hourlyLaborCost: 20, yieldQuantity: 4 });
+  const result = calculateUnitCost({
+    ingredients: [{ quantity: 200, averageUnitCost: 0.01 }],
+    prepTimeMinutes: 30,
+    hourlyLaborCost: 20,
+    yieldQuantity: 4,
+  });
   assert.equal(result.batchCost, 12);
   assert.equal(result.unitCost, 3);
 });
 
 test('missing conversion or price remains unresolved while resolved subtotal is retained', () => {
-  for (const ingredient of [{ quantity: null, averageUnitCost: 0 }, { quantity: 200, averageUnitCost: null }, { quantity: 200, averageUnitCost: -1 }, { quantity: 'invalid', averageUnitCost: 1 }]) {
-    const result = calculateUnitCost({ ingredients: [{ quantity: 200, averageUnitCost: 0.01 }, ingredient], prepTimeMinutes: 0, hourlyLaborCost: 0, yieldQuantity: 1 });
+  for (const ingredient of [
+    { quantity: null, averageUnitCost: 0 },
+    { quantity: 200, averageUnitCost: null },
+    { quantity: 200, averageUnitCost: -1 },
+    { quantity: 'invalid', averageUnitCost: 1 },
+  ]) {
+    const result = calculateUnitCost({
+      ingredients: [{ quantity: 200, averageUnitCost: 0.01 }, ingredient],
+      prepTimeMinutes: 0,
+      hourlyLaborCost: 0,
+      yieldQuantity: 1,
+    });
     assert.equal(result.costComplete, false);
     assert.equal(result.unresolvedCount, 1);
     assert.equal(result.ingredientsCost, 2);
   }
-  assert.equal(calculateUnitCost({ ingredients: [], prepTimeMinutes: 0, hourlyLaborCost: 0, yieldQuantity: 1 }).costComplete, false);
+  assert.equal(
+    calculateUnitCost({
+      ingredients: [],
+      prepTimeMinutes: 0,
+      hourlyLaborCost: 0,
+      yieldQuantity: 1,
+    }).costComplete,
+    false,
+  );
 });

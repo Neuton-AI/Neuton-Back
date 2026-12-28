@@ -6,7 +6,7 @@ export const recentSchema = z
   .object({ limit: z.coerce.number().int().min(1).max(20).default(5) })
   .strict();
 
-export type DashboardPeriod = '7d' | '30d' | '90d' | '12m';
+type DashboardPeriod = '7d' | '30d' | '90d' | '12m';
 
 export type DashboardSummary = {
   period: DashboardPeriod;
@@ -19,14 +19,19 @@ export type DashboardSummary = {
     netProfit: number;
     orderCount: number;
     profitMarginPercent: number;
- undatedExpenses:{count:number;amount:number};
+    undatedExpenses: { count: number; amount: number };
   };
   trend: {
     revenuePercent: number;
     profitPercent: number;
     expensesPercent: number;
   };
-  graph: { date: string; revenue: number; expenses: number; netProfit: number }[];
+  graph: {
+    date: string;
+    revenue: number;
+    expenses: number;
+    netProfit: number;
+  }[];
   topItem: {
     recipeId: string | null;
     name: string;

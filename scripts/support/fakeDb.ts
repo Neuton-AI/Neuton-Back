@@ -11,8 +11,9 @@
  * transaction so a test can assert on that without asserting on *which* handle
  * was used.
  */
-import * as schema from '../../src/db/schema/index.js';
+
 import type { SQL } from 'drizzle-orm';
+import * as schema from '../../src/db/schema/index.js';
 
 export type DbOperation = 'select' | 'insert' | 'update' | 'delete' | 'execute';
 
@@ -39,39 +40,59 @@ export type FakeResponses = Record<string, unknown[]>;
 export const availableRecipeQuota: FakeResponses = {
   'execute:sql': [
     [],
-    [{ startsAt: '2026-12-01T00:00:00Z', endsAt: '2027-01-01T00:00:00Z', timezone: 'UTC' }],
-    [{ plan: 'free', savedRecipes: 0, reservedRecipes: 0, processedReceipts: 0, reservedReceipts: 0 }],
+    [
+      {
+        startsAt: '2026-12-01T00:00:00Z',
+        endsAt: '2027-01-01T00:00:00Z',
+        timezone: 'UTC',
+      },
+    ],
+    [
+      {
+        plan: 'free',
+        savedRecipes: 0,
+        reservedRecipes: 0,
+        processedReceipts: 0,
+        reservedReceipts: 0,
+      },
+    ],
   ],
 };
 
 const TABLE_NAMES = new Map<object, string>();
 for (const [exportName, value] of Object.entries(schema)) {
-  if (value !== null && typeof value === 'object') {
-    TABLE_NAMES.set(value as object, exportName);
+  if (typeof value === 'object') {
+    TABLE_NAMES.set(value, exportName);
   }
 }
 
-export function tableName(table: unknown): string {
+function tableName(table: unknown): string {
   if (table !== null && typeof table === 'object') {
-    const name = TABLE_NAMES.get(table as object);
+    const name = TABLE_NAMES.get(table);
     if (name) return name;
   }
   throw new Error(`fakeDb: unknown table ${String(table)}`);
 }
 
-export class FakeQuery<T = unknown> implements PromiseLike<T> {
+const THEN_METHOD = 'then';
+
+export class FakeQuery implements PromiseLike<unknown> {
   private payload?: unknown;
   private patch?: Record<string, unknown>;
   private rowLimit?: number;
   private readonly joinKinds: string[] = [];
   private readonly sortKeys: unknown[] = [];
+  private readonly db: FakeDb;
+  private readonly op: DbOperation;
+  private table: string;
+  private readonly fields: unknown;
 
-  constructor(
-    private readonly db: FakeDb,
-    private readonly op: DbOperation,
-    private table: string,
-    private readonly fields?: unknown,
-  ) {}
+  constructor(db: FakeDb, op: DbOperation, table: string, fields?: unknown) {
+    this.db = db;
+    this.op = op;
+    this.table = table;
+    this.fields = fields;
+  }
 
   from(table: unknown): this {
     this.table = tableName(table);
@@ -115,7 +136,7 @@ export class FakeQuery<T = unknown> implements PromiseLike<T> {
     return this;
   }
 
-  offset(_count: number): this {
+  offset(): this {
     return this;
   }
 
@@ -141,13 +162,13 @@ export class FakeQuery<T = unknown> implements PromiseLike<T> {
     return this;
   }
 
-  then<A, B>(
-    onFulfilled?: ((value: T) => A | PromiseLike<A>) | null,
+  [THEN_METHOD]<A, B>(
+    onFulfilled?: ((value: unknown) => A | PromiseLike<A>) | null,
     onRejected?: ((reason: unknown) => B | PromiseLike<B>) | null,
   ): PromiseLike<A | B> {
-    let result: Promise<T>;
+    let result: Promise<unknown>;
     try {
-      result = Promise.resolve(this.db.settle({
+      const settled = this.db.settle({
         op: this.op,
         table: this.table,
         values: this.payload,
@@ -156,9 +177,12 @@ export class FakeQuery<T = unknown> implements PromiseLike<T> {
         fields: this.fields,
         joins: this.joinKinds,
         orderBys: this.sortKeys,
-      }) as T);
+      });
+      result = Promise.resolve(settled);
     } catch (error) {
-      result = Promise.reject(error);
+      result = Promise.reject(
+        error instanceof Error ? error : new Error(String(error)),
+      );
     }
     return result.then(onFulfilled, onRejected);
   }
@@ -219,13 +243,16 @@ export class FakeDb {
     return new FakeQuery(this, 'delete', tableName(table));
   }
 
-  async execute(query: SQL): Promise<unknown> {
-    return this.settle({ op: 'execute', table: 'sql', values: query });
+  execute(query: SQL): Promise<unknown> {
+    return Promise.resolve(
+      this.settle({ op: 'execute', table: 'sql', values: query }),
+    );
   }
 
   transactionIsolation?: string;
-  async setTransaction(config: { isolationLevel?: string }): Promise<void> {
+  setTransaction(config: { isolationLevel?: string }): Promise<void> {
     this.transactionIsolation = config.isolationLevel;
+    return Promise.resolve();
   }
 
   async transaction<T>(run: (tx: FakeDb) => Promise<T>): Promise<T> {
@@ -265,11 +292,12 @@ export class FakeDb {
    */
   onlyCallTo(op: DbOperation, table: string): RecordedCall {
     const matches = this.callsTo(op, table);
-    if (matches.length !== 1) {
+    const [match] = matches;
+    if (!match || matches.length !== 1) {
       throw new Error(
         `fakeDb: expected exactly one ${op} on ${table}, saw ${matches.length}`,
       );
     }
-    return matches[0] as RecordedCall;
+    return match;
   }
 }

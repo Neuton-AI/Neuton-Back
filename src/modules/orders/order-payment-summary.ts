@@ -3,11 +3,18 @@ import type { OrderPaymentDto, OrderPaymentSummary } from './contracts.js';
 type Payment = Pick<OrderPaymentDto, 'kind' | 'amount'> & { occurredAt: Date };
 
 export function minorUnits(amount: string): bigint {
-  if (!/^-?\d+(?:\.\d{1,2})?$/.test(amount)) {
-    throw new RangeError('Expected a decimal amount with at most two fractional digits.');
+  const [whole, fraction, extra] = amount.split('.');
+  if (
+    whole === undefined ||
+    !/^-?\d+$/.test(whole) ||
+    extra !== undefined ||
+    (fraction !== undefined && !/^\d{1,2}$/.test(fraction))
+  ) {
+    throw new RangeError(
+      'Expected a decimal amount with at most two fractional digits.',
+    );
   }
-  const [whole, fraction = ''] = amount.split('.');
-  return BigInt(`${whole}${fraction.padEnd(2, '0')}`);
+  return BigInt(`${whole}${(fraction ?? '').padEnd(2, '0')}`);
 }
 
 function formatMinorUnits(amount: bigint): string {
@@ -33,7 +40,8 @@ export function summarizeOrderPayments(
     received += amount;
     if (payment.kind === 'deposit') {
       deposits += amount;
-      if (!firstDeposit || payment.occurredAt < firstDeposit) firstDeposit = payment.occurredAt;
+      if (!firstDeposit || payment.occurredAt < firstDeposit)
+        firstDeposit = payment.occurredAt;
     }
   }
 

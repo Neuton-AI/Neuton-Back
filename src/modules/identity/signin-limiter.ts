@@ -37,12 +37,24 @@ export interface SignInReservation {
 }
 
 export interface SignInLimiter {
-  reserve(normalizedEmail: string, sourceIp: string): Promise<SignInReservation | null>;
+  reserve(
+    normalizedEmail: string,
+    sourceIp: string,
+  ): Promise<SignInReservation | null>;
 }
 
-export function createSignInLimiter(url: string, namespace: string, secret?: string) {
+export function createSignInLimiter(
+  url: string,
+  namespace: string,
+  secret?: string,
+) {
   if (!secret) {
-    return { reserve: async () => { throw new Error('AUTH_RATE_LIMIT_KEY_SECRET is required for sign-in'); } };
+    return {
+      reserve: () =>
+        Promise.reject(
+          new Error('AUTH_RATE_LIMIT_KEY_SECRET is required for sign-in'),
+        ),
+    };
   }
   const redis = new Redis(url, {
     enableOfflineQueue: false,
@@ -52,31 +64,51 @@ export function createSignInLimiter(url: string, namespace: string, secret?: str
     connectTimeout: 1000,
     commandTimeout: 1000,
   });
-  redis.on('error', () => {});
+  redis.on('error', () => undefined);
   const limiter = new RedisSignInLimiter(redis, namespace, secret);
   return {
     reserve: limiter.reserve.bind(limiter),
-    onModuleDestroy: () => redis.disconnect(),
+    onModuleDestroy: () => {
+      redis.disconnect();
+    },
   };
 }
 
 export class RedisSignInLimiter implements SignInLimiter {
   private readonly keyPrefix: string;
+  private readonly redis: Pick<Redis, 'eval' | 'zrem'>;
+  private readonly accountKeySecret: string;
 
   constructor(
-    private readonly redis: Pick<Redis, 'eval' | 'zrem'>,
+    redis: Pick<Redis, 'eval' | 'zrem'>,
     namespace: string,
-    private readonly accountKeySecret: string,
+    accountKeySecret: string,
   ) {
+    this.redis = redis;
+    this.accountKeySecret = accountKeySecret;
     this.keyPrefix = `neuton:auth:{signin:v1:${namespace}}`;
   }
 
-  async reserve(normalizedEmail: string, sourceIp: string): Promise<SignInReservation | null> {
-    const digest = createHmac('sha256', this.accountKeySecret).update(normalizedEmail).digest('hex');
+  async reserve(
+    normalizedEmail: string,
+    sourceIp: string,
+  ): Promise<SignInReservation | null> {
+    const digest = createHmac('sha256', this.accountKeySecret)
+      .update(normalizedEmail)
+      .digest('hex');
     const accountKey = `${this.keyPrefix}:account:${digest}`;
     const ipKey = `${this.keyPrefix}:ip:${sourceIp}`;
     const attemptId = randomUUID();
-    const result = await this.redis.eval(reserveAttempt, 2, accountKey, ipKey, attemptId, windowMs, accountLimit, ipLimit);
+    const result = await this.redis.eval(
+      reserveAttempt,
+      2,
+      accountKey,
+      ipKey,
+      attemptId,
+      windowMs,
+      accountLimit,
+      ipLimit,
+    );
     if (result === 0) return null;
     if (result !== 1) throw new Error('Unexpected sign-in limiter result');
 

@@ -1,20 +1,32 @@
-import { skipWithoutDisposableDatabase, testDatabaseUrl } from './support/testEnv.js';
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { randomUUID } from 'node:crypto';
-import postgres from 'postgres';
-import { drizzle } from 'drizzle-orm/postgres-js';
+import test from 'node:test';
 import { eq } from 'drizzle-orm';
-import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
-import { versionedMutationHeaders } from './support/versionedMutation.js';
-import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
-import { recipes } from '../src/db/schema/index.js';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
 import * as tables from '../src/db/schema/index.js';
+import { recipes } from '../src/db/schema/index.js';
+import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
+import { buildCatalogApp, SHOP_ID } from './support/catalogApp.js';
+import { requireTestValue } from './support/requireTestValue.js';
+import {
+  skipWithoutDisposableDatabase,
+  testDatabaseUrl,
+} from './support/testEnv.js';
+import { versionedMutationHeaders } from './support/versionedMutation.js';
 
 const databaseUrl = testDatabaseUrl;
-test('real database rejects foreign recipe links and accepts owned links', { skip: skipWithoutDisposableDatabase }, async () => {
+test('real database rejects foreign recipe links and accepts owned links', {
+  skip: skipWithoutDisposableDatabase,
+}, async () => {
   const namespace = `links_${randomUUID().replaceAll('-', '')}`;
-  const connection = postgres(databaseUrl!, { max: 2, onnotice() {}, connection: { search_path: namespace } });
+  const connection = postgres(requireTestValue(databaseUrl), {
+    max: 2,
+    onnotice() {
+      return undefined;
+    },
+    connection: { search_path: namespace },
+  });
   const h = await buildCatalogApp();
   try {
     await connection.unsafe(`CREATE SCHEMA ${namespace};
@@ -31,7 +43,7 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
       CREATE TABLE ${namespace}.recipe_ingredients (LIKE public.recipe_ingredients INCLUDING ALL);
       CREATE TABLE ${namespace}.recipe_photos (LIKE public.recipe_photos INCLUDING ALL);`);
     const database = drizzle(connection, { schema: tables });
-    h.use({ db: database, deleteObject: async () => {} });
+    h.use({ db: database, deleteObject: () => Promise.resolve(undefined) });
     const foreignShop = randomUUID();
     const foreignCategory = randomUUID();
     const ownedCategory = randomUUID();
@@ -44,34 +56,72 @@ test('real database rejects foreign recipe links and accepts owned links', { ski
       VALUES (${foreignInventory},${foreignShop},'Foreign flour','flour','kg','g',1000,0.01),(${ownedInventory},${SHOP_ID},'Owned flour','flour','kg','g',1000,0.01)`;
     await connection`INSERT INTO recipes(id,shop_id,name,status) VALUES (${recipe},${SHOP_ID},'Original','unverified')`;
     await connection`INSERT INTO document_versions(shop_id,id,kind,updated_at) VALUES (${SHOP_ID},${recipe},'recipe',100)`;
-    const ingredient = { extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 1, rawSrcUnit: 'kg', inventoryItemId: foreignInventory };
+    const ingredient = {
+      extractedName: 'Flour',
+      rawMaterialName: 'Flour',
+      quantity: 1,
+      rawSrcUnit: 'kg',
+      inventoryItemId: foreignInventory,
+    };
     for (const method of ['POST', 'PATCH'] as const) {
       const url = `/api/v1/recipes${method === 'PATCH' ? `/${recipe}` : ''}`;
-      for (const payload of [{ name: 'Blocked', ingredients: [ingredient] }, { name: 'Blocked', categoryId: foreignCategory, ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }] }]) {
-        const headers = method === 'PATCH' ? versionedMutationHeaders() : undefined;
+      for (const payload of [
+        { name: 'Blocked', ingredients: [ingredient] },
+        {
+          name: 'Blocked',
+          categoryId: foreignCategory,
+          ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }],
+        },
+      ]) {
+        const headers =
+          method === 'PATCH' ? versionedMutationHeaders() : undefined;
         const response = await h.app.inject({ method, url, payload, headers });
         assert.equal(response.statusCode, 403, response.body);
       }
     }
-    const verification = await h.app.inject({ method: 'POST', url: `/api/v1/recipes/${recipe}/verify`,
-      payload: { ingredients: [ingredient] }, headers: versionedMutationHeaders() });
+    const verification = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/recipes/${recipe}/verify`,
+      payload: { ingredients: [ingredient] },
+      headers: versionedMutationHeaders(),
+    });
     assert.equal(verification.statusCode, 403, verification.body);
-    assert.deepEqual([...(await connection`SELECT name,status FROM recipes`)], [{ name: 'Original', status: 'unverified' }]);
-    const valid = await h.app.inject({ method: 'POST', url: '/api/v1/recipes', payload: { name: 'Valid', categoryId: ownedCategory, ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }] } });
+    assert.deepEqual(
+      [...(await connection`SELECT name,status FROM recipes`)],
+      [{ name: 'Original', status: 'unverified' }],
+    );
+    const valid = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/recipes',
+      payload: {
+        name: 'Valid',
+        categoryId: ownedCategory,
+        ingredients: [{ ...ingredient, inventoryItemId: ownedInventory }],
+      },
+    });
     assert.equal(valid.statusCode, 201, valid.body);
-    assert.equal((await connection`SELECT inventory_item_id FROM recipe_ingredients`)[0]?.inventory_item_id, ownedInventory);
+    assert.equal(
+      (await connection`SELECT inventory_item_id FROM recipe_ingredients`)[0]
+        ?.inventory_item_id,
+      ownedInventory,
+    );
 
     // Historical malformed links must not reveal another shop's stock/costs.
     await connection`INSERT INTO recipe_ingredients(shop_id,recipe_id,inventory_item_id,extracted_name,raw_material_name,raw_src_unit,quantity,base_unit,base_unit_amount)
       VALUES (${SHOP_ID},${recipe},${foreignInventory},'Original flour','flour','kg',1,'g',1000)`;
-    const [row] = await database.select().from(recipes).where(eq(recipes.id, recipe));
+    const [row] = await database
+      .select()
+      .from(recipes)
+      .where(eq(recipes.id, recipe));
     assert.ok(row);
     // Keep the global-price join inside this isolated fixture as well.
-    await connection.unsafe(`CREATE TABLE ${namespace}.general_prices (LIKE public.general_prices INCLUDING ALL)`);
+    await connection.unsafe(
+      `CREATE TABLE ${namespace}.general_prices (LIKE public.general_prices INCLUDING ALL)`,
+    );
     const costing = await costRecipe(SHOP_ID, row, '30', '25', database);
     assert.equal(costing.costComplete, false);
     assert.equal(costing.ingredients[0]?.retrievedName, 'Original flour');
-    assert.equal(costing.ingredients[0]?.currentQuantity, 0);
+    assert.equal(costing.ingredients.at(0)?.currentQuantity, 0);
   } finally {
     await h.close();
     await connection.unsafe(`DROP SCHEMA IF EXISTS ${namespace} CASCADE`);

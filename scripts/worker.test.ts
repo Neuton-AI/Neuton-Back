@@ -1,25 +1,32 @@
+import { asyncTestResult } from './support/asyncTestResult.js';
 import { priceResult } from './support/priceResult.js';
+import { requireTestValue } from './support/requireTestValue.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { UnrecoverableError, type Job } from 'bullmq';
-import type {
-  ReceiptExtraction,
-  RecipeExtraction,
-} from '../src/lib/gemini.js';
-import type { ProcessingDocument } from '../src/modules/processing/contracts.js';
-import type { MediaJobData } from '../src/lib/queue.js';
+import { UnrecoverableError } from 'bullmq';
+import type { ReceiptExtraction, RecipeExtraction } from '../src/lib/gemini.js';
 import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
+import type {
+  ProcessingDocument,
+  ProcessingJob,
+} from '../src/modules/processing/contracts.js';
 import {
   findOrCreateInventoryItem,
-  processRecipe,
   processReceipt,
+  processRecipe,
   recordFinalJobFailure,
   recordTerminalFailure,
   runJob,
   type WorkerDeps,
 } from '../src/worker.js';
-import { availableRecipeQuota, FakeDb, type FakeResponses } from './support/fakeDb.js';
+import {
+  availableRecipeQuota,
+  FakeDb,
+  type FakeResponses,
+} from './support/fakeDb.js';
+import { testDatabase } from './support/testDatabase.js';
+import { readTestResponseField } from './support/testResponse.js';
 
 const SHOP_ID = '11111111-1111-1111-1111-111111111111';
 const UPLOAD_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -35,13 +42,19 @@ interface ExtractionStubs {
 interface Harness {
   db: FakeDb;
   deps: WorkerDeps;
-  job: Job<MediaJobData>;
+  job: ProcessingJob & {
+    getState: () => Promise<'unknown'>;
+  };
   jobData: ProcessingDocument;
   /** Records the storage key and payload the handler handed to the extractors. */
   extracted: { storagePath: string | null; mimeType: string; data: string }[];
 }
 
-const DEFAULT_SHOP = { hourlyLaborCost: '0', targetProfitMargin: '0.00', countryCode: 'ES' };
+const DEFAULT_SHOP = {
+  hourlyLaborCost: '0',
+  targetProfitMargin: '0.00',
+  countryCode: 'ES',
+};
 
 /**
  * Every handler now starts by confirming the shop still exists: a shop deleted
@@ -61,12 +74,18 @@ function shopResponses(responses: FakeResponses = {}): FakeResponses {
   return { ...responses, 'select:shops': [...scripted, last, last] };
 }
 
-function harness(options: {
-  responses?: FakeResponses;
-  extractions?: ExtractionStubs;
-  data?: Partial<ProcessingDocument>;
-} = {}): Harness {
-  const db = new FakeDb({ ...availableRecipeQuota, 'select:recipes': [[RECIPE_ROW]], ...shopResponses(options.responses) });
+function harness(
+  options: {
+    responses?: FakeResponses;
+    extractions?: ExtractionStubs;
+    data?: Partial<ProcessingDocument>;
+  } = {},
+): Harness {
+  const db = new FakeDb({
+    ...availableRecipeQuota,
+    'select:recipes': [[RECIPE_ROW]],
+    ...shopResponses(options.responses),
+  });
   const extracted: Harness['extracted'] = [];
   const jobData: ProcessingDocument = {
     shopId: SHOP_ID,
@@ -75,28 +94,37 @@ function harness(options: {
     uploadId: UPLOAD_ID,
     quotaLeaseToken: LEASE,
     documentId: options.data?.kind === 'recipe' ? RECIPE_ROW.id : 'rcpt-1',
-    sources: [{
-      sourceId: UPLOAD_ID, storagePath: STORAGE_PATH, contentType: 'image/jpeg',
-      byteSize: 2, originalFilename: 'receipt.jpg',
-    }],
+    sources: [
+      {
+        sourceId: UPLOAD_ID,
+        storagePath: STORAGE_PATH,
+        contentType: 'image/jpeg',
+        byteSize: 2,
+        originalFilename: 'receipt.jpg',
+      },
+    ],
     ...options.data,
   };
 
   const record = (mimeType: string, data: string) => {
-    extracted.push({ storagePath: jobData.sources[0]?.storagePath ?? null, mimeType, data });
+    extracted.push({
+      storagePath: jobData.sources[0]?.storagePath ?? null,
+      mimeType,
+      data,
+    });
   };
 
   const deps: WorkerDeps = {
-    db: db as unknown as WorkerDeps['db'],
-    searchProductForCountry: () => async () => [],
-    getObjectBytes: async () => new Uint8Array([104, 105]),
-    extractReceipt: async (input) => {
+    db: testDatabase(db),
+    searchProductForCountry: () => () => Promise.resolve([]),
+    getObjectBytes: () => Promise.resolve(new Uint8Array([104, 105])),
+    extractReceipt: (input) => {
       record(input.mimeType, input.data);
-      return options.extractions?.receipt ?? null;
+      return Promise.resolve(options.extractions?.receipt ?? null);
     },
-    extractRecipe: async (input) => {
+    extractRecipe: (input) => {
       record(input.mimeType, input.data);
-      return options.extractions?.recipe ?? null;
+      return Promise.resolve(options.extractions?.recipe ?? null);
     },
   };
 
@@ -105,15 +133,23 @@ function harness(options: {
     deps,
     jobData,
     extracted,
-    job: { 
-      id: 'job-1', 
-      data: jobData,
-      updateProgress: async () => {},
-    } as unknown as Job<MediaJobData>,
+    job: {
+      id: 'job-1',
+      getState: () =>
+        asyncTestResult(() => assert.fail('Unexpected job state lookup')),
+      updateProgress: () => Promise.resolve(undefined),
+    },
   };
 }
 
-function receipt(overrides: Partial<ReceiptExtraction> = {}): ReceiptExtraction {
+function insertedRows(values: unknown): unknown[] {
+  assert.ok(Array.isArray(values));
+  return values;
+}
+
+function receipt(
+  overrides: Partial<ReceiptExtraction> = {},
+): ReceiptExtraction {
   return {
     merchantName: 'Shufersal',
     receiptDate: '2026-09-30',
@@ -125,7 +161,13 @@ function receipt(overrides: Partial<ReceiptExtraction> = {}): ReceiptExtraction 
         rawName: 'Flour',
         rawMaterialName: 'Wheat flour',
         quantity: 2,
-        rawSku: null, isSkuEnriched: false, rawSrcUnit: 'kg', srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: 'kg',
+        rawSku: null,
+        isSkuEnriched: false,
+        rawSrcUnit: 'kg',
+        srcUnitAmount: null,
+        baseUnit: null,
+        baseUnitAmount: null,
+        srcUnit: 'kg',
         unitPrice: 3.5,
         totalPrice: 7,
         confidence: 0.9123,
@@ -147,14 +189,22 @@ const ONE_ITEM_EXTRACTED = {
 test('inventory lookup: a blank name is rejected without touching the database', async () => {
   const { db, deps } = harness();
 
-  assert.equal(await findOrCreateInventoryItem(deps, SHOP_ID, '   ', 'kg'), null);
+  assert.equal(
+    await findOrCreateInventoryItem(deps, SHOP_ID, '   ', 'kg'),
+    null,
+  );
   assert.equal(db.calls.length, 0);
 });
 
 test('inventory lookup: an exact name match short-circuits the fuzzy search', async () => {
-  const { db, deps } = harness({ responses: { 'select:inventoryItems': [[{ id: 'inv-1', name: 'Flour' }]] } });
+  const { db, deps } = harness({
+    responses: { 'select:inventoryItems': [[{ id: 'inv-1', name: 'Flour' }]] },
+  });
 
-  assert.equal(await findOrCreateInventoryItem(deps, SHOP_ID, ' Flour ', 'kg'), 'inv-1');
+  assert.equal(
+    await findOrCreateInventoryItem(deps, SHOP_ID, ' Flour ', 'kg'),
+    'inv-1',
+  );
   assert.equal(db.callsTo('select', 'inventoryItems').length, 1);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
 });
@@ -164,17 +214,26 @@ test('inventory lookup: a substring match reuses the row instead of inserting', 
     responses: { 'select:inventoryItems': [[{ id: 'inv-2', name: 'Flour' }]] },
   });
 
-  assert.equal(await findOrCreateInventoryItem(deps, SHOP_ID, 'flour', 'kg'), 'inv-2');
+  assert.equal(
+    await findOrCreateInventoryItem(deps, SHOP_ID, 'flour', 'kg'),
+    'inv-2',
+  );
   assert.equal(db.callsTo('select', 'inventoryItems').length, 1);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
 });
 
 test('inventory lookup: an unknown name is created at zero stock', async () => {
   const { db, deps } = harness({
-    responses: { 'select:inventoryItems': [[]], 'insert:inventoryItems': [[{ id: 'inv-3' }]] },
+    responses: {
+      'select:inventoryItems': [[]],
+      'insert:inventoryItems': [[{ id: 'inv-3' }]],
+    },
   });
 
-  assert.equal(await findOrCreateInventoryItem(deps, SHOP_ID, '  Tahini ', 'kg'), 'inv-3');
+  assert.equal(
+    await findOrCreateInventoryItem(deps, SHOP_ID, '  Tahini ', 'kg'),
+    'inv-3',
+  );
   assert.deepEqual(db.onlyCallTo('insert', 'inventoryItems').values, {
     shopId: SHOP_ID,
     name: 'Tahini',
@@ -201,11 +260,19 @@ test('inventory lookup: only the six known units are stored, anything else becom
 
   for (const [supplied, expected] of cases) {
     const { db, deps } = harness({
-      responses: { 'select:inventoryItems': [[]], 'insert:inventoryItems': [[{ id: 'inv-4' }]] },
+      responses: {
+        'select:inventoryItems': [[]],
+        'insert:inventoryItems': [[{ id: 'inv-4' }]],
+      },
     });
     await findOrCreateInventoryItem(deps, SHOP_ID, 'Saffron', supplied);
-    const created = db.onlyCallTo('insert', 'inventoryItems').values as { unit: string };
-    assert.equal(created.unit, expected, `unit ${String(supplied)} became ${created.unit}`);
+    const created = db.onlyCallTo('insert', 'inventoryItems').values;
+    const unit = readTestResponseField(created, 'unit');
+    assert.equal(
+      unit,
+      expected,
+      `unit ${String(supplied)} became ${String(unit)}`,
+    );
   }
 });
 
@@ -213,32 +280,55 @@ test('inventory lookup: only the six known units are stored, anything else becom
 // processReceipt
 // ---------------------------------------------------------------------------
 
-test('receipt: hands a receipt to review inside one transaction when ranked search fails', async t => {
+test('receipt: hands a receipt to review inside one transaction when ranked search fails', async (t) => {
   const { db, deps, job, jobData } = harness({
-    responses: { 'select:receipts': [[{ id: 'rcpt-1' }]], ...ONE_ITEM_EXTRACTED },
+    responses: {
+      'select:receipts': [[{ id: 'rcpt-1' }]],
+      ...ONE_ITEM_EXTRACTED,
+    },
     extractions: { receipt: receipt() },
   });
 
   const requests: URL[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
-    requests.push(url);
-    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
-    if (url.searchParams.has('alternativeQuery')) {
-      return Response.json({ error: { code: 'UNAVAILABLE' } }, { status: 503 });
-    }
-    return Response.json([]);
-  });
+  t.mock.method(globalThis, 'fetch', (url: URL, init: RequestInit) =>
+    asyncTestResult(() => {
+      requests.push(url);
+      assert.equal(
+        new Headers(init.headers).get('authorization'),
+        'Bearer synthetic-scrapy-key',
+      );
+      if (url.searchParams.has('alternativeQuery')) {
+        return Response.json(
+          { error: { code: 'UNAVAILABLE' } },
+          { status: 503 },
+        );
+      }
+      return Response.json([]);
+    }),
+  );
   deps.searchProductForCountry = searchProductForCountry;
   await processReceipt(deps, jobData, job);
 
-  assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
-    { country: 'ES', queryType: 'name', q: 'Flour' },
-    { country: 'ES', queryType: 'name', q: 'Flour', alternativeQuery: 'Wheat flour' },
-  ]);
+  assert.deepEqual(
+    requests.map((url) => Object.fromEntries(url.searchParams)),
+    [
+      { country: 'ES', queryType: 'name', q: 'Flour' },
+      {
+        country: 'ES',
+        queryType: 'name',
+        q: 'Flour',
+        alternativeQuery: 'Wheat flour',
+      },
+    ],
+  );
   assert.equal(db.transactionCount, 1);
 
   const removal = db.onlyCallTo('delete', 'receiptItems');
-  assert.equal(removal.inTransaction, true, 'old lines must be removed inside the transaction');
+  assert.equal(
+    removal.inTransaction,
+    true,
+    'old lines must be removed inside the transaction',
+  );
 
   const line = db.onlyCallTo('insert', 'receiptItems');
   assert.equal(line.inTransaction, true);
@@ -262,27 +352,70 @@ test('receipt: hands a receipt to review inside one transaction when ranked sear
     confidence: '0.912',
   });
 
-  const header = db.callsTo('update', 'receipts').find((c) => c.set?.status === 'unverified')!;
-  const patch = header.set as Record<string, unknown>;
+  const header = requireTestValue(
+    db
+      .callsTo('update', 'receipts')
+      .find((c) => c.set?.status === 'unverified'),
+  );
+  const patch = requireTestValue(header.set);
   assert.equal(patch.status, 'unverified');
-  assert.equal(patch.progressStage, 'completed', 'the worker is done even though the receipt is not');
+  assert.equal(
+    patch.progressStage,
+    'completed',
+    'the worker is done even though the receipt is not',
+  );
   assert.equal(patch.progressMessage, 'Ready for verification');
   assert.equal(patch.totalAmount, '7.00');
   assert.equal(patch.taxAmount, '12.30');
   assert.equal(patch.currency, 'ILS');
   assert.equal(patch.receiptDate, '2026-09-30');
   assert.equal(patch.merchantName, 'Shufersal');
-  assert.equal(patch.errorMessage, null, 'a previous failure message must be cleared');
+  assert.equal(
+    patch.errorMessage,
+    null,
+    'a previous failure message must be cleared',
+  );
 });
 
 test('receipt: the header total falls back to the sum of the line totals', async () => {
   const { db, deps, job, jobData } = harness({
-    responses: { 'select:receipts': [[{ id: 'rcpt-1' }]], ...ONE_ITEM_EXTRACTED },
+    responses: {
+      'select:receipts': [[{ id: 'rcpt-1' }]],
+      ...ONE_ITEM_EXTRACTED,
+    },
     extractions: {
       receipt: receipt({
         items: [
-          { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSku: null, isSkuEnriched: false, rawSrcUnit: 'kg', srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: null, unitPrice: 3.5, totalPrice: 7, confidence: 0.9 },
-          { rawName: 'Oil', rawMaterialName: 'Oil', quantity: 1, rawSku: null, isSkuEnriched: false, rawSrcUnit: null, srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: 'l', unitPrice: 10, totalPrice: null, confidence: 0.5 },
+          {
+            rawName: 'Flour',
+            rawMaterialName: 'Flour',
+            quantity: 2,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: 'kg',
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: null,
+            unitPrice: 3.5,
+            totalPrice: 7,
+            confidence: 0.9,
+          },
+          {
+            rawName: 'Oil',
+            rawMaterialName: 'Oil',
+            quantity: 1,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: null,
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: 'l',
+            unitPrice: 10,
+            totalPrice: null,
+            confidence: 0.5,
+          },
         ],
       }),
     },
@@ -290,19 +423,34 @@ test('receipt: the header total falls back to the sum of the line totals', async
 
   await processReceipt(deps, jobData, job);
 
-  const patch = db.callsTo('update', 'receipts').find((c) => c.set?.status === 'unverified')!.set as Record<string, unknown>;
+  const patch = requireTestValue(
+    requireTestValue(
+      db
+        .callsTo('update', 'receipts')
+        .find((c) => c.set?.status === 'unverified'),
+    ).set,
+  );
   assert.equal(patch.totalAmount, '7.00');
 });
 
 test('receipt: a total reported by the model wins over the derived sum', async () => {
   const { db, deps, job, jobData } = harness({
-    responses: { 'select:receipts': [[{ id: 'rcpt-1' }]], ...ONE_ITEM_EXTRACTED },
+    responses: {
+      'select:receipts': [[{ id: 'rcpt-1' }]],
+      ...ONE_ITEM_EXTRACTED,
+    },
     extractions: { receipt: receipt({ totalAmount: 42.5 }) },
   });
 
   await processReceipt(deps, jobData, job);
 
-  const patch = db.callsTo('update', 'receipts').find((c) => c.set?.status === 'unverified')!.set as Record<string, unknown>;
+  const patch = requireTestValue(
+    requireTestValue(
+      db
+        .callsTo('update', 'receipts')
+        .find((c) => c.set?.status === 'unverified'),
+    ).set,
+  );
   assert.equal(patch.totalAmount, '42.50');
 });
 
@@ -311,7 +459,8 @@ test('runJob: a missing receipt stops before reading storage or writing a docume
     extractions: { receipt: receipt() },
   });
   db.prepend('select', 'receipts', []);
-  deps.getObjectBytes = async () => assert.fail('Missing receipt must stop processing');
+  deps.getObjectBytes = () =>
+    asyncTestResult(() => assert.fail('Missing receipt must stop processing'));
 
   await runJob(jobData, job, deps);
 
@@ -330,7 +479,21 @@ test('receipt: unreadable fields are stored as null rather than as placeholders'
       receipt: receipt({
         taxAmount: null,
         items: [
-          { rawName: 'Mystery', rawMaterialName: 'Mystery', quantity: null, rawSku: null, isSkuEnriched: false, rawSrcUnit: null, srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: null, unitPrice: null, totalPrice: null, confidence: null },
+          {
+            rawName: 'Mystery',
+            rawMaterialName: 'Mystery',
+            quantity: null,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: null,
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: null,
+            unitPrice: null,
+            totalPrice: null,
+            confidence: null,
+          },
         ],
       }),
     },
@@ -338,14 +501,20 @@ test('receipt: unreadable fields are stored as null rather than as placeholders'
 
   await processReceipt(deps, jobData, job);
 
-  const line = db.onlyCallTo('insert', 'receiptItems').values as Record<string, unknown>;
-  assert.equal(line.quantity, null);
-  assert.equal(line.unitPrice, null);
-  assert.equal(line.totalPrice, null);
-  assert.equal(line.confidence, null);
-  assert.equal(line.srcUnit, null);
+  const line = db.onlyCallTo('insert', 'receiptItems').values;
+  assert.equal(readTestResponseField(line, 'quantity'), null);
+  assert.equal(readTestResponseField(line, 'unitPrice'), null);
+  assert.equal(readTestResponseField(line, 'totalPrice'), null);
+  assert.equal(readTestResponseField(line, 'confidence'), null);
+  assert.equal(readTestResponseField(line, 'srcUnit'), null);
 
-  const patch = db.callsTo('update', 'receipts').find((c) => c.set?.status === 'unverified')!.set as Record<string, unknown>;
+  const patch = requireTestValue(
+    requireTestValue(
+      db
+        .callsTo('update', 'receipts')
+        .find((c) => c.set?.status === 'unverified'),
+    ).set,
+  );
   assert.equal(patch.taxAmount, null);
   assert.equal(patch.totalAmount, '0.00');
 });
@@ -360,7 +529,21 @@ test('receipt: a missing line total is derived from quantity x unit price', asyn
       receipt: receipt({
         totalAmount: null,
         items: [
-          { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSku: null, isSkuEnriched: false, rawSrcUnit: 'kg', srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: null, unitPrice: 3.5, totalPrice: null, confidence: 1 },
+          {
+            rawName: 'Flour',
+            rawMaterialName: 'Flour',
+            quantity: 2,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: 'kg',
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: null,
+            unitPrice: 3.5,
+            totalPrice: null,
+            confidence: 1,
+          },
         ],
       }),
     },
@@ -368,9 +551,9 @@ test('receipt: a missing line total is derived from quantity x unit price', asyn
 
   await processReceipt(deps, jobData, job);
 
-  const line = db.onlyCallTo('insert', 'receiptItems').values as Record<string, unknown>;
-  assert.equal(line.totalPrice, '7.00');
-  assert.equal(line.unitPrice, '3.5000');
+  const line = db.onlyCallTo('insert', 'receiptItems').values;
+  assert.equal(readTestResponseField(line, 'totalPrice'), '7.00');
+  assert.equal(readTestResponseField(line, 'unitPrice'), '3.5000');
 });
 
 test('receipt: a missing unit price is derived from total / quantity', async () => {
@@ -383,7 +566,21 @@ test('receipt: a missing unit price is derived from total / quantity', async () 
       receipt: receipt({
         totalAmount: null,
         items: [
-          { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSku: null, isSkuEnriched: false, rawSrcUnit: 'kg', srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: null, unitPrice: null, totalPrice: 7, confidence: 1 },
+          {
+            rawName: 'Flour',
+            rawMaterialName: 'Flour',
+            quantity: 2,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: 'kg',
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: null,
+            unitPrice: null,
+            totalPrice: 7,
+            confidence: 1,
+          },
         ],
       }),
     },
@@ -391,9 +588,9 @@ test('receipt: a missing unit price is derived from total / quantity', async () 
 
   await processReceipt(deps, jobData, job);
 
-  const line = db.onlyCallTo('insert', 'receiptItems').values as Record<string, unknown>;
-  assert.equal(line.unitPrice, '3.5000');
-  assert.equal(line.totalPrice, '7.00');
+  const line = db.onlyCallTo('insert', 'receiptItems').values;
+  assert.equal(readTestResponseField(line, 'unitPrice'), '3.5000');
+  assert.equal(readTestResponseField(line, 'totalPrice'), '7.00');
 });
 
 test('receipt: derivation never divides by zero or invents from nothing', async () => {
@@ -406,8 +603,36 @@ test('receipt: derivation never divides by zero or invents from nothing', async 
       receipt: receipt({
         totalAmount: null,
         items: [
-          { rawName: 'ZeroQty', rawMaterialName: 'ZeroQty', quantity: 0, rawSku: null, isSkuEnriched: false, rawSrcUnit: 'kg', srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: null, unitPrice: null, totalPrice: 7, confidence: 1 },
-          { rawName: 'Mystery', rawMaterialName: 'Mystery', quantity: null, rawSku: null, isSkuEnriched: false, rawSrcUnit: null, srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: null, unitPrice: null, totalPrice: null, confidence: null },
+          {
+            rawName: 'ZeroQty',
+            rawMaterialName: 'ZeroQty',
+            quantity: 0,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: 'kg',
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: null,
+            unitPrice: null,
+            totalPrice: 7,
+            confidence: 1,
+          },
+          {
+            rawName: 'Mystery',
+            rawMaterialName: 'Mystery',
+            quantity: null,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: null,
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: null,
+            unitPrice: null,
+            totalPrice: null,
+            confidence: null,
+          },
         ],
       }),
     },
@@ -415,11 +640,11 @@ test('receipt: derivation never divides by zero or invents from nothing', async 
 
   await processReceipt(deps, jobData, job);
 
-  const lines = db.callsTo('insert', 'receiptItems').map((c) => c.values as Record<string, unknown>);
-  assert.equal(lines[0]!.unitPrice, null);
-  assert.equal(lines[0]!.totalPrice, '7.00');
-  assert.equal(lines[1]!.unitPrice, null);
-  assert.equal(lines[1]!.totalPrice, null);
+  const lines = db.callsTo('insert', 'receiptItems').map((c) => c.values);
+  assert.equal(readTestResponseField(lines, 0, 'unitPrice'), null);
+  assert.equal(readTestResponseField(lines, 0, 'totalPrice'), '7.00');
+  assert.equal(readTestResponseField(lines, 1, 'unitPrice'), null);
+  assert.equal(readTestResponseField(lines, 1, 'totalPrice'), null);
 });
 
 test('receipt: extraction never touches inventory, however well-formed the line is', async () => {
@@ -432,7 +657,21 @@ test('receipt: extraction never touches inventory, however well-formed the line 
       receipt: receipt({
         totalAmount: 7,
         items: [
-          { rawName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSku: null, isSkuEnriched: false, rawSrcUnit: 'kg', srcUnitAmount: null, baseUnit: null, baseUnitAmount: null, srcUnit: null, unitPrice: 3.5, totalPrice: 7, confidence: 1 },
+          {
+            rawName: 'Flour',
+            rawMaterialName: 'Flour',
+            quantity: 2,
+            rawSku: null,
+            isSkuEnriched: false,
+            rawSrcUnit: 'kg',
+            srcUnitAmount: null,
+            baseUnit: null,
+            baseUnitAmount: null,
+            srcUnit: null,
+            unitPrice: 3.5,
+            totalPrice: 7,
+            confidence: 1,
+          },
         ],
       }),
     },
@@ -443,9 +682,21 @@ test('receipt: extraction never touches inventory, however well-formed the line 
   // A fully-priced line with a quantity and a unit is exactly the case that
   // used to move stock. Since N-28 nothing does, so a wrong AI reading can only
   // cost a reviewer's time — never the on-hand count.
-  assert.equal(db.callsTo('select', 'inventoryItems').length, 0, 'no SKU lookup');
-  assert.equal(db.callsTo('insert', 'inventoryItems').length, 0, 'no SKU created');
-  assert.equal(db.callsTo('update', 'inventoryItems').length, 0, 'no stock moved');
+  assert.equal(
+    db.callsTo('select', 'inventoryItems').length,
+    0,
+    'no SKU lookup',
+  );
+  assert.equal(
+    db.callsTo('insert', 'inventoryItems').length,
+    0,
+    'no SKU created',
+  );
+  assert.equal(
+    db.callsTo('update', 'inventoryItems').length,
+    0,
+    'no stock moved',
+  );
 });
 
 test('receipt: an unusable model response fails the job', async () => {
@@ -499,8 +750,22 @@ const RECIPE = {
   allergens: ['gluten'],
   steps: [{ stepNumber: 1, instruction: 'Bake.' }],
   ingredients: [
-    { extractedName: 'Flour', rawMaterialName: 'Flour', quantity: 2, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
-    { extractedName: 'Salt', rawMaterialName: 'Salt', quantity: 0.25, rawSrcUnit: 'kg', baseUnit: null, baseUnitAmount: null },
+    {
+      extractedName: 'Flour',
+      rawMaterialName: 'Flour',
+      quantity: 2,
+      rawSrcUnit: 'kg',
+      baseUnit: null,
+      baseUnitAmount: null,
+    },
+    {
+      extractedName: 'Salt',
+      rawMaterialName: 'Salt',
+      quantity: 0.25,
+      rawSrcUnit: 'kg',
+      baseUnit: null,
+      baseUnitAmount: null,
+    },
   ],
 };
 
@@ -509,10 +774,18 @@ function recipeHarness(options: Parameters<typeof harness>[0] = {}) {
 }
 
 test('recipe: stores the recipe and links only the ingredients it could price', async () => {
-  const flour = { id: 'inv-flour', rawMaterialName: 'Flour', name: 'Flour', baseUnit: 'g', cost: '0.01' };
+  const flour = {
+    id: 'inv-flour',
+    rawMaterialName: 'Flour',
+    name: 'Flour',
+    baseUnit: 'g',
+    cost: '0.01',
+  };
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
-      'select:shops': [[{ hourlyLaborCost: '12.00', targetProfitMargin: '30.00' }]],
+      'select:shops': [
+        [{ hourlyLaborCost: '12.00', targetProfitMargin: '30.00' }],
+      ],
       'select:inventoryItems': [[flour], [flour]],
       'insert:inventoryItems': [[{ id: 'inv-flour' }]],
       'insert:recipeIngredients': [[]],
@@ -522,13 +795,15 @@ test('recipe: stores the recipe and links only the ingredients it could price', 
 
   await processRecipe(deps, jobData, job);
 
-  const recipeRow = db.callsTo('update', 'recipes').at(-1)?.set as Record<string, unknown>;
+  const recipeRow = requireTestValue(
+    db.callsTo('update', 'recipes').at(-1)?.set,
+  );
   assert.equal(recipeRow.name, 'Focaccia');
   assert.equal(recipeRow.yieldQuantity, '8.000');
   assert.equal(recipeRow.yieldUnit, 'trays');
   assert.equal(recipeRow.prepTimeMinutes, 30);
 
-  const bill = db.onlyCallTo('insert', 'recipeIngredients').values as Array<Record<string, unknown>>;
+  const bill = db.onlyCallTo('insert', 'recipeIngredients').values;
   assert.deepEqual(bill, [
     {
       shopId: SHOP_ID,
@@ -555,8 +830,10 @@ test('recipe: stores the recipe and links only the ingredients it could price', 
   ]);
 
   const createdCalls = db.callsTo('insert', 'inventoryItems');
-  assert.ok(createdCalls.length === 0, 'SKU creation must not happen for recipe path');
-
+  assert.ok(
+    createdCalls.length === 0,
+    'SKU creation must not happen for recipe path',
+  );
 });
 
 test('recipe: a duplicate name is suffixed instead of failing the job', async () => {
@@ -573,48 +850,88 @@ test('recipe: a duplicate name is suffixed instead of failing the job', async ()
 
     await processRecipe(deps, jobData, job);
 
-    const recipeRow = db.callsTo('update', 'recipes').at(-1)?.set as Record<string, unknown>;
+    const recipeRow = requireTestValue(
+      db.callsTo('update', 'recipes').at(-1)?.set,
+    );
     assert.equal(recipeRow.name, expected);
   }
 });
 
-test('recipe: extraction search the full ingredient phrase before committing', async t => {
+test('recipe: extraction search the full ingredient phrase before committing', async (t) => {
   const rawMaterialName = 'Unsweetened oat milk';
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
       'insert:generalPrices': [[{ id: 'price-1' }]],
     },
-    extractions: { recipe: { ...RECIPE, ingredients: [{ ...RECIPE.ingredients[0]!, rawMaterialName }] } },
+    extractions: {
+      recipe: {
+        ...RECIPE,
+        ingredients: [
+          { ...requireTestValue(RECIPE.ingredients[0]), rawMaterialName },
+        ],
+      },
+    },
   });
   const requests: URL[] = [];
-  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
-    requests.push(url);
-    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-scrapy-key');
-    assert.equal(db.transactionCount, 0, 'external searches precede the save transaction');
-    return Response.json([priceResult({ countryCode: 'ES', itemName: rawMaterialName, itemPrice: '5', unitQty: 'kg', quantity: '1' })]);
-  });
+  const fetchMock = t.mock.method(
+    globalThis,
+    'fetch',
+    (url: URL, init: RequestInit) =>
+      asyncTestResult(() => {
+        requests.push(url);
+        assert.equal(
+          new Headers(init.headers).get('authorization'),
+          'Bearer synthetic-scrapy-key',
+        );
+        assert.equal(
+          db.transactionCount,
+          0,
+          'external searches precede the save transaction',
+        );
+        return Response.json([
+          priceResult({
+            countryCode: 'ES',
+            itemName: rawMaterialName,
+            itemPrice: '5',
+            unitQty: 'kg',
+            quantity: '1',
+          }),
+        ]);
+      }),
+  );
   deps.searchProductForCountry = searchProductForCountry;
   try {
     await processRecipe(deps, jobData, job);
   } finally {
     fetchMock.mock.restore();
   }
-  assert.deepEqual(requests.map(url => Object.fromEntries(url.searchParams)), [
-    { country: 'ES', queryType: 'name', q: rawMaterialName },
-  ]);
+  assert.deepEqual(
+    requests.map((url) => Object.fromEntries(url.searchParams)),
+    [{ country: 'ES', queryType: 'name', q: rawMaterialName }],
+  );
   const insert = db.onlyCallTo('insert', 'recipeIngredients');
-  const [ingredient] = insert.values as { generalPriceId: string }[];
-  assert.equal(ingredient?.generalPriceId, 'price-1');
-  assert.equal((db.onlyCallTo('insert', 'generalPrices').values as { countryCode: string }).countryCode, 'ES');
+  assert.equal(
+    readTestResponseField(insert.values, 0, 'generalPriceId'),
+    'price-1',
+  );
+  assert.equal(
+    readTestResponseField(
+      db.onlyCallTo('insert', 'generalPrices').values,
+      'countryCode',
+    ),
+    'ES',
+  );
   assert.equal(insert.inTransaction, true);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
 });
 
 test('recipe: queue redelivery preserves completed extractions and verified recipes', async () => {
   for (const status of ['unverified', 'verified']) {
-    const { db, deps, job, jobData, extracted } = recipeHarness({ responses: {
-      'select:recipes': [[{ id: 'rec-1', status }]],
-    } });
+    const { db, deps, job, jobData, extracted } = recipeHarness({
+      responses: {
+        'select:recipes': [[{ id: 'rec-1', status }]],
+      },
+    });
     await processRecipe(deps, jobData, job);
     assert.equal(extracted.length, 0);
     assert.equal(db.callsTo('update', 'recipes').length, 0);
@@ -626,35 +943,85 @@ test('recipe: missing inventory cost and contradictory top search results leave 
   const flour = { id: 'inv-flour', name: 'Flour', baseUnit: 'g', cost: null };
   const { db, deps, job, jobData } = recipeHarness({
     responses: { 'select:inventoryItems': [[flour], [flour]] },
-    extractions: { recipe: { ...RECIPE, ingredients: [
-      RECIPE.ingredients[0]!,
-      { ...RECIPE.ingredients[0]!, extractedName: 'Almond flour', rawMaterialName: 'Almond flour',
-        canonicalIngredient: 'almond_flour' },
-    ] } },
+    extractions: {
+      recipe: {
+        ...RECIPE,
+        ingredients: [
+          requireTestValue(RECIPE.ingredients[0]),
+          {
+            ...requireTestValue(RECIPE.ingredients[0]),
+            extractedName: 'Almond flour',
+            rawMaterialName: 'Almond flour',
+            canonicalIngredient: 'almond_flour',
+          },
+        ],
+      },
+    },
   });
   const queries: string[] = [];
-  deps.searchProductForCountry = () => async (query) => {
-    queries.push(query);
-    return [
-      priceResult({ itemName: 'Wheat flour', itemPrice: '10', quantity: '1', unitQty: 'kg', score: 9 }),
-      priceResult({ itemName: 'Almond flour', itemPrice: '10', quantity: '1', unitQty: 'kg', score: 8 }),
-    ];
-  };
+  deps.searchProductForCountry = () => (query) =>
+    asyncTestResult(() => {
+      queries.push(query);
+      return [
+        priceResult({
+          itemName: 'Wheat flour',
+          itemPrice: '10',
+          quantity: '1',
+          unitQty: 'kg',
+          score: 9,
+        }),
+        priceResult({
+          itemName: 'Almond flour',
+          itemPrice: '10',
+          quantity: '1',
+          unitQty: 'kg',
+          score: 8,
+        }),
+      ];
+    });
   await processRecipe(deps, jobData, job);
-  const bill = db.onlyCallTo('insert', 'recipeIngredients').values as Array<Record<string, unknown>>;
+  const bill = db.onlyCallTo('insert', 'recipeIngredients').values;
   assert.deepEqual(queries, ['Almond flour']);
-  assert.deepEqual(bill.map(row => [row.inventoryItemId, row.baseUnit, row.baseUnitAmount]), [
-    [flour.id, null, null], [null, null, null],
-  ]);
+  assert.deepEqual(
+    insertedRows(bill).map((row) => [
+      readTestResponseField(row, 'inventoryItemId'),
+      readTestResponseField(row, 'baseUnit'),
+      readTestResponseField(row, 'baseUnitAmount'),
+    ]),
+    [
+      [flour.id, null, null],
+      [null, null, null],
+    ],
+  );
   assert.equal(db.callsTo('insert', 'generalPrices').length, 0);
 });
 
 test('recipe: saves persist converted amounts without using package quantities', async () => {
   const ingredients = [
-    { ...RECIPE.ingredients[0]!, quantity: 0.2, rawSrcUnit: 'kg' },
-    { ...RECIPE.ingredients[0]!, extractedName: 'Milk', rawMaterialName: 'Milk', quantity: 0.5, rawSrcUnit: 'l' },
-    { ...RECIPE.ingredients[0]!, extractedName: 'Egg', rawMaterialName: 'Egg', quantity: 2, rawSrcUnit: 'pieces' },
-    { ...RECIPE.ingredients[0]!, quantity: 0.5, rawSrcUnit: 'bag' },
+    {
+      ...requireTestValue(RECIPE.ingredients[0]),
+      quantity: 0.2,
+      rawSrcUnit: 'kg',
+    },
+    {
+      ...requireTestValue(RECIPE.ingredients[0]),
+      extractedName: 'Milk',
+      rawMaterialName: 'Milk',
+      quantity: 0.5,
+      rawSrcUnit: 'l',
+    },
+    {
+      ...requireTestValue(RECIPE.ingredients[0]),
+      extractedName: 'Egg',
+      rawMaterialName: 'Egg',
+      quantity: 2,
+      rawSrcUnit: 'pieces',
+    },
+    {
+      ...requireTestValue(RECIPE.ingredients[0]),
+      quantity: 0.5,
+      rawSrcUnit: 'bag',
+    },
   ];
   const inventory = [
     { id: 'inv-flour', name: 'Flour', baseUnit: 'g', cost: '0.01' },
@@ -665,17 +1032,32 @@ test('recipe: saves persist converted amounts without using package quantities',
     responses: {
       'select:inventoryItems': [inventory, inventory],
     },
-    extractions: { recipe: { ...RECIPE, ingredients: ingredients.map(line => ({ ...line, baseUnit: null, baseUnitAmount: null })) } },
+    extractions: {
+      recipe: {
+        ...RECIPE,
+        ingredients: ingredients.map((line) => ({
+          ...line,
+          baseUnit: null,
+          baseUnitAmount: null,
+        })),
+      },
+    },
   });
   await processRecipe(deps, jobData, job);
-  const rows = db.onlyCallTo('insert', 'recipeIngredients').values as Record<string, unknown>[];
-  assert.deepEqual(rows.map(({ baseUnit, baseUnitAmount }) => ({ baseUnit, baseUnitAmount })), [
-    { baseUnit: 'g', baseUnitAmount: '200.000' },
-    { baseUnit: 'ml', baseUnitAmount: '500.000' },
-    { baseUnit: 'each', baseUnitAmount: '2.000' },
-    { baseUnit: null, baseUnitAmount: null },
-  ]);
-  assert.equal(ingredients[0]!.baseUnitAmount, null);
+  const rows = db.onlyCallTo('insert', 'recipeIngredients').values;
+  assert.deepEqual(
+    insertedRows(rows).map((row) => ({
+      baseUnit: readTestResponseField(row, 'baseUnit'),
+      baseUnitAmount: readTestResponseField(row, 'baseUnitAmount'),
+    })),
+    [
+      { baseUnit: 'g', baseUnitAmount: '200.000' },
+      { baseUnit: 'ml', baseUnitAmount: '500.000' },
+      { baseUnit: 'each', baseUnitAmount: '2.000' },
+      { baseUnit: null, baseUnitAmount: null },
+    ],
+  );
+  assert.equal(requireTestValue(ingredients[0]).baseUnitAmount, null);
 });
 
 test('recipe: a missing or non-positive yield falls back to a single portion', async () => {
@@ -685,12 +1067,16 @@ test('recipe: a missing or non-positive yield falls back to a single portion', a
         'select:inventoryItems': [[], []],
         'insert:inventoryItems': [[]],
       },
-      extractions: { recipe: { ...RECIPE, yieldQuantity, yieldUnit: null, ingredients: [] } },
+      extractions: {
+        recipe: { ...RECIPE, yieldQuantity, yieldUnit: null, ingredients: [] },
+      },
     });
 
     await processRecipe(deps, jobData, job);
 
-    const recipeRow = db.callsTo('update', 'recipes').at(-1)?.set as Record<string, unknown>;
+    const recipeRow = requireTestValue(
+      db.callsTo('update', 'recipes').at(-1)?.set,
+    );
     assert.equal(recipeRow.yieldQuantity, '1.000');
     assert.equal(recipeRow.yieldUnit, 'portion');
   }
@@ -698,25 +1084,32 @@ test('recipe: a missing or non-positive yield falls back to a single portion', a
 
 test('recipe: a negative prep time is clamped to zero', async () => {
   const { db, deps, job, jobData } = recipeHarness({
-    responses: {
+    responses: {},
+    extractions: {
+      recipe: { ...RECIPE, prepTimeMinutes: -20, ingredients: [] },
     },
-    extractions: { recipe: { ...RECIPE, prepTimeMinutes: -20, ingredients: [] } },
   });
 
   await processRecipe(deps, jobData, job);
 
-  const recipeRow = db.callsTo('update', 'recipes').at(-1)?.set as Record<string, unknown>;
+  const recipeRow = requireTestValue(
+    db.callsTo('update', 'recipes').at(-1)?.set,
+  );
   assert.equal(recipeRow.prepTimeMinutes, 0);
 });
 
 test('recipe: a nameless or unusable extraction fails the job', async () => {
-  const { deps, job, jobData } = recipeHarness({ extractions: { recipe: null } });
+  const { deps, job, jobData } = recipeHarness({
+    extractions: { recipe: null },
+  });
   await assert.rejects(
     () => processRecipe(deps, jobData, job),
     /Gemini returned no parsable recipe extraction/,
   );
 
-  const nameless = recipeHarness({ extractions: { recipe: { ...RECIPE, name: null } } });
+  const nameless = recipeHarness({
+    extractions: { recipe: { ...RECIPE, name: null } },
+  });
   await assert.rejects(
     () => processRecipe(nameless.deps, nameless.jobData, nameless.job),
     /Gemini returned no parsable recipe extraction/,
@@ -729,14 +1122,19 @@ test('recipe: requires an existing pending recipe', async () => {
     extractions: { recipe: { ...RECIPE, ingredients: [] } },
   });
 
-  await assert.rejects(() => processRecipe(deps, jobData, job), /Upload has no associated recipe/);
+  await assert.rejects(
+    () => processRecipe(deps, jobData, job),
+    /Upload has no associated recipe/,
+  );
   assert.equal(db.callsTo('insert', 'recipeIngredients').length, 0);
 });
 
 test('recipe: a job that fails its transaction leaves no orphan inventory rows', async () => {
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
-      'select:shops': [[{ hourlyLaborCost: '12.00', targetProfitMargin: '30.00' }]],
+      'select:shops': [
+        [{ hourlyLaborCost: '12.00', targetProfitMargin: '30.00' }],
+      ],
       'select:inventoryItems': [[{ id: 'inv-flour', name: 'Flour' }]],
       'insert:inventoryItems': [],
     },
@@ -747,21 +1145,30 @@ test('recipe: a job that fails its transaction leaves no orphan inventory rows',
   db.failOn(
     'insert',
     'recipeIngredients',
-    new Error('duplicate key value violates unique constraint "recipe_ingredients_recipe_id_inventory_item_id_unique"'),
+    new Error(
+      'duplicate key value violates unique constraint "recipe_ingredients_recipe_id_inventory_item_id_unique"',
+    ),
   );
 
-  await assert.rejects(() => processRecipe(deps, jobData, job), /duplicate key/);
+  await assert.rejects(
+    () => processRecipe(deps, jobData, job),
+    /duplicate key/,
+  );
 
   const created = db.callsTo('insert', 'inventoryItems');
-  assert.ok(created.length === 0, 'recipe path should not create inventory items on miss');
-
+  assert.ok(
+    created.length === 0,
+    'recipe path should not create inventory items on miss',
+  );
 });
 
 test('recipe: retrying over an existing row clears a stale failure and resolves inventory before saving', async () => {
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
       'select:recipes': [[{ id: 'rec-1' }]],
-      'select:shops': [[{ hourlyLaborCost: '12.00', targetProfitMargin: '30.00' }]],
+      'select:shops': [
+        [{ hourlyLaborCost: '12.00', targetProfitMargin: '30.00' }],
+      ],
       'select:inventoryItems': [[{ id: 'inv-flour', name: 'Flour' }]],
       'insert:inventoryItems': [],
     },
@@ -770,15 +1177,29 @@ test('recipe: retrying over an existing row clears a stale failure and resolves 
 
   await processRecipe(deps, jobData, job);
 
-  const claim = db.callsTo('update', 'recipes').find((c) => c.set?.status === 'processing')!;
-  assert.equal((claim.set as Record<string, unknown>).errorMessage, null, 'a retry must clear the previous failure');
+  const claim = requireTestValue(
+    db.callsTo('update', 'recipes').find((c) => c.set?.status === 'processing'),
+  );
+  assert.equal(
+    requireTestValue(claim.set).errorMessage,
+    null,
+    'a retry must clear the previous failure',
+  );
 
   const created = db.callsTo('insert', 'inventoryItems');
-  assert.ok(created.length === 0, 'the update path should not create inventory items on miss');
+  assert.ok(
+    created.length === 0,
+    'the update path should not create inventory items on miss',
+  );
 
-
-  const done = db.callsTo('update', 'recipes').find((c) => c.set?.status === 'unverified')!;
-  assert.equal((done.set as Record<string, unknown>).errorMessage, null, 'a successful re-extraction clears the failure');
+  const done = requireTestValue(
+    db.callsTo('update', 'recipes').find((c) => c.set?.status === 'unverified'),
+  );
+  assert.equal(
+    requireTestValue(done.set).errorMessage,
+    null,
+    'a successful re-extraction clears the failure',
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -788,9 +1209,13 @@ test('recipe: retrying over an existing row clears a stale failure and resolves 
 test('terminal failure: marks the receipt failed with a shop-safe message', async () => {
   const { db, deps, jobData } = groupedHarness();
 
-  await recordTerminalFailure(deps, jobData, Object.assign(new Error('boom'), { status: 402 }));
+  await recordTerminalFailure(
+    deps,
+    jobData,
+    Object.assign(new Error('boom'), { status: 402 }),
+  );
 
-  const patch = db.onlyCallTo('update', 'receipts').set as Record<string, unknown>;
+  const patch = requireTestValue(db.onlyCallTo('update', 'receipts').set);
   assert.equal(patch.status, 'failed');
   assert.match(String(patch.errorMessage), /no prepaid credit left/);
 });
@@ -800,9 +1225,14 @@ test('terminal failure: the stored message is capped so it always fits the colum
 
   await recordTerminalFailure(deps, jobData, new Error('x'.repeat(5000)));
 
-  const stored = String((db.onlyCallTo('update', 'receipts').set as Record<string, unknown>).errorMessage);
+  const stored = String(
+    requireTestValue(db.onlyCallTo('update', 'receipts').set).errorMessage,
+  );
   assert.ok(stored.length <= 1000, `stored message was ${stored.length} chars`);
-  assert.ok(stored.length < 5000, 'the raw upstream text must not be stored verbatim');
+  assert.ok(
+    stored.length < 5000,
+    'the raw upstream text must not be stored verbatim',
+  );
   assert.match(stored, /\.\.\.$/);
 });
 
@@ -812,8 +1242,8 @@ test('terminal failure: a recipe job records failure on the recipe row', async (
   await recordTerminalFailure(deps, jobData, new Error('boom'));
 
   const call = db.onlyCallTo('update', 'recipes');
-  assert.equal((call.set as Record<string, unknown>).status, 'failed');
-  assert.equal((call.set as Record<string, unknown>).errorMessage, 'boom');
+  assert.equal(requireTestValue(call.set).status, 'failed');
+  assert.equal(requireTestValue(call.set).errorMessage, 'boom');
 });
 
 test('terminal failure: the recipe failure reason is capped so it always fits the column', async () => {
@@ -821,9 +1251,14 @@ test('terminal failure: the recipe failure reason is capped so it always fits th
 
   await recordTerminalFailure(deps, jobData, new Error('x'.repeat(5000)));
 
-  const stored = String((db.onlyCallTo('update', 'recipes').set as Record<string, unknown>).errorMessage);
+  const stored = String(
+    requireTestValue(db.onlyCallTo('update', 'recipes').set).errorMessage,
+  );
   assert.ok(stored.length <= 1000, `stored message was ${stored.length} chars`);
-  assert.ok(stored.length < 5000, 'the raw upstream text must not be stored verbatim');
+  assert.ok(
+    stored.length < 5000,
+    'the raw upstream text must not be stored verbatim',
+  );
   assert.match(stored, /\.\.\.$/);
 });
 
@@ -845,29 +1280,61 @@ function groupedHarness(options: Parameters<typeof harness>[0] = {}): Harness {
   const id = h.jobData.uploadId;
   const documentId = h.jobData.documentId;
   const isReceipt = h.jobData.kind === 'receipt';
-  const upload = { id, shopId: SHOP_ID, kind: h.jobData.kind, queuedAt: new Date(), processedAt: null,
+  const upload = {
+    id,
+    shopId: SHOP_ID,
+    kind: h.jobData.kind,
+    queuedAt: new Date(),
+    processedAt: null,
     receiptId: isReceipt ? documentId : null,
     recipeId: isReceipt ? null : documentId,
-    sources: h.jobData.sources };
-  for (let read = 0; read < 4; read++) h.db.prepend('select', 'mediaUploads', [upload]);
+    sources: h.jobData.sources,
+  };
+  for (let read = 0; read < 4; read++)
+    h.db.prepend('select', 'mediaUploads', [upload]);
   const documentTable = isReceipt ? 'receipts' : 'recipes';
   h.db.prepend('select', documentTable, [{ id: documentId }]);
   if (!isReceipt) h.db.push('select', documentTable, [{ id: documentId }]);
-  const hold = { id, leaseToken: h.jobData.quotaLeaseToken, leaseUntil: new Date(Date.now() + 60_000) };
-  h.db.prepend('select', 'documentUsage', [hold]).prepend('select', 'documentUsage', [hold]);
+  const hold = {
+    id,
+    leaseToken: h.jobData.quotaLeaseToken,
+    leaseUntil: new Date(Date.now() + 60_000),
+  };
+  h.db
+    .prepend('select', 'documentUsage', [hold])
+    .prepend('select', 'documentUsage', [hold]);
   h.db.prepend('update', 'documentUsage', [{ id }]);
   return h;
 }
 test('runJob: retired order payloads stop before storage, extraction and failure settlement', async () => {
   const { db, deps, extracted, job, jobData } = harness();
-  const retired = { ...jobData, kind: 'order', orderId: 'order-1', uploadId: 'retired-upload' };
-  deps.getObjectBytes = async () => assert.fail('retired payload must not read storage');
-  job.getState = async () => assert.fail('retired payload must not enter failure settlement');
-  const expected = { name: 'UnrecoverableError', message: 'Order document processing has been retired' };
+  const retired = {
+    ...jobData,
+    kind: 'order',
+    orderId: 'order-1',
+    uploadId: 'retired-upload',
+  };
+  deps.getObjectBytes = () =>
+    asyncTestResult(() => assert.fail('retired payload must not read storage'));
+  job.getState = () =>
+    asyncTestResult(() =>
+      assert.fail('retired payload must not enter failure settlement'),
+    );
+  const expected = {
+    name: 'UnrecoverableError',
+    message: 'Order document processing has been retired',
+  };
 
   await assert.rejects(() => runJob(retired, job, deps), expected);
-  await assert.rejects(() => runJob({ ...retired, uploadId: undefined }, job, deps), expected);
-  await recordFinalJobFailure(deps, { data: retired, getState: job.getState }, new UnrecoverableError(expected.message));
+  await assert.rejects(
+    () => runJob({ ...retired, uploadId: undefined }, job, deps),
+    expected,
+  );
+  await recordFinalJobFailure(
+    deps,
+    { data: retired, getState: job.getState },
+    new UnrecoverableError(expected.message),
+  );
   assert.deepEqual(db.calls, []);
   assert.deepEqual(extracted, []);
 });
@@ -879,14 +1346,27 @@ test('runJob: routes supported media kinds to their handlers', async () => {
   });
   const recipeExtractor = recipeRun.deps.extractRecipe;
   recipeRun.deps.extractRecipe = (...args) => {
-    assert.equal(recipeRun.db.inTransaction, false, 'Gemini runs outside the save transaction');
+    assert.equal(
+      recipeRun.db.inTransaction,
+      false,
+      'Gemini runs outside the save transaction',
+    );
     return recipeExtractor(...args);
   };
   await runJob(recipeRun.jobData, recipeRun.job, recipeRun.deps);
-  assert.equal(recipeRun.db.callsTo('update', 'recipes').at(-1)?.inTransaction, true);
+  assert.equal(
+    recipeRun.db.callsTo('update', 'recipes').at(-1)?.inTransaction,
+    true,
+  );
 
-  const invalidRecipe = groupedHarness({ data: { kind: 'recipe' }, extractions: { recipe: null } });
-  await assert.rejects(() => runJob(invalidRecipe.jobData, invalidRecipe.job, invalidRecipe.deps), /recipe extraction/);
+  const invalidRecipe = groupedHarness({
+    data: { kind: 'recipe' },
+    extractions: { recipe: null },
+  });
+  await assert.rejects(
+    () => runJob(invalidRecipe.jobData, invalidRecipe.job, invalidRecipe.deps),
+    /recipe extraction/,
+  );
 
   const receiptRun = groupedHarness({
     extractions: { receipt: receipt() },
@@ -894,34 +1374,54 @@ test('runJob: routes supported media kinds to their handlers', async () => {
   const receiptExtractor = receiptRun.deps.extractReceipt;
   receiptRun.deps.extractReceipt = (...args) => {
     assert.equal(receiptRun.db.inTransaction, false);
-    receiptRun.db.push('select', 'receipts', [{ status: 'processing',
-      processingStartedAt: receiptRun.db.callsTo('update', 'receipts')[0]?.set?.processingStartedAt }]);
+    receiptRun.db.push('select', 'receipts', [
+      {
+        status: 'processing',
+        processingStartedAt: receiptRun.db.callsTo('update', 'receipts')[0]?.set
+          ?.processingStartedAt,
+      },
+    ]);
     return receiptExtractor(...args);
   };
   await runJob(receiptRun.jobData, receiptRun.job, receiptRun.deps);
-  assert.equal(receiptRun.extracted.length, 1, 'receipt jobs call the receipt extractor');
-  assert.equal(receiptRun.db.callsTo('update', 'receipts').at(-1)?.set?.status, 'unverified');
+  assert.equal(
+    receiptRun.extracted.length,
+    1,
+    'receipt jobs call the receipt extractor',
+  );
+  assert.equal(
+    receiptRun.db.callsTo('update', 'receipts').at(-1)?.set?.status,
+    'unverified',
+  );
 });
 
 test('runJob: unsupported kinds are rejected before processing', async () => {
   const { db, deps, job, jobData } = groupedHarness();
   for (const kind of ['invoice', 'product']) {
     await assert.rejects(() => runJob({ ...jobData, kind }, job, deps), {
-      name: 'UnrecoverableError', message: `Unsupported job kind: ${kind}`,
+      name: 'UnrecoverableError',
+      message: `Unsupported job kind: ${kind}`,
     });
   }
   assert.deepEqual(db.calls, []);
 });
 
 test('runJob: a foreign source in the stored group fails before reading any source', async (t) => {
-  const source = harness().jobData.sources[0]!;
+  const source = requireTestValue(harness().jobData.sources[0]);
   const { db, deps, job, jobData } = groupedHarness({
-    data: { sources: [source, { ...source, storagePath: 'foreign-shop/receipt.jpg' }] },
+    data: {
+      sources: [source, { ...source, storagePath: 'foreign-shop/receipt.jpg' }],
+    },
   });
-  deps.getObjectBytes = async () => assert.fail('Validate all sources before downloading');
+  deps.getObjectBytes = () =>
+    asyncTestResult(() =>
+      assert.fail('Validate all sources before downloading'),
+    );
   const startedAt = Date.now();
   t.mock.method(Date, 'now', () => startedAt);
-  db.push('select', 'receipts', [{ status: 'processing', processingStartedAt: new Date(startedAt) }]);
+  db.push('select', 'receipts', [
+    { status: 'processing', processingStartedAt: new Date(startedAt) },
+  ]);
 
   await assert.rejects(() => runJob(jobData, job, deps), UnrecoverableError);
   assert.equal(db.callsTo('update', 'receipts').at(-1)?.set?.status, 'failed');
@@ -930,86 +1430,172 @@ test('runJob: a foreign source in the stored group fails before reading any sour
 test('runJob: a permanent upstream failure stops retrying and records the receipt', async () => {
   const error = Object.assign(new Error('quota'), { status: 402 });
   const { db, deps, job, jobData } = groupedHarness();
-  deps.extractReceipt = async () => {
-    db.push('select', 'receipts', [{ status: 'processing',
-      processingStartedAt: db.callsTo('update', 'receipts')[0]?.set?.processingStartedAt }]);
-    throw error;
-  };
+  deps.extractReceipt = () =>
+    asyncTestResult(() => {
+      db.push('select', 'receipts', [
+        {
+          status: 'processing',
+          processingStartedAt: db.callsTo('update', 'receipts')[0]?.set
+            ?.processingStartedAt,
+        },
+      ]);
+      throw error;
+    });
 
   await assert.rejects(
     () => runJob(jobData, job, deps),
     (thrown: unknown) => {
       assert.ok(thrown instanceof UnrecoverableError, 'must not be retried');
-      assert.match((thrown as Error).message, /no prepaid credit left/);
+      assert.match(thrown.message, /no prepaid credit left/);
       return true;
     },
   );
 
   // The final failure update is the last one (progress tracking happens first)
-  const failureUpdate = db.callsTo('update', 'receipts').pop()!;
-  assert.equal((failureUpdate.set as Record<string, unknown>).status, 'failed');
+  const failureUpdate = requireTestValue(
+    db.callsTo('update', 'receipts').pop(),
+  );
+  assert.equal(requireTestValue(failureUpdate.set).status, 'failed');
 });
 
 test('runJob: a transient failure retains its cause and records nothing', async () => {
   const error = new Error('ECONNRESET');
   const { db, deps, job, jobData } = groupedHarness();
-  deps.extractReceipt = async () => {
-    throw error;
-  };
+  deps.extractReceipt = () =>
+    asyncTestResult(() => {
+      throw error;
+    });
 
-  await assert.rejects(() => runJob(jobData, job, deps), (thrown: unknown) => thrown instanceof Error && thrown.cause === error);
+  await assert.rejects(
+    () => runJob(jobData, job, deps),
+    (thrown: unknown) => thrown instanceof Error && thrown.cause === error,
+  );
   // Progress tracking updates happen before the failure, but no terminal failure is recorded
-  assert.equal(db.callsTo('update', 'receipts').filter((c) => c.set?.status === 'failed').length, 0);
+  assert.equal(
+    db.callsTo('update', 'receipts').filter((c) => c.set?.status === 'failed')
+      .length,
+    0,
+  );
 });
 
 test('runJob: a model-not-found 404 advances to the next model instead of killing the job', async () => {
-  const error = Object.assign(new Error('models/x is not found for API version v1beta'), { status: 404 });
+  const error = Object.assign(
+    new Error('models/x is not found for API version v1beta'),
+    { status: 404 },
+  );
   const { db, deps, job, jobData } = groupedHarness();
-  deps.extractReceipt = async () => {
-    throw error;
-  };
+  deps.extractReceipt = () =>
+    asyncTestResult(() => {
+      throw error;
+    });
 
-  await assert.rejects(() => runJob(jobData, job, deps), (thrown: unknown) => thrown instanceof Error && thrown.cause === error);
+  await assert.rejects(
+    () => runJob(jobData, job, deps),
+    (thrown: unknown) => thrown instanceof Error && thrown.cause === error,
+  );
   // Progress tracking updates happen before the failure, but no terminal failure is recorded
-  assert.equal(db.callsTo('update', 'receipts').filter((c) => c.set?.status === 'failed').length, 0);
+  assert.equal(
+    db.callsTo('update', 'receipts').filter((c) => c.set?.status === 'failed')
+      .length,
+    0,
+  );
 });
 
 test('runJob: a permanent failure on a recipe job records failure on the recipe row', async () => {
-    const { db, deps, job, jobData } = groupedHarness({ data: { kind: 'recipe' } });
-    deps.extractRecipe = async () => {
+  const { db, deps, job, jobData } = groupedHarness({
+    data: { kind: 'recipe' },
+  });
+  deps.extractRecipe = () =>
+    asyncTestResult(() => {
       db.prepend('select', 'recipes', [{ id: jobData.documentId }]);
       throw Object.assign(new Error('unauthorized'), { status: 401 });
-    };
+    });
 
-    await assert.rejects(() => runJob(jobData, job, deps), UnrecoverableError);
-    // recordTerminalFailure is called and updates recipes table
-    assert.equal(db.callsTo('update', 'recipes').at(-1)?.set?.status, 'failed');
-  });
+  await assert.rejects(() => runJob(jobData, job, deps), UnrecoverableError);
+  // recordTerminalFailure is called and updates recipes table
+  assert.equal(db.callsTo('update', 'recipes').at(-1)?.set?.status, 'failed');
+});
 
 test('recipe: preserves repeated linked lines before verification and skips supermarket search', async () => {
   const ingredients = [
-    { extractedName: 'Raw flour', rawMaterialName: 'flour', quantity: 100, rawSrcUnit: 'g' },
-    { extractedName: 'Raw flour', rawMaterialName: 'flour', quantity: 2, rawSrcUnit: 'kg' },
-    { extractedName: 'Brand flour', rawMaterialName: 'missing', quantity: 3, rawSrcUnit: 'g' },
+    {
+      extractedName: 'Raw flour',
+      rawMaterialName: 'flour',
+      quantity: 100,
+      rawSrcUnit: 'g',
+    },
+    {
+      extractedName: 'Raw flour',
+      rawMaterialName: 'flour',
+      quantity: 2,
+      rawSrcUnit: 'kg',
+    },
+    {
+      extractedName: 'Brand flour',
+      rawMaterialName: 'missing',
+      quantity: 3,
+      rawSrcUnit: 'g',
+    },
   ];
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
-      'select:inventoryItems': [[
-        { id: 'inv-1', name: 'Brand flour', rawMaterialName: 'flour' },
-        { id: 'inv-2', name: 'Raw flour', rawMaterialName: 'other' },
-      ], [{ id: 'inv-1', name: 'Brand flour', rawMaterialName: 'flour', baseUnit: 'g', cost: '0.01' }]],
+      'select:inventoryItems': [
+        [
+          { id: 'inv-1', name: 'Brand flour', rawMaterialName: 'flour' },
+          { id: 'inv-2', name: 'Raw flour', rawMaterialName: 'other' },
+        ],
+        [
+          {
+            id: 'inv-1',
+            name: 'Brand flour',
+            rawMaterialName: 'flour',
+            baseUnit: 'g',
+            cost: '0.01',
+          },
+        ],
+      ],
     },
-    extractions: { recipe: { ...RECIPE, ingredients: ingredients.map(line => ({ ...line, baseUnit: null, baseUnitAmount: null })) } },
+    extractions: {
+      recipe: {
+        ...RECIPE,
+        ingredients: ingredients.map((line) => ({
+          ...line,
+          baseUnit: null,
+          baseUnitAmount: null,
+        })),
+      },
+    },
   });
   let searches = 0;
-  deps.searchProductForCountry = () => async () => { searches++; return []; };
+  deps.searchProductForCountry = () => () =>
+    asyncTestResult(() => {
+      searches++;
+      return [];
+    });
   await processRecipe(deps, jobData, job);
-  const bill = db.onlyCallTo('insert', 'recipeIngredients').values as Array<Record<string, unknown>>;
-  assert.deepEqual(bill.map(line => line.inventoryItemId), ['inv-1', 'inv-1', 'inv-1']);
-  assert.deepEqual(bill.map(line => line.quantity), ['100.000', '2.000', '3.000']);
-  assert.deepEqual(bill.map(line => line.baseUnitAmount), ['100.000', '2000.000', '3.000']);
-  assert.deepEqual(bill.map(line => line.extractedName), ingredients.map(line => line.extractedName));
-  assert.equal(db.onlyCallTo('insert', 'recipeIngredients').inTransaction, true);
+  const bill = insertedRows(
+    db.onlyCallTo('insert', 'recipeIngredients').values,
+  );
+  assert.deepEqual(
+    bill.map((line) => readTestResponseField(line, 'inventoryItemId')),
+    ['inv-1', 'inv-1', 'inv-1'],
+  );
+  assert.deepEqual(
+    bill.map((line) => readTestResponseField(line, 'quantity')),
+    ['100.000', '2.000', '3.000'],
+  );
+  assert.deepEqual(
+    bill.map((line) => readTestResponseField(line, 'baseUnitAmount')),
+    ['100.000', '2000.000', '3.000'],
+  );
+  assert.deepEqual(
+    bill.map((line) => readTestResponseField(line, 'extractedName')),
+    ingredients.map((line) => line.extractedName),
+  );
+  assert.equal(
+    db.onlyCallTo('insert', 'recipeIngredients').inTransaction,
+    true,
+  );
   assert.equal(searches, 0);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
   assert.equal(db.callsTo('update', 'inventoryItems').length, 0);

@@ -1,12 +1,4 @@
-import type { Response } from 'express';
-import type { HttpRequest } from '../../http/request-context.js';
-import { syncMutation, sendMutation } from '../../http/sync-mutation.js';
-import { SyncService } from '../sync/sync.service.js';
-import type { SyncMutation } from '../sync/contracts.js';
-import { AppError, conflict } from '../../lib/errors.js';
 import {
-  Req,
-  Res,
   Body,
   Controller,
   Get,
@@ -16,13 +8,20 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
-import { ShopGuard } from '../identity/shop.guard.js';
-import { CurrentActor } from '../identity/current-actor.js';
+import type { Response } from 'express';
+import { parseRequest } from '../../http/parse-request.js';
+import type { HttpRequest } from '../../http/request-context.js';
+import { sendMutation, syncMutation } from '../../http/sync-mutation.js';
+import { AppError, conflict } from '../../lib/errors.js';
 import type { ActorContext } from '../identity/contracts.js';
-import { OrdersService } from './orders.service.js';
-import { projectOrderResponse } from './order-response.js';
+import { CurrentActor } from '../identity/current-actor.js';
+import { ShopGuard } from '../identity/shop.guard.js';
+import type { SyncMutation } from '../sync/contracts.js';
+import { SyncService } from '../sync/sync.service.js';
 import {
   cancelOrderSchema,
   createOrderSchema,
@@ -33,29 +32,51 @@ import {
   undoDeliverySchema,
   updateOrderSchema,
 } from './contracts.js';
+import { projectOrderResponse } from './order-response.js';
+import { OrdersService } from './orders.service.js';
 
-function orderMutation(request: HttpRequest, id: string | null, permission: SyncMutation['action']['permission'], status = 200) {
-  return { ...syncMutation(request, 'order', id, permission, status), projectResponse: projectOrderResponse };
+function orderMutation(
+  request: HttpRequest,
+  id: string | null,
+  permission: SyncMutation['action']['permission'],
+  status = 200,
+) {
+  return {
+    ...syncMutation(request, 'order', id, permission, status),
+    projectResponse: projectOrderResponse,
+  };
 }
 
 @Controller('api/v1/orders')
 @UseGuards(ShopGuard)
 export class OrdersController {
+  private readonly orders: OrdersService;
+  private readonly sync: SyncService;
+
   constructor(
-    @Inject(OrdersService) private readonly orders: OrdersService,
-    @Inject(SyncService) private readonly sync: SyncService,
-  ) {}
+    @Inject(OrdersService) orders: OrdersService,
+    @Inject(SyncService) sync: SyncService,
+  ) {
+    this.orders = orders;
+    this.sync = sync;
+  }
 
   @Get()
   list(@CurrentActor() actor: ActorContext, @Query() query: unknown) {
-    return this.orders.list(actor, listOrdersSchema.parse(query));
+    return this.orders.list(actor, parseRequest(listOrdersSchema, query));
   }
 
   @Get(':id')
-  detail(@CurrentActor() actor: ActorContext, @Param() params: unknown, @Req() request: HttpRequest) {
-    const id = orderIdSchema.parse(params).id;
+  detail(
+    @CurrentActor() actor: ActorContext,
+    @Param() params: unknown,
+    @Req() request: HttpRequest,
+  ) {
+    const id = parseRequest(orderIdSchema, params).id;
     const read = () => this.orders.detail(actor, id);
-    return request.headers['x-sync-snapshot'] === 'true' ? this.sync.snapshot(actor, 'order', id, read) : read();
+    return request.headers['x-sync-snapshot'] === 'true'
+      ? this.sync.snapshot(actor, 'order', id, read)
+      : read();
   }
 
   @Post()
@@ -67,12 +88,27 @@ export class OrdersController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const mutation = orderMutation(request, null, 'orders.create', 201);
-    if (mutation.mutationId === undefined && mutation.version === undefined && mutation.baseVersion === undefined) {
+    if (
+      mutation.mutationId === undefined &&
+      mutation.version === undefined &&
+      mutation.baseVersion === undefined
+    ) {
       try {
-        return projectOrderResponse(actor, await this.orders.create(actor, createOrderSchema.parse(body)));
+        return projectOrderResponse(
+          actor,
+          await this.orders.create(
+            actor,
+            parseRequest(createOrderSchema, body),
+          ),
+        );
       } catch (error) {
         if (error instanceof AppError && error.details !== undefined) {
-          throw new AppError(error.statusCode, error.code, error.message, projectOrderResponse(actor, error.details));
+          throw new AppError(
+            error.statusCode,
+            error.code,
+            error.message,
+            projectOrderResponse(actor, error.details),
+          );
         }
         throw error;
       }
@@ -81,7 +117,7 @@ export class OrdersController {
       actor,
       { ...mutation, transactionIsolation: 'serializable' },
       async (tx, afterCommit) => {
-        const input = createOrderSchema.parse(body);
+        const input = parseRequest(createOrderSchema, body);
         return this.orders.inTransaction(tx, afterCommit).create(actor, input);
       },
     );
@@ -96,19 +132,27 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'orders.edit');
-    const input = updateOrderSchema.parse(body);
+    const input = parseRequest(updateOrderSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, transactionIsolation: 'serializable' },
       async (tx, afterCommit, version) => {
-        const detail = await this.orders.inTransaction(tx, afterCommit).edit(actor, id, input);
+        const detail = await this.orders
+          .inTransaction(tx, afterCommit)
+          .edit(actor, id, input);
         return { ...detail, syncVersion: version };
       },
     );
-    if (typeof result.body === 'object' && result.body && 'syncConflict' in result.body) {
-      throw conflict('This order changed. Reopen it before saving your changes.');
+    if (
+      typeof result.body === 'object' &&
+      result.body &&
+      'syncConflict' in result.body
+    ) {
+      throw conflict(
+        'This order changed. Reopen it before saving your changes.',
+      );
     }
     return sendMutation(response, result);
   }
@@ -121,7 +165,7 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const result = await this.sync.mutate(
       actor,
       orderMutation(request, id, 'orders.mark_delivered'),
@@ -141,18 +185,24 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'orders.undo_delivery');
-    undoDeliverySchema.parse(body);
+    parseRequest(undoDeliverySchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },
       async (tx, afterCommit, version) => {
-        const detail = await this.orders.inTransaction(tx, afterCommit).undoDelivery(actor, id);
+        const detail = await this.orders
+          .inTransaction(tx, afterCommit)
+          .undoDelivery(actor, id);
         return { ...detail, syncVersion: version };
       },
     );
-    if (typeof result.body === 'object' && result.body && 'syncConflict' in result.body) {
+    if (
+      typeof result.body === 'object' &&
+      result.body &&
+      'syncConflict' in result.body
+    ) {
       throw conflict('This order changed. Reopen it before undoing delivery.');
     }
     return sendMutation(response, result);
@@ -167,19 +217,27 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'payments.record');
-    const input = recordPaymentSchema.parse(body);
+    const input = parseRequest(recordPaymentSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },
       async (tx, afterCommit, version) => {
-        const detail = await this.orders.inTransaction(tx, afterCommit).recordPayment(actor, id, input);
+        const detail = await this.orders
+          .inTransaction(tx, afterCommit)
+          .recordPayment(actor, id, input);
         return { ...detail, syncVersion: version };
       },
     );
-    if (typeof result.body === 'object' && result.body && 'syncConflict' in result.body) {
-      throw conflict('This order changed. Reopen it before recording a payment.');
+    if (
+      typeof result.body === 'object' &&
+      result.body &&
+      'syncConflict' in result.body
+    ) {
+      throw conflict(
+        'This order changed. Reopen it before recording a payment.',
+      );
     }
     return sendMutation(response, result);
   }
@@ -193,19 +251,27 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'payments.record_refund');
-    const input = recordRefundSchema.parse(body);
+    const input = parseRequest(recordRefundSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },
       async (tx, afterCommit, version) => {
-        const detail = await this.orders.inTransaction(tx, afterCommit).recordRefund(actor, id, input);
+        const detail = await this.orders
+          .inTransaction(tx, afterCommit)
+          .recordRefund(actor, id, input);
         return { ...detail, syncVersion: version };
       },
     );
-    if (typeof result.body === 'object' && result.body && 'syncConflict' in result.body) {
-      throw conflict('This order changed. Reopen it before recording a refund.');
+    if (
+      typeof result.body === 'object' &&
+      result.body &&
+      'syncConflict' in result.body
+    ) {
+      throw conflict(
+        'This order changed. Reopen it before recording a refund.',
+      );
     }
     return sendMutation(response, result);
   }
@@ -219,19 +285,25 @@ export class OrdersController {
     @Req() request: HttpRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const id = orderIdSchema.parse(params).id;
+    const id = parseRequest(orderIdSchema, params).id;
     const mutation = orderMutation(request, id, 'orders.cancel');
-    const decision = cancelOrderSchema.parse(body);
+    const decision = parseRequest(cancelOrderSchema, body);
     const result = await this.sync.mutate(
       actor,
       { ...mutation, requireExistingDocument: true },
       async (tx, afterCommit, version) => {
-        const result = await this.orders.inTransaction(tx, afterCommit).cancel(actor, id, decision);
+        const result = await this.orders
+          .inTransaction(tx, afterCommit)
+          .cancel(actor, id, decision);
         if (result.outcome === 'deleted') return result;
         return { ...result, syncVersion: version };
       },
     );
-    if (typeof result.body === 'object' && result.body && 'syncConflict' in result.body) {
+    if (
+      typeof result.body === 'object' &&
+      result.body &&
+      'syncConflict' in result.body
+    ) {
       throw conflict('This order changed. Reload it before canceling.');
     }
     return sendMutation(response, result);

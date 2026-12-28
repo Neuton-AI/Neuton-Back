@@ -1,3 +1,4 @@
+import { requireTestValue } from './support/requireTestValue.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -12,16 +13,20 @@ const ip = '192.0.2.1';
 const windowMs = 300_000;
 
 test('sign-in windows are shared, expire, and release only successful account attempts', {
-  skip: !redisUrl && 'set NEUTON_TEST_REDIS_URL to an isolated loopback Redis instance',
+  skip:
+    !redisUrl &&
+    'set NEUTON_TEST_REDIS_URL to an isolated loopback Redis instance',
   timeout: 10_000,
 }, async (t) => {
-  const url = new URL(redisUrl!);
+  const url = new URL(requireTestValue(redisUrl));
   assert.equal(url.protocol, 'redis:');
   assert.equal(url.hostname, '127.0.0.1');
   assert.ok(url.port, 'Specify the isolated Redis port explicitly');
   const namespace = `test-${randomUUID()}`;
   const keyPrefix = `neuton:auth:{signin:v1:${namespace}}`;
-  const accountDigest = createHmac('sha256', secret).update(email).digest('hex');
+  const accountDigest = createHmac('sha256', secret)
+    .update(email)
+    .digest('hex');
   const accountKey = `${keyPrefix}:account:${accountDigest}`;
   const ipKey = `${keyPrefix}:ip:${ip}`;
   const options = {
@@ -30,15 +35,19 @@ test('sign-in windows are shared, expire, and release only successful account at
     commandTimeout: 1000,
     lazyConnect: true,
   };
-  const firstClient = new Redis(redisUrl!, options);
-  const secondClient = new Redis(redisUrl!, options);
+  const firstClient = new Redis(requireTestValue(redisUrl), options);
+  const secondClient = new Redis(requireTestValue(redisUrl), options);
   t.after(async () => {
     try {
       if (firstClient.status === 'ready') {
         let cursor = '0';
         const keys: string[] = [];
         do {
-          const [nextCursor, batch] = await firstClient.scan(cursor, 'MATCH', `${keyPrefix}:*`);
+          const [nextCursor, batch] = await firstClient.scan(
+            cursor,
+            'MATCH',
+            `${keyPrefix}:*`,
+          );
           cursor = nextCursor;
           keys.push(...batch);
         } while (cursor !== '0');
@@ -56,7 +65,10 @@ test('sign-in windows are shared, expire, and release only successful account at
   for (let index = 1; index <= 9; index++) {
     assert.ok(await first.reserve(email, `198.51.100.${index}`));
   }
-  const contested = await Promise.all([first.reserve(email, ip), second.reserve(email, ip)]);
+  const contested = await Promise.all([
+    first.reserve(email, ip),
+    second.reserve(email, ip),
+  ]);
   assert.equal(contested.filter(Boolean).length, 1);
   const winningAttempt = contested.find((attempt) => attempt !== null);
   assert.ok(winningAttempt);
@@ -68,8 +80,8 @@ test('sign-in windows are shared, expire, and release only successful account at
     await firstClient.pexpire(key, windowMs - 10_000);
   }
   assert.equal(await second.reserve(email, ip), null);
-  assert.ok(await firstClient.pttl(accountKey) <= windowMs - 10_000);
-  assert.ok(await firstClient.pttl(ipKey) <= windowMs - 10_000);
+  assert.ok((await firstClient.pttl(accountKey)) <= windowMs - 10_000);
+  assert.ok((await firstClient.pttl(ipKey)) <= windowMs - 10_000);
   assert.equal(await firstClient.zcard(ipKey), 1);
 
   await winningAttempt.releaseAccount();
@@ -81,7 +93,13 @@ test('sign-in windows are shared, expire, and release only successful account at
   const now = Number(seconds) * 1000 + Math.floor(Number(microseconds) / 1000);
   const [oldMember, recentMember] = await firstClient.zrange(accountKey, 0, 1);
   assert.ok(oldMember && recentMember);
-  await firstClient.zadd(accountKey, now - windowMs, oldMember, now - windowMs + 10_000, recentMember);
+  await firstClient.zadd(
+    accountKey,
+    now - windowMs,
+    oldMember,
+    now - windowMs + 10_000,
+    recentMember,
+  );
   assert.ok(await second.reserve(email, ip));
   assert.equal(await firstClient.zscore(accountKey, oldMember), null);
   assert.notEqual(await firstClient.zscore(accountKey, recentMember), null);
@@ -97,7 +115,12 @@ test('sign-in windows are shared, expire, and release only successful account at
   assert.equal(await firstClient.zcard(ipKey), 60);
   const deniedEmail = 'another@example.test';
   assert.equal(await second.reserve(deniedEmail, ip), null);
-  const deniedDigest = createHmac('sha256', secret).update(deniedEmail).digest('hex');
-  assert.equal(await firstClient.exists(`${keyPrefix}:account:${deniedDigest}`), 0);
+  const deniedDigest = createHmac('sha256', secret)
+    .update(deniedEmail)
+    .digest('hex');
+  assert.equal(
+    await firstClient.exists(`${keyPrefix}:account:${deniedDigest}`),
+    0,
+  );
   assert.equal(await firstClient.zcard(ipKey), 60);
 });

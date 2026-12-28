@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { RECEIPT_STATUSES } from '../../db/schema/enums.js';
 import type { SourcePreview } from '../../db/schema/uploads.js';
 import { htmlFree } from '../../lib/safeText.js';
-import { RECEIPT_STATUSES } from '../../db/schema/enums.js';
-export const verifyItemSchema = z.object({
-  id: z.string().uuid(),
+
+const verifyItemSchema = z.object({
+  id: z.guid(),
   accepted: z.boolean(),
   rawName: htmlFree(z.string().trim().min(1).max(200)).optional(),
   rawMaterialName: htmlFree(z.string().trim().min(1).max(160)).optional(),
@@ -13,35 +14,29 @@ export const verifyItemSchema = z.object({
   unitPrice: z.coerce.number().min(0).optional(),
   totalPrice: z.coerce.number().min(0).optional(),
   baseUnit: htmlFree(z.string().trim().min(1).max(24)).optional(),
-  baseUnitAmount: z
-    .number()
-    .finite()
-    .nonnegative()
-    .max(999999999.999)
-    .optional(),
-  baseUnitCost: z
-    .number()
-    .finite()
-    .nonnegative()
-    .lt(1_000_000_000_000)
-    .optional(),
+  baseUnitAmount: z.number().nonnegative().max(999999999.999).optional(),
+  baseUnitCost: z.number().nonnegative().lt(1_000_000_000_000).optional(),
 });
 
 export const verifySchema = z.object({
   items: z.array(verifyItemSchema).min(1).max(500),
 });
 
-export const receiptIdSchema = z.object({ id: z.string().uuid() });
-export const receiptPatchSchema = z.object({
-  merchantName: htmlFree(z.string().trim().min(1).max(200)),
-}).strict();
+export const receiptIdSchema = z.object({ id: z.guid() });
+export const receiptPatchSchema = z
+  .object({
+    merchantName: htmlFree(z.string().trim().min(1).max(200)),
+  })
+  .strict();
 export type ReceiptPatchInput = z.infer<typeof receiptPatchSchema>;
-export const receiptQuerySchema = z.object({
-  status: z.enum(RECEIPT_STATUSES).optional(),
-  search: z.string().trim().max(120).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
-}).strict();
+export const receiptQuerySchema = z
+  .object({
+    status: z.enum(RECEIPT_STATUSES).optional(),
+    search: z.string().trim().max(120).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    offset: z.coerce.number().int().min(0).default(0),
+  })
+  .strict();
 export type ReceiptQuery = z.infer<typeof receiptQuerySchema>;
 export type VerifyReceiptInput = z.infer<typeof verifySchema>;
 export interface ReceiptDto {
@@ -89,7 +84,7 @@ export interface ReceiptItemDto {
   createdAt: string;
 }
 
-export interface ReceiptSourceDto {
+interface ReceiptSourceDto {
   preview?: SourcePreview;
   sourceId: string;
   storagePath: string;

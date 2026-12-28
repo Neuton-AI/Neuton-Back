@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { Request } from 'express';
 import { SHOP_ROLES } from '../../db/schema/enums.js';
 import {
   AppError,
@@ -8,15 +9,24 @@ import {
 } from '../../lib/errors.js';
 import type { ActorContext } from './contracts.js';
 import { IdentityRepository, SessionVerifier } from './identity.ports.js';
-import type { Request } from 'express';
-import { protectSessionMutation, requireMatchingSession, sessionSecret } from './session-http.js';
+import {
+  protectSessionMutation,
+  requireMatchingSession,
+  sessionSecret,
+} from './session-http.js';
 
 @Injectable()
 export class IdentityService {
+  private readonly sessions: SessionVerifier;
+  private readonly repository: IdentityRepository;
+
   constructor(
-    @Inject(SessionVerifier) private readonly sessions: SessionVerifier,
-    @Inject(IdentityRepository) private readonly repository: IdentityRepository,
-  ) {}
+    @Inject(SessionVerifier) sessions: SessionVerifier,
+    @Inject(IdentityRepository) repository: IdentityRepository,
+  ) {
+    this.sessions = sessions;
+    this.repository = repository;
+  }
 
   private async verifySession(request: Request) {
     const secret = sessionSecret(request);
@@ -35,7 +45,12 @@ export class IdentityService {
     const profile = await this.repository.findProfile(session.id);
     return {
       session: session.session,
-      user: { id: session.id, email: session.email, fullName: profile?.fullName ?? null, avatarUrl: profile?.avatarUrl ?? null },
+      user: {
+        id: session.id,
+        email: session.email,
+        fullName: profile?.fullName ?? null,
+        avatarUrl: profile?.avatarUrl ?? null,
+      },
     };
   }
 

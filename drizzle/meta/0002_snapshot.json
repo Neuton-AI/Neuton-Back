@@ -87,12 +87,8 @@
           "name": "audit_logs_shop_id_shops_id_fk",
           "tableFrom": "audit_logs",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -100,12 +96,8 @@
           "name": "audit_logs_user_id_users_id_fk",
           "tableFrom": "audit_logs",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -167,12 +159,8 @@
           "name": "google_identities_user_id_fkey",
           "tableFrom": "google_identities",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -268,12 +256,8 @@
           "name": "shop_members_shop_id_shops_id_fk",
           "tableFrom": "shop_members",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -281,12 +265,8 @@
           "name": "shop_members_user_id_users_id_fk",
           "tableFrom": "shop_members",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -633,12 +613,8 @@
           "name": "shop_invitations_recipient_id_fkey",
           "tableFrom": "shop_invitations",
           "tableTo": "users",
-          "columnsFrom": [
-            "recipient_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipient_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -646,12 +622,8 @@
           "name": "shop_invitations_shop_id_fkey",
           "tableFrom": "shop_invitations",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -847,12 +819,8 @@
           "name": "user_sessions_user_id_fkey",
           "tableFrom": "user_sessions",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1012,12 +980,8 @@
           "name": "google_attempts_context_digest_fkey",
           "tableFrom": "google_attempts",
           "tableTo": "pre_auth_contexts",
-          "columnsFrom": [
-            "context_digest"
-          ],
-          "columnsTo": [
-            "secret_digest"
-          ],
+          "columnsFrom": ["context_digest"],
+          "columnsTo": ["secret_digest"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1025,12 +989,8 @@
           "name": "google_attempts_session_id_fkey",
           "tableFrom": "google_attempts",
           "tableTo": "user_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1109,12 +1069,8 @@
           "name": "categories_shop_id_shops_id_fk",
           "tableFrom": "categories",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1269,12 +1225,8 @@
           "name": "general_prices_manual_shop_id_shops_id_fk",
           "tableFrom": "general_prices",
           "tableTo": "shops",
-          "columnsFrom": [
-            "manual_shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["manual_shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1383,12 +1335,8 @@
           "name": "ingredient_conversion_discrepancies_factor_id_ingredient_conversions_id_fk",
           "tableFrom": "ingredient_conversion_discrepancies",
           "tableTo": "ingredient_conversions",
-          "columnsFrom": [
-            "factor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["factor_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1768,12 +1716,8 @@
           "name": "inventory_items_shop_id_shops_id_fk",
           "tableFrom": "inventory_items",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1781,12 +1725,8 @@
           "name": "inventory_items_category_id_categories_id_fk",
           "tableFrom": "inventory_items",
           "tableTo": "categories",
-          "columnsFrom": [
-            "category_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["category_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1937,12 +1877,8 @@
           "name": "recipe_ingredients_shop_id_shops_id_fk",
           "tableFrom": "recipe_ingredients",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1950,12 +1886,8 @@
           "name": "recipe_ingredients_recipe_id_recipes_id_fk",
           "tableFrom": "recipe_ingredients",
           "tableTo": "recipes",
-          "columnsFrom": [
-            "recipe_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipe_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1963,12 +1895,8 @@
           "name": "recipe_ingredients_inventory_item_id_inventory_items_id_fk",
           "tableFrom": "recipe_ingredients",
           "tableTo": "inventory_items",
-          "columnsFrom": [
-            "inventory_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1976,12 +1904,8 @@
           "name": "recipe_ingredients_general_price_id_general_prices_id_fk",
           "tableFrom": "recipe_ingredients",
           "tableTo": "general_prices",
-          "columnsFrom": [
-            "general_price_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["general_price_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -1989,12 +1913,8 @@
           "name": "recipe_ingredients_conversion_factor_id_ingredient_conversions_id_fk",
           "tableFrom": "recipe_ingredients",
           "tableTo": "ingredient_conversions",
-          "columnsFrom": [
-            "conversion_factor_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["conversion_factor_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -2198,12 +2118,8 @@
           "name": "recipes_shop_id_shops_id_fk",
           "tableFrom": "recipes",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2211,12 +2127,8 @@
           "name": "recipes_category_id_categories_id_fk",
           "tableFrom": "recipes",
           "tableTo": "categories",
-          "columnsFrom": [
-            "category_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["category_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -2407,12 +2319,8 @@
           "name": "receipt_items_shop_id_shops_id_fk",
           "tableFrom": "receipt_items",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2420,12 +2328,8 @@
           "name": "receipt_items_receipt_id_receipts_id_fk",
           "tableFrom": "receipt_items",
           "tableTo": "receipts",
-          "columnsFrom": [
-            "receipt_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["receipt_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2433,12 +2337,8 @@
           "name": "receipt_items_inventory_item_id_inventory_items_id_fk",
           "tableFrom": "receipt_items",
           "tableTo": "inventory_items",
-          "columnsFrom": [
-            "inventory_item_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["inventory_item_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -2634,12 +2534,8 @@
           "name": "receipts_shop_id_shops_id_fk",
           "tableFrom": "receipts",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2647,12 +2543,8 @@
           "name": "receipts_uploaded_by_users_id_fk",
           "tableFrom": "receipts",
           "tableTo": "users",
-          "columnsFrom": [
-            "uploaded_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["uploaded_by"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -2660,12 +2552,8 @@
           "name": "receipts_verified_by_users_id_fk",
           "tableFrom": "receipts",
           "tableTo": "users",
-          "columnsFrom": [
-            "verified_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["verified_by"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -2774,12 +2662,8 @@
           "name": "finished_stock_recipe_id_fkey",
           "tableFrom": "finished_stock",
           "tableTo": "recipes",
-          "columnsFrom": [
-            "recipe_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipe_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -2787,12 +2671,8 @@
           "name": "finished_stock_shop_id_fkey",
           "tableFrom": "finished_stock",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -2800,16 +2680,8 @@
           "name": "finished_stock_source_line_fk",
           "tableFrom": "finished_stock",
           "tableTo": "order_items",
-          "columnsFrom": [
-            "source_order_item_id",
-            "shop_id",
-            "recipe_id"
-          ],
-          "columnsTo": [
-            "id",
-            "shop_id",
-            "recipe_id"
-          ],
+          "columnsFrom": ["source_order_item_id", "shop_id", "recipe_id"],
+          "columnsTo": ["id", "shop_id", "recipe_id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -2937,12 +2809,8 @@
           "name": "order_items_shop_id_shops_id_fk",
           "tableFrom": "order_items",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2950,12 +2818,8 @@
           "name": "order_items_order_id_orders_id_fk",
           "tableFrom": "order_items",
           "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2963,12 +2827,8 @@
           "name": "order_items_recipe_id_recipes_id_fk",
           "tableFrom": "order_items",
           "tableTo": "recipes",
-          "columnsFrom": [
-            "recipe_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipe_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         }
@@ -3066,12 +2926,8 @@
           "name": "order_payments_order_id_fkey",
           "tableFrom": "order_payments",
           "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -3079,12 +2935,8 @@
           "name": "order_payments_recorded_by_user_id_fkey",
           "tableFrom": "order_payments",
           "tableTo": "users",
-          "columnsFrom": [
-            "recorded_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recorded_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -3294,12 +3146,8 @@
           "name": "orders_shop_id_shops_id_fk",
           "tableFrom": "orders",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3307,12 +3155,8 @@
           "name": "orders_user_id_users_id_fk",
           "tableFrom": "orders",
           "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -3320,12 +3164,8 @@
           "name": "orders_cancelled_by_user_id_fkey",
           "tableFrom": "orders",
           "tableTo": "users",
-          "columnsFrom": [
-            "cancelled_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["cancelled_by_user_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -3430,12 +3270,8 @@
           "name": "media_uploads_shop_id_shops_id_fk",
           "tableFrom": "media_uploads",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3443,12 +3279,8 @@
           "name": "media_uploads_uploaded_by_users_id_fk",
           "tableFrom": "media_uploads",
           "tableTo": "users",
-          "columnsFrom": [
-            "uploaded_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["uploaded_by"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -3456,12 +3288,8 @@
           "name": "media_uploads_receipt_id_receipts_id_fk",
           "tableFrom": "media_uploads",
           "tableTo": "receipts",
-          "columnsFrom": [
-            "receipt_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["receipt_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3469,12 +3297,8 @@
           "name": "media_uploads_recipe_id_recipes_id_fk",
           "tableFrom": "media_uploads",
           "tableTo": "recipes",
-          "columnsFrom": [
-            "recipe_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["recipe_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3542,12 +3366,8 @@
           "name": "document_mutations_shop_id_fkey",
           "tableFrom": "document_mutations",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3555,10 +3375,7 @@
       "compositePrimaryKeys": {
         "document_mutations_pkey": {
           "name": "document_mutations_pkey",
-          "columns": [
-            "shop_id",
-            "id"
-          ]
+          "columns": ["shop_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -3649,12 +3466,8 @@
           "name": "document_versions_shop_id_fkey",
           "tableFrom": "document_versions",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3662,11 +3475,7 @@
       "compositePrimaryKeys": {
         "document_versions_pkey": {
           "name": "document_versions_pkey",
-          "columns": [
-            "shop_id",
-            "kind",
-            "id"
-          ]
+          "columns": ["shop_id", "kind", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -3720,12 +3529,8 @@
           "name": "inventory_adjustment_batches_shop_id_fkey",
           "tableFrom": "inventory_adjustment_batches",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3733,10 +3538,7 @@
       "compositePrimaryKeys": {
         "inventory_adjustment_batches_pkey": {
           "name": "inventory_adjustment_batches_pkey",
-          "columns": [
-            "shop_id",
-            "id"
-          ]
+          "columns": ["shop_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -3975,12 +3777,8 @@
           "name": "document_usage_shop_id_fkey",
           "tableFrom": "document_usage",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3988,14 +3786,8 @@
           "name": "document_usage_receipt_period_fk",
           "tableFrom": "document_usage",
           "tableTo": "receipt_usage_periods",
-          "columnsFrom": [
-            "shop_id",
-            "period_start"
-          ],
-          "columnsTo": [
-            "shop_id",
-            "starts_at"
-          ],
+          "columnsFrom": ["shop_id", "period_start"],
+          "columnsTo": ["shop_id", "starts_at"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4003,11 +3795,7 @@
       "compositePrimaryKeys": {
         "document_usage_pkey": {
           "name": "document_usage_pkey",
-          "columns": [
-            "shop_id",
-            "kind",
-            "document_id"
-          ]
+          "columns": ["shop_id", "kind", "document_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4110,10 +3898,7 @@
       "compositePrimaryKeys": {
         "paddle_adjustments_pkey": {
           "name": "paddle_adjustments_pkey",
-          "columns": [
-            "environment",
-            "id"
-          ]
+          "columns": ["environment", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -4264,12 +4049,8 @@
           "name": "paddle_checkout_intents_owner_id_fkey",
           "tableFrom": "paddle_checkout_intents",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4277,12 +4058,8 @@
           "name": "paddle_checkout_intents_shop_id_fkey",
           "tableFrom": "paddle_checkout_intents",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4292,10 +4069,7 @@
         "paddle_checkout_transaction_unique": {
           "name": "paddle_checkout_transaction_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "environment",
-            "transaction_id"
-          ]
+          "columns": ["environment", "transaction_id"]
         }
       },
       "policies": {},
@@ -4378,12 +4152,8 @@
           "name": "paddle_downgrades_owner_id_fkey",
           "tableFrom": "paddle_downgrades",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4391,12 +4161,8 @@
           "name": "paddle_downgrades_shop_id_fkey",
           "tableFrom": "paddle_downgrades",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4528,10 +4294,7 @@
       "compositePrimaryKeys": {
         "paddle_event_inbox_pkey": {
           "name": "paddle_event_inbox_pkey",
-          "columns": [
-            "environment",
-            "event_id"
-          ]
+          "columns": ["environment", "event_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4649,12 +4412,8 @@
           "name": "paddle_upgrades_owner_id_fkey",
           "tableFrom": "paddle_upgrades",
           "tableTo": "users",
-          "columnsFrom": [
-            "owner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["owner_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         },
@@ -4662,12 +4421,8 @@
           "name": "paddle_upgrades_shop_id_fkey",
           "tableFrom": "paddle_upgrades",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4738,12 +4493,8 @@
           "name": "receipt_usage_periods_shop_id_fkey",
           "tableFrom": "receipt_usage_periods",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4751,10 +4502,7 @@
       "compositePrimaryKeys": {
         "receipt_usage_periods_pkey": {
           "name": "receipt_usage_periods_pkey",
-          "columns": [
-            "shop_id",
-            "starts_at"
-          ]
+          "columns": ["shop_id", "starts_at"]
         }
       },
       "uniqueConstraints": {},
@@ -4912,12 +4660,8 @@
           "name": "shop_billing_shop_id_fkey",
           "tableFrom": "shop_billing",
           "tableTo": "shops",
-          "columnsFrom": [
-            "shop_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["shop_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4927,26 +4671,17 @@
         "shop_billing_customer_unique": {
           "name": "shop_billing_customer_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "environment",
-            "customer_id"
-          ]
+          "columns": ["environment", "customer_id"]
         },
         "shop_billing_subscription_unique": {
           "name": "shop_billing_subscription_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "environment",
-            "subscription_id"
-          ]
+          "columns": ["environment", "subscription_id"]
         },
         "shop_billing_payment_unique": {
           "name": "shop_billing_payment_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "environment",
-            "payment_id"
-          ]
+          "columns": ["environment", "payment_id"]
         }
       },
       "policies": {},

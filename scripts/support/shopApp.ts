@@ -1,4 +1,6 @@
-import {domainHarness} from './domainApp.js';
-export {SHOP_ID,USER_ID,TEST_SHOP} from './domainApp.js';
-export const NOW=new Date('2026-06-15T12:34:56Z');
-export function buildShopApp(role='owner'){return domainHarness(role);}
+import type { ShopRole } from '../../src/modules/identity/contracts.js';
+import { domainHarness } from './domainApp.js';
+
+export function buildShopApp(role: ShopRole = 'owner') {
+  return domainHarness(role);
+}

@@ -1,4 +1,26 @@
 import { z } from 'zod';
 
-export const existingPasswordSchema = z.string().min(1).max(128);
-export const newPasswordSchema = z.string().min(10).max(128);
+function passwordSchema(minimum: number) {
+  const maximum = 128;
+  return z.string().superRefine((password, context) => {
+    if (password.length < minimum) {
+      context.addIssue({
+        code: 'too_small',
+        origin: 'string',
+        minimum,
+        inclusive: true,
+      });
+    }
+    if (password.length > maximum) {
+      context.addIssue({
+        code: 'too_big',
+        origin: 'string',
+        maximum,
+        inclusive: true,
+      });
+    }
+  });
+}
+
+export const existingPasswordSchema = passwordSchema(1);
+export const newPasswordSchema = passwordSchema(10);
