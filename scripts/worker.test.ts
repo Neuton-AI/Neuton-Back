@@ -4,6 +4,7 @@ import { requireTestValue } from './support/requireTestValue.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { UnrecoverableError } from 'bullmq';
 import type { ReceiptExtraction, RecipeExtraction } from '../src/lib/gemini.js';
 import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
@@ -857,27 +858,44 @@ test('recipe: a duplicate name is suffixed instead of failing the job', async ()
   }
 });
 
-test('recipe: extraction search the full ingredient phrase before committing', async (t) => {
+test('recipe: searches full ingredient phrases concurrently and saves matches in line order', async (t) => {
   const rawMaterialName = 'Unsweetened oat milk';
+  const ingredient = requireTestValue(RECIPE.ingredients[0]);
+  const names = [
+    ` ${rawMaterialName} `,
+    'Almond flour',
+    'Unknown spice',
+    'Unavailable spice',
+    'unsweetened  oat milk',
+    'unavailable  spice',
+  ];
   const { db, deps, job, jobData } = recipeHarness({
     responses: {
-      'insert:generalPrices': [[{ id: 'price-1' }]],
+      'insert:generalPrices': [[{ id: 'price-almond' }], [{ id: 'price-oat' }]],
     },
     extractions: {
       recipe: {
         ...RECIPE,
-        ingredients: [
-          { ...requireTestValue(RECIPE.ingredients[0]), rawMaterialName },
-        ],
+        ingredients: names.map((name) => ({
+          ...ingredient,
+          extractedName: name.trim(),
+          rawMaterialName: name,
+        })),
       },
     },
   });
   const requests: URL[] = [];
+  const pending = new Map<string | null, (response: Response) => void>();
+  let releaseRemaining = false;
   const fetchMock = t.mock.method(
     globalThis,
     'fetch',
     (url: URL, init: RequestInit) =>
-      asyncTestResult(() => {
+      new Promise<Response>((resolve) => {
+        if (releaseRemaining) {
+          resolve(Response.json([]));
+          return;
+        }
         requests.push(url);
         assert.equal(
           new Headers(init.headers).get('authorization'),
@@ -888,38 +906,73 @@ test('recipe: extraction search the full ingredient phrase before committing', a
           0,
           'external searches precede the save transaction',
         );
-        return Response.json([
+        pending.set(url.searchParams.get('q'), resolve);
+      }),
+  );
+  deps.searchProductForCountry = searchProductForCountry;
+  const processing = processRecipe(deps, jobData, job);
+  try {
+    await setImmediate();
+    const queries = [
+      rawMaterialName,
+      'Almond flour',
+      'Unknown spice',
+      'Unavailable spice',
+    ];
+    assert.deepEqual(
+      requests.map((url) => Object.fromEntries(url.searchParams)),
+      queries.map((q) => ({ country: 'ES', queryType: 'name', q })),
+    );
+
+    requireTestValue(pending.get('Unavailable spice'))(
+      new Response(null, { status: 503 }),
+    );
+    requireTestValue(pending.get('Unknown spice'))(Response.json([]));
+    for (const name of ['Almond flour', rawMaterialName]) {
+      if (name === rawMaterialName) {
+        await setImmediate();
+        assert.equal(db.transactionCount, 0);
+      }
+      requireTestValue(pending.get(name))(
+        Response.json([
           priceResult({
             countryCode: 'ES',
-            itemName: rawMaterialName,
+            itemName: name,
             itemPrice: '5',
             unitQty: 'kg',
             quantity: '1',
           }),
-        ]);
-      }),
-  );
-  deps.searchProductForCountry = searchProductForCountry;
-  try {
-    await processRecipe(deps, jobData, job);
+        ]),
+      );
+    }
   } finally {
-    fetchMock.mock.restore();
+    releaseRemaining = true;
+    for (const resolve of pending.values()) resolve(Response.json([]));
+    try {
+      await processing;
+    } finally {
+      fetchMock.mock.restore();
+    }
   }
-  assert.deepEqual(
-    requests.map((url) => Object.fromEntries(url.searchParams)),
-    [{ country: 'ES', queryType: 'name', q: rawMaterialName }],
-  );
   const insert = db.onlyCallTo('insert', 'recipeIngredients');
-  assert.equal(
-    readTestResponseField(insert.values, 0, 'generalPriceId'),
-    'price-1',
-  );
-  assert.equal(
-    readTestResponseField(
-      db.onlyCallTo('insert', 'generalPrices').values,
-      'countryCode',
+  assert.deepEqual(
+    insertedRows(insert.values).map((row) =>
+      readTestResponseField(row, 'generalPriceId'),
     ),
-    'ES',
+    ['price-oat', 'price-almond', undefined, undefined, 'price-oat', undefined],
+  );
+  assert.deepEqual(
+    db
+      .callsTo('insert', 'generalPrices')
+      .map(({ values, inTransaction }) => [
+        readTestResponseField(values, 'rawMaterialName'),
+        readTestResponseField(values, 'countryCode'),
+        inTransaction,
+      ]),
+    [
+      ['almond flour', 'ES', true],
+      ['unsweetened oat milk', 'ES', true],
+    ],
   );
   assert.equal(insert.inTransaction, true);
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
