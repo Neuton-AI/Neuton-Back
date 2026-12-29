@@ -207,7 +207,7 @@ test('fallback selects the highest score without name or price ranking filters',
   assert.equal(db.callsTo('insert', 'inventoryItems').length, 0);
 });
 
-test('fallback skips both existing link types and empty names on a retry', async () => {
+test('fallback skips existing links, empty names and empty ingredient lists', async () => {
   const db = new FakeDb({
     'select:recipeIngredients': [
       [
@@ -217,11 +217,15 @@ test('fallback skips both existing link types and empty names on a retry', async
       ],
     ],
   });
-  await saveFallbackPrices(testDatabase(db), () =>
-    asyncTestResult(() => {
-      assert.fail('linked ingredients must not be searched');
-    }),
-  );
+  let searches = 0;
+  const search: ProductSearch = () => {
+    searches++;
+    return Promise.resolve([]);
+  };
+  await saveFallbackPrices(testDatabase(db), search);
+  const empty = await prepareRecipeFallbackPrices([], search);
+  assert.equal(empty.size, 0);
+  assert.equal(searches, 0);
   assert.equal(db.callsTo('insert', 'generalPrices').length, 0);
 });
 

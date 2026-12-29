@@ -52,20 +52,27 @@ export async function prepareRecipeFallbackPrices(
   ingredients: readonly FallbackIngredient[],
   search: ProductSearch,
 ): Promise<PreparedRecipePrices> {
-  const matches = new Map<string, ReturnType<typeof normalizeProductPrice>>();
+  const queries = new Map<string, string>();
   for (const ingredient of ingredients) {
     if (ingredient.inventoryItemId || ingredient.generalPriceId) continue;
     const query = ingredient.rawMaterialName.trim();
     const key = normalizePriceName(query);
-    if (!key || matches.has(key)) continue;
-    try {
-      const product = selectFallbackProduct(await search(query));
-      matches.set(key, product ? normalizeProductPrice(product, key) : null);
-    } catch {
-      matches.set(key, null);
-    }
+    if (!key || queries.has(key)) continue;
+    queries.set(key, query);
   }
-  return matches;
+
+  const matches = await Promise.all(
+    [...queries].map(async ([key, query]) => {
+      try {
+        const product = selectFallbackProduct(await search(query));
+        const price = product ? normalizeProductPrice(product, key) : null;
+        return [key, price] as const;
+      } catch {
+        return [key, null] as const;
+      }
+    }),
+  );
+  return new Map(matches);
 }
 
 export async function persistRecipeFallbackPrices(
