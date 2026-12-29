@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { env } from '../../../env.js';
 import type { LogLevel } from '../types.js';
 import type { Transport, TransportContext } from './index.js';
-import { REDACT_CENSOR, REDACT_PATHS, SERIALIZERS } from './shared.js';
 
 const STRING_LEVEL_MAP = {
   debug: 'debug',
@@ -44,7 +43,7 @@ export class LokiTransport implements Transport {
         levelMap: STRING_LEVEL_MAP,
         batching: { interval: 5, maxBufferSize: 10_000 },
         structuredMetaKey: false,
-        silenceErrors: false,
+        silenceErrors: true,
       },
     });
     const stream = z
@@ -62,23 +61,20 @@ export class LokiTransport implements Transport {
           typeof value.once === 'function',
       )
       .parse(raw);
-    stream.on('error', (error) => {
-      if (!this.#ending)
-        console.error(`[logger] loki transport error: ${error.message}`);
+    stream.on('error', () => {
+      if (this.#ending) return;
+      try {
+        console.error('[logger] Loki transport failed');
+      } catch {
+        return;
+      }
     });
     this.#stream = stream;
     this.#pino = pino(
       {
         level: 'trace',
-        base: {
-          service: context.service,
-          environment: context.environment,
-          version: context.version,
-          pid: process.pid,
-        },
+        base: { pid: process.pid },
         formatters: { level: (label) => ({ level: label }) },
-        redact: { paths: REDACT_PATHS, censor: REDACT_CENSOR },
-        serializers: SERIALIZERS,
       },
       stream,
     );

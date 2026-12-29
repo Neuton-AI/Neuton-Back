@@ -6,7 +6,6 @@ import { PrettyTransport } from './pretty.js';
 export interface TransportContext {
   service: LoggerService;
   environment: string;
-  version: string;
 }
 
 export interface Transport {
@@ -28,7 +27,7 @@ function createTransport(
     case 'loki':
       return new LokiTransport(context);
     case 'pretty':
-      return new PrettyTransport(context);
+      return new PrettyTransport();
   }
 }
 

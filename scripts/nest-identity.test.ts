@@ -189,7 +189,7 @@ test('shop guard rejects expired sessions, missing shops and foreign shops witho
   }
 });
 
-test('valid membership provides actor correlation and enriches safe logs without leaking across requests', async () => {
+test('valid membership provides actor correlation and legacy logs omit identity bindings', async () => {
   const { app, server, logs } = await fixture();
   try {
     const response = await request(server)
@@ -212,21 +212,23 @@ test('valid membership provides actor correlation and enriches safe logs without
     );
     assert.ok(readTestResponseField(response.body, 'requestId'));
     assert.ok(readTestResponseField(response.body, 'ipAddress'));
-    const probeLog = logs.find((line) => line.event === 'identity_probe');
-    assert.equal(probeLog?.userId, 'user-a');
-    assert.equal(probeLog.shopId, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
-    assert.equal(probeLog.traceId, 'identity-trace');
+    const probeLog = logs.find((line) => line.event === 'legacy_log');
+    assert.ok(probeLog);
     const failed = await request(server)
       .get('/identity-probe')
       .set('X-Trace-Id', 'unauthenticated-trace');
     assert.equal(failed.status, 401);
     const failedLog = logs.find(
       (line) =>
-        line.event === 'http_request_completed' &&
-        line.traceId === 'unauthenticated-trace',
+        line.event === 'http_request_completed' && line.statusCode === 401,
     );
-    assert.equal(failedLog?.userId, undefined);
-    assert.equal(failedLog?.shopId, undefined);
+    assert.ok(failedLog);
+    for (const line of [probeLog, failedLog]) {
+      assert.equal(line.userId, undefined);
+      assert.equal(line.shopId, undefined);
+      assert.equal(line.traceId, undefined);
+      assert.equal(line.requestId, undefined);
+    }
     const serialized = JSON.stringify(logs);
     for (const secret of [
       'private-session-token',
@@ -286,9 +288,7 @@ test('missing profiles remain nullable and orphaned memberships cannot create an
       readTestResponseField(response.body, 'error', 'message'),
       'Shop not found',
     );
-    assert.ok(
-      !missingShop.logs.some((line) => line.event === 'identity_probe'),
-    );
+    assert.ok(!missingShop.logs.some((line) => line.event === 'legacy_log'));
   } finally {
     await missingShop.app.close();
   }
@@ -310,13 +310,10 @@ test('identity dependency failures preserve generic error responses and safe dia
         traceId: 'identity-failure',
       },
     });
-    assert.ok(
-      logs.some(
-        (line) =>
-          line.event === 'http_request_failed' &&
-          line.traceId === 'identity-failure',
-      ),
-    );
+    const failure = logs.find((line) => line.event === 'http_request_failed');
+    assert.ok(failure);
+    assert.equal(failure.traceId, undefined);
+    assert.equal(failure.errorCode, 'INTERNAL_ERROR');
     for (const secret of [
       'private-session-token',
       'private database credential',

@@ -207,7 +207,7 @@ test('auth 4xx envelopes carry the traceId too', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Log capture (traceId + full stack)
+// Safe diagnostics through the log serializer
 // ---------------------------------------------------------------------------
 
 test('transient failures retain safe classification and correlation without private messages', async () => {
@@ -231,7 +231,8 @@ test('transient failures retain safe classification and correlation without priv
     assert.equal(response.statusCode, 503);
     const line = lines.find((row) => row.event === 'http_request_failed');
     assert.ok(line);
-    assert.equal(line.traceId, 'n110-log-trace-999');
+    assert.equal(response.headers['x-trace-id'], 'n110-log-trace-999');
+    assert.equal(line.traceId, undefined);
     assert.equal(line.retryable, true);
     assert.equal(line.rootCauseKnown, true);
     assert.equal(line.stackFrames, undefined);
@@ -272,7 +273,7 @@ test('logs the SQLSTATE of a failed query without exposing database details', as
   }
 });
 
-test('session store failures log safe database diagnostics with the response trace ID', async () => {
+test('session store failures log safe database diagnostics and preserve the public trace ID', async () => {
   const lines: Record<string, unknown>[] = [];
   const logger = new LoggerImpl(
     {
@@ -303,6 +304,7 @@ test('session store failures log safe database diagnostics with the response tra
         'userSessions',
         new Error('private SQL and parameters', { cause: driverError }),
       );
+      const firstLine = lines.length;
       const traceId = `session-store-${lines.length}`;
       const response = await api.inject({
         method: 'GET',
@@ -322,13 +324,13 @@ test('session store failures log safe database diagnostics with the response tra
           traceId,
         },
       });
-      const failures = lines.filter(
-        (line) =>
-          line.event === 'http_request_failed' && line.traceId === traceId,
-      );
+      const failures = lines
+        .slice(firstLine)
+        .filter((line) => line.event === 'http_request_failed');
       assert.equal(failures.length, 1);
       const [failure] = failures;
       assert.ok(failure);
+      assert.equal(failure.traceId, undefined);
       assert.equal(failure.databaseErrorCode, expectedCode);
       assert.equal(failure.sqlState, expectedSqlState);
       assert.ok(

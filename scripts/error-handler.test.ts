@@ -126,10 +126,11 @@ test('an unexpected CORS error exports only safe diagnostics and a reviewed resp
     'traceId',
   ]);
   const failure = records.find(
-    (record) =>
-      record.event === 'http_request_failed' && record.traceId === traceId,
+    (record) => record.event === 'http_request_failed',
   );
   assert.ok(failure);
+  assert.equal(envelope.traceId, traceId);
+  assert.equal(failure.traceId, undefined);
   assert.equal(failure.rootCauseKnown, true);
   assert.equal(typeof failure.fingerprint, 'string');
   assert.ok(Array.isArray(failure.stackFrames));

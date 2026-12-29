@@ -559,16 +559,16 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       },
     ] of events.entries()) {
       assert.ok(typeof time === 'number');
-      assert.equal(userId, accountId);
-      assert.match(String(traceId), /^[\da-f-]+$/i);
-      assert.match(String(requestId), /^[\da-f-]+$/i);
-      assert.equal(typeof sessionId, 'string');
+      assert.equal(userId, undefined);
+      assert.equal(traceId, undefined);
+      assert.equal(requestId, undefined);
+      assert.equal(sessionId, undefined);
       assert.equal(level, 30);
-      assert.equal(typeof msg, 'string');
+      assert.equal(msg, event);
       assert.equal(reason, expectedReasons[index]);
-      assert.deepEqual(extra, { entryPoint: 'http' });
-      if (event === 'session_replaced')
-        assert.equal(traceId, changed.headers['x-trace-id']);
+      assert.equal(extra.entryPoint, 'http');
+      assert.equal(extra.service, 'neuton-api');
+      assert.match(String(extra.processId), /^[\da-f-]+$/i);
     }
     const captured = JSON.stringify(events);
     for (const secret of [

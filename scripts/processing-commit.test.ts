@@ -132,15 +132,9 @@ test('processing success waits for the durable processed marker to commit', asyn
     );
   };
   await assert.rejects(run(true), /processed marker failed/);
-  assert.equal(
-    events.includes('receipt extracted, awaiting verification'),
-    false,
-  );
+  assert.equal(events.includes('document_processing_committed'), false);
   await run(false);
-  assert.equal(
-    events.includes('receipt extracted, awaiting verification'),
-    true,
-  );
+  assert.equal(events.includes('document_processing_committed'), true);
 });
 
 test('overlapping receipt attempts release locks during Gemini and only the latest claim can commit', {

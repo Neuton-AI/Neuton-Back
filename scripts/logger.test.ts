@@ -2,6 +2,7 @@ import { asyncTestResult } from './support/asyncTestResult.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { TelemetryEventInput } from '../src/lib/logger/events.js';
 import {
   createLoggerFactory,
   LoggerImpl,
@@ -27,64 +28,207 @@ function capture(): { transport: Transport; lines: Line[] } {
   return { transport, lines };
 }
 
-test('message-first and meta-first call shapes produce the same line', () => {
+const syntheticRequestId = '0410c8ac-0249-4dd1-9253-f079ad82f15c';
+const privateMarker = 'synthetic-private-legacy';
+
+test('legacy call shapes keep approved codes and counts and discard arbitrary text', () => {
   const { transport, lines } = capture();
   const log = new LoggerImpl(transport, {}, 'debug');
+  const meta = {
+    event: 'billing_event_failed',
+    count: 0,
+    errorCode: 'ECONNREFUSED',
+    upstreamCode: 'UNAVAILABLE',
+    sessionId: syntheticRequestId,
+    requestId: syntheticRequestId,
+    jobId: 'upload-fake-lease-id',
+    payload: privateMarker,
+  };
 
-  log.info('hello', { a: 1 });
-  log.info({ a: 1 }, 'hello');
+  log.info(privateMarker, meta);
+  log.info(meta, privateMarker);
 
   assert.equal(lines.length, 2);
-  assert.deepEqual(lines[0], {
-    level: 'info',
-    message: 'hello',
-    meta: { a: 1 },
-  });
   assert.deepEqual(lines[1], lines[0]);
+  const line = lines[0];
+  assert.ok(line);
+  assert.equal(line.message, 'billing_event_failed');
+  assert.equal(line.meta.count, 0);
+  assert.equal(line.meta.errorCode, 'ECONNREFUSED');
+  assert.equal(line.meta.upstreamCode, 'UNAVAILABLE');
+  for (const key of ['sessionId', 'requestId', 'jobId', 'payload']) {
+    assert.equal(Object.hasOwn(line.meta, key), false);
+  }
+  assert.doesNotMatch(JSON.stringify(lines), /synthetic-private/);
 });
 
-test('an Error first argument lands under err and its message becomes the line message', () => {
+test('legacy error arguments emit a bounded classification without running accessors', () => {
   const { transport, lines } = capture();
   const log = new LoggerImpl(transport, {}, 'debug');
-  const err = new Error('boom');
-
-  log.error(err, { traceId: 't1' });
-  assert.equal(lines[0]?.message, 'boom');
-  assert.equal(lines.at(0)?.meta.err, err);
-  assert.equal(lines.at(0)?.meta.traceId, 't1');
-
-  log.error({ err }, 'custom message');
-  assert.equal(lines[1]?.message, 'custom message');
-  assert.equal(lines.at(1)?.meta.err, err);
-});
-
-test('child context merges over the parent and call meta wins over both', () => {
-  const { transport, lines } = capture();
-  const log = new LoggerImpl(transport, { service: 'api' }, 'debug');
-  const child = log.child({ traceId: 't1', service: 'overridden' });
-
-  child.warn('m', { traceId: 'from-call' });
-
-  assert.deepEqual(lines[0]?.meta, {
-    service: 'overridden',
-    traceId: 'from-call',
+  let reads = 0;
+  const cause = Object.defineProperty(new TypeError(privateMarker), 'cause', {
+    get() {
+      reads += 1;
+      throw new Error(privateMarker);
+    },
   });
+  const err = new Error(privateMarker, { cause });
+
+  log.error(err, { err: new Error('ignored'), count: 2 });
+  log.error({ err, count: 2 }, privateMarker);
+
+  assert.equal(reads, 0);
+  assert.equal(lines.length, 2);
+  assert.deepEqual(lines[0], lines[1]);
+  const line = lines[0];
+  assert.ok(line);
+  assert.equal(line.message, 'legacy_log');
+  assert.equal(line.meta.count, 2);
+  assert.equal(line.meta.errorCode, 'INTERNAL_ERROR');
+  assert.deepEqual(line.meta.causes, [{ errorType: 'TypeError' }]);
+  assert.equal(line.meta.causeTruncationReason, 'unreadable');
+  assert.equal(line.meta.rootCauseKnown, false);
+  assert.doesNotMatch(JSON.stringify(lines), /synthetic-private|"err":/);
 });
 
-test('dynamic context is re-evaluated on every write', () => {
+test('legacy bindings cannot forge trusted identity or execute hostile accessors or proxies', () => {
   const { transport, lines } = capture();
-  const context: { userId?: string } = {};
-  const log = new LoggerImpl(transport, { base: true }, 'debug').withDynamic(
-    () => ({ userId: context.userId }),
+  const log = new LoggerImpl(
+    transport,
+    { requestId: syntheticRequestId },
+    'debug',
+  );
+  let reads = 0;
+  const child = log
+    .child({
+      kind: 'receipt',
+      service: privateMarker,
+      requestId: syntheticRequestId,
+      get attempt() {
+        reads += 1;
+        throw new Error(privateMarker);
+      },
+    })
+    .withDynamic(() => {
+      reads += 1;
+      throw new Error(privateMarker);
+    });
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  child.child(revoked.proxy).warn(revoked.proxy, privateMarker);
+  child.warn({
+    get count() {
+      reads += 1;
+      throw new Error(privateMarker);
+    },
+    kind: revoked.proxy,
+    trace_id: privateMarker,
+    errorCode: 'SYNTHETIC_PRIVATE_CODE',
+  });
+
+  assert.equal(reads, 0);
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.equal(line.meta.service, 'neuton-api');
+    assert.equal(line.meta.kind, 'receipt');
+    assert.equal(line.meta.requestId, undefined);
+    assert.equal(line.meta.trace_id, undefined);
+    assert.equal(line.meta.attempt, undefined);
+    assert.equal(line.meta.errorCode, undefined);
+  }
+  assert.doesNotMatch(JSON.stringify(lines), /synthetic-private/i);
+});
+
+test('typed events validate after context merge and redact diagnostic text again', () => {
+  const { transport, lines } = capture();
+  const log = new LoggerImpl(transport, {}, 'debug');
+  const safeEvent = {
+    timestamp: '2026-12-29T12:02:10.000Z',
+    level: 'error',
+    event: 'independent_failure_recorded',
+    operation: 'quota.release',
+    stage: 'private.stage',
+    failureKind: 'compensation',
+    outcome: 'failure',
+    reason: 'compensation_failed',
+    errorCode: 'QUOTA_RELEASE_FAILED',
+    errorType: 'PrivateErrorType',
+    fingerprint: 'synthetic-private-fingerprint',
+    causes: [
+      {
+        errorType: 'Error',
+        errorCode: 'SYNTHETIC_PRIVATE_CODE',
+        sqlState: '40001',
+      },
+      { errorType: 'PrivateErrorType' },
+    ],
+    stackFrames: [
+      { file: 'src/lib/errors.ts', line: 12, functionName: 'PrivateSymbol' },
+      { file: 'src/synthetic-private-filename.ts', line: 2 },
+    ],
+  } satisfies TelemetryEventInput;
+  const forged = {
+    ...safeEvent,
+    schemaVersion: 5,
+    service: 'neuton-worker',
+    requestId: '10829a2f-87d2-49b0-9e86-e5028afe65c5',
+  };
+  const trusted = { requestId: syntheticRequestId };
+  log.event(forged, trusted);
+  const unsafe = { ...safeEvent, sessionId: syntheticRequestId };
+  log.event(unsafe, trusted);
+  log.event({ ...safeEvent, operation: 'private.operation' }, trusted);
+  const contextOverride = { ...trusted, service: 'neuton-worker' };
+  log.event(safeEvent, contextOverride);
+
+  assert.equal(lines.length, 1);
+  const line = lines[0];
+  assert.ok(line);
+  assert.equal(line.level, 'error');
+  assert.equal(line.meta.schemaVersion, 1);
+  assert.equal(line.meta.service, 'neuton-api');
+  assert.equal(line.meta.requestId, syntheticRequestId);
+  assert.equal(line.meta.errorCode, 'QUOTA_RELEASE_FAILED');
+  assert.equal(line.meta.stage, undefined);
+  assert.deepEqual(line.meta.causes, [
+    { errorType: 'Error', sqlState: '40001' },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(line.meta.stackFrames)), [
+    { file: 'src/lib/errors.ts', line: 12 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(line), /Private|10829a2f/i);
+});
+
+test('logging and fallback failures do not escape to the application', (t) => {
+  const stderr = t.mock.method(console, 'error', () => {
+    throw new Error(privateMarker);
+  });
+  const log = new LoggerImpl(
+    {
+      write() {
+        throw new Error(privateMarker);
+      },
+    },
+    {},
+    'debug',
   );
 
-  log.info('before auth');
-  assert.equal(lines[0]?.meta.base, true);
-  assert.equal(lines.at(0)?.meta.userId, undefined);
-
-  context.userId = 'user-1';
-  log.info('after auth');
-  assert.equal(lines[1]?.meta.userId, 'user-1');
+  assert.doesNotThrow(() => {
+    log.error(new Error(privateMarker));
+  });
+  assert.doesNotThrow(() => {
+    log.event({
+      timestamp: '2026-12-29T12:02:10.000Z',
+      level: 'error',
+      event: 'process_start_failed',
+      reason: 'startup_failed',
+    });
+  });
+  assert.deepEqual(
+    stderr.mock.calls.map((call) => call.arguments),
+    [['[logger] Log delivery failed'], ['[logger] Log delivery failed']],
+  );
 });
 
 test('levels filter below the threshold; null silences; setLevel reopens', () => {
@@ -105,36 +249,6 @@ test('levels filter below the threshold; null silences; setLevel reopens', () =>
   log.level = 'debug';
   log.debug('kept after reopening');
   assert.equal(lines.length, 2);
-});
-
-test('the logging facade retains call shapes and level controls', () => {
-  const { transport, lines } = capture();
-  const adapter = new LoggerImpl(transport, {}, 'debug');
-
-  adapter.info('m', { a: 1 });
-  assert.deepEqual(lines[0], { level: 'info', message: 'm', meta: { a: 1 } });
-
-  assert.equal(adapter.level, 'debug');
-
-  adapter.level = null;
-  adapter.error('dropped');
-  assert.equal(lines.length, 1);
-  assert.equal(adapter.level, null);
-
-  adapter.level = 'debug';
-  adapter.debug('debug resumed');
-  assert.equal(lines[1]?.level, 'debug');
-
-  assert.equal(lines.length, 2);
-});
-
-test('adapter children inherit bindings into every line', () => {
-  const { transport, lines } = capture();
-  const adapter = new LoggerImpl(transport, {}, 'debug');
-
-  adapter.child({ reqId: 'req-1' }).info('m');
-
-  assert.equal(lines[0]?.meta.reqId, 'req-1');
 });
 
 test('resolveTransportKinds always keeps console and adds Loki by environment', () => {

@@ -51,7 +51,7 @@ function readData(value: unknown, key: string): unknown {
     if (property) {
       return Object.hasOwn(property, 'value') ? property.value : unreadable;
     }
-    candidate = Object.getPrototypeOf(candidate);
+    candidate = Reflect.getPrototypeOf(candidate);
   }
   return unreadable;
 }
@@ -70,11 +70,16 @@ const errorTypes = [
 function errorType(value: unknown): string {
   if (value === null) return 'null';
   if (isNativeError(value)) {
-    try {
-      return errorTypes.find((type) => value instanceof type)?.name ?? 'Error';
-    } catch {
-      return 'Error';
+    let prototype: object | null = Reflect.getPrototypeOf(value);
+    for (let depth = 0; prototype && depth < MAX_PROPERTY_DEPTH; depth += 1) {
+      if (isProxy(prototype)) break;
+      const type = errorTypes.find(
+        (candidate) => candidate.prototype === prototype,
+      );
+      if (type) return type.name;
+      prototype = Reflect.getPrototypeOf(prototype);
     }
+    return 'Error';
   }
   return typeof value;
 }
@@ -111,14 +116,20 @@ function walkCauses(error: unknown): CauseWalk {
   }
 }
 
+export function isApplicationFrameFile(file: string): boolean {
+  if (!safeFrameSchema.shape.file.safeParse(file).success) return false;
+  const mapFile = file.replace(/^src\//, 'dist/').replace(/\.ts$/, '.js.map');
+  return (
+    existsSync(resolve(projectRoot, file)) ||
+    existsSync(resolve(projectRoot, mapFile))
+  );
+}
+
 function applicationFile(path: string): string | undefined {
   const location = path.startsWith('file:') ? fileURLToPath(path) : path;
   if (!isAbsolute(location)) return undefined;
   const file = relative(projectRoot, location).split(sep).join('/');
-  if (!safeFrameSchema.shape.file.safeParse(file).success) return undefined;
-  if (existsSync(location)) return file;
-  const mapFile = file.replace(/^src\//, 'dist/').replace(/\.ts$/, '.js.map');
-  return existsSync(resolve(projectRoot, mapFile)) ? file : undefined;
+  return isApplicationFrameFile(file) ? file : undefined;
 }
 
 function parseFrame(frame: string): Frame | undefined {

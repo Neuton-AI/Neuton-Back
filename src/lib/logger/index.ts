@@ -1,4 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import { type Env, env } from '../../env.js';
+import type {
+  TelemetryEventInput,
+  TrustedContext,
+  TrustedEventContext,
+} from './events.js';
+import {
+  legacyBindings,
+  redactEvent,
+  redactLegacy,
+  withinLogByteLimit,
+} from './redaction.js';
 import {
   createTransports,
   type Transport,
@@ -12,6 +24,13 @@ import type {
   LogLevel,
   LogMeta,
 } from './types.js';
+import { mergeTrustedContext, validateEvent } from './validate.js';
+
+const knownServices: ReadonlySet<LoggerService> = new Set([
+  'api',
+  'worker',
+  'gemini',
+]);
 
 const LEVEL_ORDER: Record<LogLevel, number> = {
   debug: 10,
@@ -21,60 +40,44 @@ const LEVEL_ORDER: Record<LogLevel, number> = {
   fatal: 50,
 };
 
-const environment =
-  env.LOG_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development');
-const version = env.APP_VERSION ?? env.GIT_SHA ?? 'dev';
+const environment = env.LOG_ENV ?? env.NODE_ENV;
+const configuredVersion = env.APP_VERSION ?? env.GIT_SHA;
+const version =
+  configuredVersion &&
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/.test(configuredVersion)
+    ? configuredVersion
+    : env.NODE_ENV === 'production'
+      ? 'unknown'
+      : 'dev';
+const processId = randomUUID();
 
-function toLogMeta(value: unknown): LogMeta | undefined {
-  if (
-    typeof value === 'object' &&
-    value !== null &&
-    !(value instanceof Error) &&
-    !Array.isArray(value)
-  ) {
-    return Object.fromEntries(Object.entries(value));
-  }
-  return undefined;
-}
-
-interface NormalizedArgs {
-  message?: string;
-  meta: LogMeta;
-}
-
-function normalizeArgs(first: unknown, second: unknown): NormalizedArgs {
-  if (first instanceof Error) {
-    return {
-      message: first.message,
-      meta: { ...(toLogMeta(second) ?? {}), err: first },
-    };
-  }
-  let message: string | undefined;
-  if (typeof first === 'string') {
-    message = first;
-  } else if (typeof second === 'string') {
-    message = second;
-  }
-  const meta = toLogMeta(first) ?? toLogMeta(second) ?? {};
-  return { message, meta };
+function baseContext(service: LoggerService): TrustedEventContext {
+  const api = service === 'api';
+  return {
+    service: api ? 'neuton-api' : 'neuton-worker',
+    entryPoint: api ? 'http' : 'worker',
+    environment,
+    version,
+    processId,
+  };
 }
 
 export class LoggerImpl implements Logger {
   #minLevel: LogLevel | null;
-  private readonly transport: Transport;
-  private readonly context: LogContext;
-  private readonly dynamic: (() => LogContext) | undefined;
+  readonly #transport: Transport;
+  readonly #bindings: LogMeta;
+  readonly #service: LoggerService;
 
   constructor(
     transport: Transport,
     context: LogContext,
     minLevel: LogLevel | null,
-    dynamic?: () => LogContext,
+    service: LoggerService = 'api',
   ) {
     this.#minLevel = minLevel;
-    this.transport = transport;
-    this.context = context;
-    this.dynamic = dynamic;
+    this.#transport = transport;
+    this.#bindings = legacyBindings(context);
+    this.#service = service;
   }
 
   get level(): LogLevel | null {
@@ -85,19 +88,48 @@ export class LoggerImpl implements Logger {
     this.#minLevel = value;
   }
 
-  write(level: LogLevel, first?: unknown, second?: unknown): void {
+  #enabled(level: LogLevel): boolean {
+    return (
+      this.#minLevel !== null &&
+      LEVEL_ORDER[level] >= LEVEL_ORDER[this.#minLevel]
+    );
+  }
+
+  #deliver(level: LogLevel, record: LogMeta): void {
+    if (!withinLogByteLimit(record)) return;
+    const name = record.event;
+    this.#transport.write(
+      level,
+      typeof name === 'string' ? name : undefined,
+      record,
+    );
+  }
+
+  event(payload: TelemetryEventInput, trusted: TrustedContext = {}): void {
     if (this.#minLevel === null) return;
-    if (LEVEL_ORDER[level] < LEVEL_ORDER[this.#minLevel]) return;
-    const { message, meta } = normalizeArgs(first, second);
-    const dynamic = this.dynamic?.();
     try {
-      this.transport.write(level, message, {
-        ...this.context,
-        ...(dynamic ?? {}),
-        ...meta,
+      const context = mergeTrustedContext(baseContext(this.#service), trusted);
+      if (!context.ok) return;
+      const result = validateEvent(payload, context.context);
+      if (!result.ok || !this.#enabled(result.event.level)) return;
+      const record = redactEvent(result.event);
+      if (!record) return;
+      this.#deliver(result.event.level, record);
+    } catch {
+      reportDeliveryFailure();
+    }
+  }
+
+  write(level: LogLevel, first?: unknown, second?: unknown): void {
+    try {
+      if (!this.#enabled(level)) return;
+      this.#deliver(level, {
+        ...baseContext(this.#service),
+        ...this.#bindings,
+        ...redactLegacy(first, second),
       });
     } catch {
-      console.error('[logger] Log delivery failed');
+      reportDeliveryFailure();
     }
   }
 
@@ -133,20 +165,24 @@ export class LoggerImpl implements Logger {
 
   child(context: LogContext): LoggerImpl {
     return new LoggerImpl(
-      this.transport,
-      { ...this.context, ...context },
+      this.#transport,
+      { ...this.#bindings, ...legacyBindings(context) },
       this.#minLevel,
-      this.dynamic,
+      this.#service,
     );
   }
 
-  withDynamic(dynamic: () => LogContext): LoggerImpl {
-    return new LoggerImpl(
-      this.transport,
-      this.context,
-      this.#minLevel,
-      dynamic,
-    );
+  withDynamic(dynamic: () => LogContext): LoggerImpl;
+  withDynamic(): LoggerImpl {
+    return this.child({});
+  }
+}
+
+function reportDeliveryFailure(): void {
+  try {
+    console.error('[logger] Log delivery failed');
+  } catch {
+    return;
   }
 }
 
@@ -186,21 +222,25 @@ class LoggerFactoryImpl implements LoggerFactory {
   #shutdown = false;
 
   create(service: LoggerService, context: LogContext = {}): LoggerImpl {
-    if (Object.keys(context).length === 0) {
+    service = knownServices.has(service) ? service : 'api';
+    const bindings = legacyBindings(context);
+    if (Object.keys(bindings).length === 0) {
       const cached = this.#roots.get(service);
       if (cached) return cached;
       const root = new LoggerImpl(
         this.#transportFor(service),
         {},
         this.#minLevel(),
+        service,
       );
       this.#roots.set(service, root);
       return root;
     }
     return new LoggerImpl(
       this.#transportFor(service),
-      context,
+      bindings,
       this.#minLevel(),
+      service,
     );
   }
 
@@ -223,7 +263,6 @@ class LoggerFactoryImpl implements LoggerFactory {
       createTransports(resolveTransportKinds(env), {
         service,
         environment,
-        version,
       }),
     );
     this.#transports.set(service, transport);

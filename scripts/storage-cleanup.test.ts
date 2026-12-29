@@ -35,14 +35,16 @@ test('cleanup dispatch logs the database error code from a wrapped failure', asy
   dispatcher.start();
   try {
     await assert.rejects(dispatcher.drain());
-    assert.deepEqual(events, [
-      {
-        event: 'storage_cleanup_dispatch_failed',
-        entryPoint: 'storage_cleanup',
-        errorType: 'Error',
-        errorCode: 'ECONNREFUSED',
-      },
-    ]);
+    assert.equal(events.length, 1);
+    const [event] = events;
+    assert.ok(event);
+    assert.equal(event.event, 'storage_cleanup_dispatch_failed');
+    assert.equal(event.errorType, 'Error');
+    assert.equal(event.errorCode, 'ECONNREFUSED');
+    assert.doesNotMatch(
+      JSON.stringify(event),
+      /sensitive parameters|connection failed/,
+    );
   } finally {
     await dispatcher.stop();
   }

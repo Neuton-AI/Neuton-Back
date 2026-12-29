@@ -323,7 +323,7 @@ test('trusted proxies preserve independent client rate limits and failures retai
       .set('X-Trace-Id', 'diagnostic')
       .expect(500);
     const failure = lines.find((line) => line.event === 'http_request_failed');
-    assert.equal(failure?.traceId, 'diagnostic');
+    assert.equal(failure?.traceId, undefined);
     assert.ok(failure);
     assert.equal(failure.errorType, 'Error');
     assert.equal(failure.stackFrames, undefined);
