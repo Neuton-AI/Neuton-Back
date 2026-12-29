@@ -9,9 +9,9 @@ import {
   CircuitOpenError,
   geminiCircuitBreaker,
 } from './lib/circuitBreaker.js';
-import { getSafeErrorDiagnostics } from './lib/dbErrors.js';
 import { AppError } from './lib/errors.js';
 import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
+import { getSafeErrorDiagnostics } from './lib/logger/diagnostics.js';
 import { loggerFactory, workerLogger } from './lib/logger/index.js';
 import {
   createRedisConnection,
@@ -216,10 +216,11 @@ function startWorker(): void {
     );
   });
   worker.on('failed', (job, error) => {
+    const uploadId = groupId.safeParse(job?.data.uploadId).data;
     workerLogger.error(
       {
-        jobId: job?.id,
-        ...getSafeErrorDiagnostics(error),
+        uploadId,
+        ...getSafeErrorDiagnostics(error, { operation: 'worker.job' }),
         traceId: job?.data.traceId,
         shopId: job?.data.shopId,
       },
@@ -230,8 +231,10 @@ function startWorker(): void {
       (stateError: unknown) => {
         workerLogger.error(
           {
-            jobId: job.id,
-            ...getSafeErrorDiagnostics(stateError),
+            uploadId,
+            ...getSafeErrorDiagnostics(stateError, {
+              operation: 'worker.job_state',
+            }),
           },
           'could not check failed job state',
         );
@@ -239,7 +242,10 @@ function startWorker(): void {
     );
   });
   worker.on('error', (error) => {
-    workerLogger.error(getSafeErrorDiagnostics(error), 'worker error');
+    workerLogger.error(
+      getSafeErrorDiagnostics(error, { operation: 'worker.run' }),
+      'worker error',
+    );
   });
 
   workerLogger.info(
@@ -270,7 +276,7 @@ function startWorker(): void {
       })
       .catch((error: unknown) => {
         workerLogger.error(
-          getSafeErrorDiagnostics(error),
+          getSafeErrorDiagnostics(error, { operation: 'worker.cleanup' }),
           'upload hold cleanup failed',
         );
       })

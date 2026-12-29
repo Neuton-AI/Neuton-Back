@@ -4,7 +4,6 @@ import test, { after, before } from 'node:test';
 import { z } from 'zod';
 import { AppModule } from '../src/app.js';
 import {
-  getSafeErrorDiagnostics,
   isTransientDatabaseError,
   RETRY_AFTER_SECONDS,
   SERVICE_UNAVAILABLE_CODE,
@@ -211,7 +210,7 @@ test('auth 4xx envelopes carry the traceId too', async () => {
 // Log capture (traceId + full stack)
 // ---------------------------------------------------------------------------
 
-test('transient failures retain safe stack frames and correlation without private messages', async () => {
+test('transient failures retain safe classification and correlation without private messages', async () => {
   const lines: Array<Record<string, unknown>> = [];
   const log = new LoggerImpl(
     {
@@ -233,7 +232,9 @@ test('transient failures retain safe stack frames and correlation without privat
     const line = lines.find((row) => row.event === 'http_request_failed');
     assert.ok(line);
     assert.equal(line.traceId, 'n110-log-trace-999');
-    assert.ok(Array.isArray(line.stackFrames) && line.stackFrames.length > 0);
+    assert.equal(line.retryable, true);
+    assert.equal(line.rootCauseKnown, true);
+    assert.equal(line.stackFrames, undefined);
     assert.equal(line.errorCode, SERVICE_UNAVAILABLE_CODE);
     assert.equal(JSON.stringify(lines).includes('private-password'), false);
     assert.equal(response.body.includes('private-password'), false);
@@ -342,48 +343,4 @@ test('session store failures log safe database diagnostics with the response tra
   } finally {
     await api.close();
   }
-});
-
-test('getSafeErrorDiagnostics extracts Postgres schema metadata and stack frames without leaking messages', () => {
-  const pgError = Object.assign(
-    new Error('insert into recipe_ingredients failed with secret-user-value'),
-    {
-      code: '42703',
-      table_name: 'recipe_ingredients',
-      column_name: 'extracted_name',
-      constraint_name: 'recipe_ingredients_conversion_mode_check',
-      routine: 'errorMissingColumn',
-    },
-  );
-  const wrapped = new Error('drizzle wrapper secret-param', { cause: pgError });
-
-  const diagnostics = getSafeErrorDiagnostics(wrapped);
-  assert.equal(diagnostics.errorType, 'Error');
-  assert.equal(diagnostics.sqlState, '42703');
-  assert.equal(diagnostics.databaseErrorCode, '42703');
-  assert.equal(diagnostics.pgTable, 'recipe_ingredients');
-  assert.equal(diagnostics.pgColumn, 'extracted_name');
-  assert.equal(
-    diagnostics.pgConstraint,
-    'recipe_ingredients_conversion_mode_check',
-  );
-  assert.equal(diagnostics.pgRoutine, 'errorMissingColumn');
-  assert.ok(
-    Array.isArray(diagnostics.stackFrames) &&
-      diagnostics.stackFrames.length > 0,
-  );
-  assert.doesNotMatch(
-    JSON.stringify(diagnostics),
-    /secret-user-value|secret-param/,
-  );
-
-  const unsafe = getSafeErrorDiagnostics(
-    Object.assign(new Error('boom'), {
-      code: 'ARBITRARY_SECRET',
-      table_name: 'not a valid identifier; drop table',
-    }),
-  );
-  assert.equal(unsafe.sqlState, undefined);
-  assert.equal(unsafe.databaseErrorCode, undefined);
-  assert.equal(unsafe.pgTable, undefined);
 });

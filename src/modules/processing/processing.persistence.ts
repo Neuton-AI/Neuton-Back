@@ -10,7 +10,6 @@ import {
 } from '../../db/schema/index.js';
 import type { ReceiptProgressStage } from '../../db/schema/receipts.js';
 import type { DatabaseTransaction } from '../../db/types.js';
-import { getSafeErrorDiagnostics } from '../../lib/dbErrors.js';
 import { prepareSourcePreviews } from '../../lib/documentPreviews.js';
 import { badRequest } from '../../lib/errors.js';
 import type { ReceiptExtraction, RecipeExtraction } from '../../lib/gemini.js';
@@ -19,6 +18,7 @@ import {
   ExtractionTimeoutError,
   publicFailureMessage,
 } from '../../lib/jobErrors.js';
+import { getSafeErrorDiagnostics } from '../../lib/logger/diagnostics.js';
 import { workerLogger } from '../../lib/logger/index.js';
 import type { Logger } from '../../lib/logger/types.js';
 import { validateSourceLimits } from '../../lib/mediaUploads.js';
@@ -348,7 +348,9 @@ export async function recordTerminalFailure(
         traceId: data.traceId,
       })
       .error(
-        getSafeErrorDiagnostics(updateError),
+        getSafeErrorDiagnostics(updateError, {
+          operation: 'processing.record_failure',
+        }),
         'could not record terminal failure',
       );
   }

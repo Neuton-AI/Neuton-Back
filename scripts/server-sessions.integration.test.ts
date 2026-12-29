@@ -228,15 +228,20 @@ test('cleanup removes expired contexts, old sessions, and expired Google attempt
   }
 });
 
-test('session store errors surface as 503 without credentials or query details', async () => {
+test('session store failures keep the driver cause internal', async () => {
   const connection = postgres('postgres://unused@127.0.0.1:1/unused');
   await connection.end();
   const sessions = new SessionService(drizzle(connection, { schema }));
   await assert.rejects(sessions.resolve('a'.repeat(43)), (error: unknown) => {
     assert.ok(error instanceof AppError);
     assert.equal(error.statusCode, 503);
+    assert.equal(error.message, 'Session store unavailable');
     assert.equal(error.details, undefined);
-    assert.equal(error.cause, undefined);
+    assert.ok(error.cause instanceof Error);
+    assert.equal(
+      Object.getOwnPropertyDescriptor(error, 'cause')?.enumerable,
+      false,
+    );
     return true;
   });
 });

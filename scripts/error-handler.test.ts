@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { z } from 'zod';
 import { buildApp } from '../src/app.js';
+import { LoggerImpl } from '../src/lib/logger/index.js';
 import { httpClient } from './support/httpClient.js';
 
 /**
@@ -17,9 +18,15 @@ import { httpClient } from './support/httpClient.js';
  */
 
 let app: ReturnType<typeof httpClient>;
+const records: Record<string, unknown>[] = [];
 
 before(async () => {
-  app = httpClient(await buildApp({ logger: false }));
+  const logger = new LoggerImpl(
+    { write: (_level, _message, meta) => records.push(meta) },
+    {},
+    'debug',
+  );
+  app = httpClient(await buildApp({ http: { logger } }));
 });
 
 after(async () => {
@@ -31,6 +38,7 @@ const responseBodySchema = z.object({
     code: z.string(),
     message: z.string(),
     details: z.unknown().optional(),
+    traceId: z.string().optional(),
   }),
 });
 
@@ -93,11 +101,15 @@ test('unknown route uses the app 404 envelope', async () => {
   assertAppEnvelope(response, 404, 'NOT_FOUND');
 });
 
-test('a CORS rejection does not disclose internal text', async () => {
+test('an unexpected CORS error exports only safe diagnostics and a reviewed response', async () => {
+  const traceId = 'test-cors-failure';
   const response = await app.inject({
     method: 'GET',
     url: '/api/v1/receipts',
-    headers: { origin: 'https://not-an-allowed-origin.example' },
+    headers: {
+      origin: 'https://not-an-allowed-origin.example',
+      'x-trace-id': traceId,
+    },
   });
 
   assert.equal(response.statusCode, 500, response.body);
@@ -108,6 +120,32 @@ test('a CORS rejection does not disclose internal text', async () => {
 
   const envelope = assertAppEnvelope(response, 500, 'INTERNAL_ERROR');
   assert.equal(envelope.message, 'Something went wrong');
+  assert.deepEqual(Object.keys(envelope).sort(), [
+    'code',
+    'message',
+    'traceId',
+  ]);
+  const failure = records.find(
+    (record) =>
+      record.event === 'http_request_failed' && record.traceId === traceId,
+  );
+  assert.ok(failure);
+  assert.equal(failure.rootCauseKnown, true);
+  assert.equal(typeof failure.fingerprint, 'string');
+  assert.ok(Array.isArray(failure.stackFrames));
+  assert.ok(
+    failure.stackFrames.some(
+      (frame: unknown) =>
+        typeof frame === 'object' &&
+        frame !== null &&
+        'file' in frame &&
+        frame.file === 'src/http/application.ts',
+    ),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(failure),
+    /Origin not allowed|not-an-allowed-origin|file:\/\//,
+  );
 });
 
 test('successful routes are unaffected', async () => {

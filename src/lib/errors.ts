@@ -8,14 +8,18 @@ export class AppError extends Error {
     code: string,
     message: string,
     details?: unknown,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'AppError';
     this.statusCode = statusCode;
     this.code = code;
     this.details = details;
   }
 }
+
+export const INTERNAL_ERROR_CODE = 'INTERNAL_ERROR';
+export const INTERNAL_ERROR_MESSAGE = 'Something went wrong';
 
 export const badRequest = (message: string, details?: unknown) =>
   new AppError(400, 'BAD_REQUEST', message, details);

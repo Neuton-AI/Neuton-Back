@@ -326,7 +326,9 @@ test('trusted proxies preserve independent client rate limits and failures retai
     assert.equal(failure?.traceId, 'diagnostic');
     assert.ok(failure);
     assert.equal(failure.errorType, 'Error');
-    assert.match(String(failure.stackFrames), /ProbeController.failure/);
+    assert.equal(failure.stackFrames, undefined);
+    assert.equal(failure.rootCauseKnown, true);
+    assert.match(String(failure.fingerprint), /^[0-9a-f]{64}$/);
     assert.ok(!JSON.stringify(lines).includes('private database password'));
     const database = await request(server)
       .get('/database')

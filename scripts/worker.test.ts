@@ -7,6 +7,7 @@ import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { UnrecoverableError } from 'bullmq';
 import type { ReceiptExtraction, RecipeExtraction } from '../src/lib/gemini.js';
+import { PROCESSING_FAILURE_MESSAGE } from '../src/lib/jobErrors.js';
 import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
 import type {
   ProcessingDocument,
@@ -1273,20 +1274,19 @@ test('terminal failure: marks the receipt failed with a shop-safe message', asyn
   assert.match(String(patch.errorMessage), /no prepaid credit left/);
 });
 
-test('terminal failure: the stored message is capped so it always fits the column', async () => {
+test('terminal failure: a private receipt error is replaced before persistence', async () => {
   const { db, deps, jobData } = groupedHarness();
 
-  await recordTerminalFailure(deps, jobData, new Error('x'.repeat(5000)));
+  await recordTerminalFailure(
+    deps,
+    jobData,
+    new Error('private-receipt-value'.repeat(500)),
+  );
 
   const stored = String(
     requireTestValue(db.onlyCallTo('update', 'receipts').set).errorMessage,
   );
-  assert.ok(stored.length <= 1000, `stored message was ${stored.length} chars`);
-  assert.ok(
-    stored.length < 5000,
-    'the raw upstream text must not be stored verbatim',
-  );
-  assert.match(stored, /\.\.\.$/);
+  assert.equal(stored, PROCESSING_FAILURE_MESSAGE);
 });
 
 test('terminal failure: a recipe job records failure on the recipe row', async () => {
@@ -1296,23 +1296,25 @@ test('terminal failure: a recipe job records failure on the recipe row', async (
 
   const call = db.onlyCallTo('update', 'recipes');
   assert.equal(requireTestValue(call.set).status, 'failed');
-  assert.equal(requireTestValue(call.set).errorMessage, 'boom');
+  assert.equal(
+    requireTestValue(call.set).errorMessage,
+    PROCESSING_FAILURE_MESSAGE,
+  );
 });
 
-test('terminal failure: the recipe failure reason is capped so it always fits the column', async () => {
+test('terminal failure: a private recipe error is replaced before persistence', async () => {
   const { db, deps, jobData } = groupedHarness({ data: { kind: 'recipe' } });
 
-  await recordTerminalFailure(deps, jobData, new Error('x'.repeat(5000)));
+  await recordTerminalFailure(
+    deps,
+    jobData,
+    new Error('private-recipe-value'.repeat(500)),
+  );
 
   const stored = String(
     requireTestValue(db.onlyCallTo('update', 'recipes').set).errorMessage,
   );
-  assert.ok(stored.length <= 1000, `stored message was ${stored.length} chars`);
-  assert.ok(
-    stored.length < 5000,
-    'the raw upstream text must not be stored verbatim',
-  );
-  assert.match(stored, /\.\.\.$/);
+  assert.equal(stored, PROCESSING_FAILURE_MESSAGE);
 });
 
 test('terminal failure: a failing update is swallowed so the job still reports its own error', async () => {

@@ -109,11 +109,11 @@ const safeSymbol = z
         /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(segment),
       ),
   );
-const safeFrameSchema = z.strictObject({
+export const safeFrameSchema = z.strictObject({
   file: z
     .string()
     .max(MAX_STRING_LENGTH)
-    .regex(/^src\/[A-Za-z0-9_/-]+\.[cm]?[jt]sx?$/)
+    .regex(/^src\/[A-Za-z0-9_./-]+\.[cm]?[jt]sx?$/)
     .refine((file) => !file.includes('//') && !file.includes('/.')),
   line: z.int().positive(),
   column: z.int().positive().optional(),
