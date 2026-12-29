@@ -2,11 +2,13 @@ import { asyncTestResult } from './support/asyncTestResult.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import type { ReceiptExtraction } from '../src/lib/gemini.js';
 import {
   enrichReciptItems,
   getScoredEnrichment,
   getValidNameEnrichment,
+  type PriceResult,
   searchProductForCountry,
 } from '../src/lib/supermarket/product-search.js';
 import { priceResult } from './support/priceResult.js';
@@ -48,6 +50,65 @@ test('receipt tries exact SKU before names and uses explicit SKU query type', as
   );
   assert.equal(result[0]?.item.isSkuEnriched, true);
   assert.equal(result.at(0)?.itemEnrichment[0]?.itemCode, '00123');
+});
+
+test('receipt rows start name fallback while other SKU lookups are pending', async () => {
+  const extraction = receipt();
+  const [firstItem] = extraction.items;
+  assert.ok(firstItem);
+  extraction.items = Array.from({ length: 15 }, (_, index) => ({
+    ...firstItem,
+    rawSku: String(index + 1),
+    rawName: `Receipt item ${index + 1}`,
+  }));
+  const pendingSkus = new Map<
+    string,
+    {
+      resolve: (matches: PriceResult[]) => void;
+      reject: (error: Error) => void;
+    }
+  >();
+  const nameQueries: string[] = [];
+  const enrichment = enrichReciptItems(extraction, (query, type) => {
+    if (type === 'sku') {
+      return new Promise<PriceResult[]>((resolve, reject) => {
+        pendingSkus.set(query, { resolve, reject });
+      });
+    }
+    nameQueries.push(query);
+    return Promise.resolve([priceResult({ itemName: query, itemCode: query })]);
+  });
+
+  try {
+    assert.equal(pendingSkus.size, 15);
+    pendingSkus.get('1')?.reject(new Error('SKU request failed'));
+    await setImmediate();
+    assert.deepEqual(nameQueries, ['Receipt item 1']);
+
+    pendingSkus.get('2')?.resolve([]);
+    await setImmediate();
+
+    assert.deepEqual(nameQueries, ['Receipt item 1', 'Receipt item 2']);
+    for (const [sku, lookup] of [...pendingSkus].reverse()) {
+      lookup.resolve([priceResult({ itemCode: sku })]);
+    }
+    const results = await enrichment;
+    assert.deepEqual(
+      results.map(({ item, itemEnrichment }) => ({
+        sku: item.rawSku,
+        matched: itemEnrichment[0]?.itemCode,
+        viaSku: item.isSkuEnriched,
+      })),
+      extraction.items.map(({ rawSku, rawName }, index) => ({
+        sku: rawSku,
+        matched: index < 2 ? rawName : rawSku,
+        viaSku: index >= 2,
+      })),
+    );
+    assert.deepEqual(nameQueries, ['Receipt item 1', 'Receipt item 2']);
+  } finally {
+    for (const lookup of pendingSkus.values()) lookup.resolve([]);
+  }
 });
 
 test('exact name match stops fallback; null and partial names do not qualify', async () => {
