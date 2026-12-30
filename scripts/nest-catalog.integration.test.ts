@@ -198,7 +198,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
     await assert.rejects(
       database.transaction(async (tx) => {
         await service
-          .inTransaction(tx, (effect) => effects.push(effect))
+          .inTransaction(tx)
           .createCategory(actor, { name: 'Rollback category' });
         assert.equal(events.length, 0);
         throw new Error('rollback category transaction');
@@ -212,20 +212,20 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       0,
     );
     assert.equal(events.length, 0);
-    assert.equal(effects.length, 1);
-    effects.length = 0;
+    assert.equal(effects.length, 0);
     await database.transaction(async (tx) => {
       await service
-        .inTransaction(tx, (effect) => effects.push(effect))
+        .inTransaction(tx)
         .createCategory(actor, { name: 'Committed category' });
       assert.equal(events.length, 0);
     });
-    assert.equal(events.length, 0);
-    for (const effect of effects) await effect();
-    assert.deepEqual(
-      events.map((event) => event.event),
-      ['category_created'],
+    assert.equal(
+      (
+        await connection`SELECT count(*)::int AS count FROM categories WHERE name='Committed category'`
+      )[0]?.count,
+      1,
     );
+    assert.equal(events.length, 0);
 
     events.length = 0;
     effects.length = 0;
@@ -276,10 +276,7 @@ test('Nest catalog SQL isolates shops and applies inventory and recipe lifecycle
       app.audits.map((audit) => audit.eventType),
       ['RECIPE_CREATED'],
     );
-    assert.deepEqual(
-      events.map((event) => event.event),
-      ['recipe_created'],
-    );
+    assert.equal(events.length, 0);
 
     const headers = {
       cookie: '__Host-neuton-session=test',

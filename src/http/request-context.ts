@@ -45,6 +45,8 @@ interface HttpCompletionContext {
   reason?: HttpCompletionEvent['reason'];
   userId?: string;
   shopId?: string;
+  receiptId?: string;
+  recipeId?: string;
   sync?: SyncCompletion;
   upload?: UploadCompletion;
   streamOpened?: () => void;
@@ -121,6 +123,22 @@ export function bindRequestIdentity(
   if (identity.shopId !== undefined) {
     const parsed = uuidSchema.safeParse(identity.shopId);
     if (parsed.success) completion.shopId = parsed.data;
+  }
+}
+
+export function bindRequestEntity(
+  actor: object,
+  entity: { receiptId?: string; recipeId?: string },
+): void {
+  const completion = completions.get(actor);
+  if (!completion) return;
+  if (entity.receiptId !== undefined) {
+    const parsed = uuidSchema.safeParse(entity.receiptId);
+    if (parsed.success) completion.receiptId = parsed.data;
+  }
+  if (entity.recipeId !== undefined) {
+    const parsed = uuidSchema.safeParse(entity.recipeId);
+    if (parsed.success) completion.recipeId = parsed.data;
   }
 }
 

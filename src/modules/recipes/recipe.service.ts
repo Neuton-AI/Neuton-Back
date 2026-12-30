@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { z } from 'zod';
 import type { DatabaseTransaction } from '../../db/types.js';
+import { bindRequestEntity } from '../../http/request-context.js';
 import { DomainAudit } from '../../lib/domainAudit.js';
 import {
   type manualProductSchema,
@@ -72,6 +73,7 @@ export class RecipeService {
 
   async archiveRecipe(actor: ActorContext, id: string): Promise<{ ok: true }> {
     requireShopPermission(actor, 'recipes.archive');
+    bindRequestEntity(actor, { recipeId: id });
     const archived = await this.persistence.archiveRecipe(actor.shop.id, id);
     if (!archived) return { ok: true };
 
@@ -83,10 +85,6 @@ export class RecipeService {
         resourceId: id,
         ipAddress: actor.ipAddress,
       });
-      actor.log.info(
-        { event: 'recipe_archived', recipeId: id },
-        'recipe archived',
-      );
     });
     return { ok: true };
   }
@@ -151,6 +149,7 @@ export class RecipeService {
   ): Promise<{ recipe: RecipeDto }> {
     requireShopPermission(actor, 'recipes.create');
     const recipe = await this.persistence.createRecipe(actor.shop.id, input);
+    bindRequestEntity(actor, { recipeId: recipe.id });
     await this.committed(async () => {
       await this.audit.record(actor, {
         shopId: actor.shop.id,
@@ -159,10 +158,6 @@ export class RecipeService {
         resourceId: recipe.id,
         ipAddress: actor.ipAddress,
       });
-      actor.log.info(
-        { event: 'recipe_created', recipeId: recipe.id },
-        'recipe created',
-      );
     });
     return { recipe };
   }
@@ -173,6 +168,7 @@ export class RecipeService {
     input: RecipePatchInput,
   ): Promise<{ recipe: RecipeDto }> {
     requireShopPermission(actor, 'recipes.edit');
+    bindRequestEntity(actor, { recipeId: id });
     const { ingredients, gallery, ...metadata } = input;
     const recipe = await this.persistence.editRecipe(
       actor.shop.id,
@@ -190,10 +186,6 @@ export class RecipeService {
         resourceId: id,
         ipAddress: actor.ipAddress,
       });
-      actor.log.info(
-        { event: 'recipe_updated', recipeId: id },
-        'recipe updated',
-      );
     });
     return { recipe };
   }
@@ -205,6 +197,7 @@ export class RecipeService {
   ): Promise<{ recipe: RecipeDto }> {
     requireShopPermission(actor, 'recipes.verify');
     if (input.ingredients) requireShopPermission(actor, 'recipes.edit');
+    bindRequestEntity(actor, { recipeId: id });
     const recipe = await this.persistence.verifyRecipe(
       actor.shop.id,
       id,
@@ -219,10 +212,6 @@ export class RecipeService {
         ipAddress: actor.ipAddress,
         metadata: { action: 'verify' },
       });
-      actor.log.info(
-        { event: 'recipe_verified', recipeId: id },
-        'recipe verified',
-      );
     });
     return { recipe };
   }

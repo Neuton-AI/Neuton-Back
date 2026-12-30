@@ -228,12 +228,14 @@ export async function configureHttpApplication(
       const uploadId = upload
         ? syncRunIdSchema.safeParse(upload.uploadId).data
         : undefined;
-      const receiptId = upload?.receiptId
-        ? syncRunIdSchema.safeParse(upload.receiptId).data
-        : undefined;
-      const recipeId = upload?.recipeId
-        ? syncRunIdSchema.safeParse(upload.recipeId).data
-        : undefined;
+      const receiptId =
+        (upload?.receiptId
+          ? syncRunIdSchema.safeParse(upload.receiptId).data
+          : undefined) ?? completion.receiptId;
+      const recipeId =
+        (upload?.recipeId
+          ? syncRunIdSchema.safeParse(upload.recipeId).data
+          : undefined) ?? completion.recipeId;
       return {
         requestId,
         diagnosticId: requestId,
