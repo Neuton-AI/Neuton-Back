@@ -13,9 +13,7 @@ const cleanup = new StorageCleanupDispatcher({
   db,
   deleteObject,
   log: apiLogger,
-  beforeDrain: async () => {
-    await expireStagedRecipePhotos(db);
-  },
+  beforeDrain: () => expireStagedRecipePhotos(db),
 });
 try {
   await app.listen(env.PORT, '0.0.0.0');

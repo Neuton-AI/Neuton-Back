@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { storageObjectDeletions } from '../db/schema/storage-cleanup.js';
 import { getDatabaseErrorCode } from './dbErrors.js';
+import { getSafeErrorDiagnostics } from './logger/diagnostics.js';
 import type { Logger } from './logger/types.js';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -43,7 +44,7 @@ export interface CleanupOptions {
   db: Database;
   deleteObject: (path: string, signal?: AbortSignal) => Promise<void>;
   log: Logger;
-  beforeDrain?: () => Promise<void>;
+  beforeDrain?: () => Promise<number | undefined>;
   now?: () => Date;
   timeoutMs?: number;
   leaseMs?: number;
@@ -96,10 +97,26 @@ export class StorageCleanupDispatcher {
     await this.running;
   }
   private async run(): Promise<number> {
-    if (this.options.beforeDrain) {
-      await this.options.beforeDrain();
-    }
+    const startedAt = performance.now();
+    const runId = randomUUID();
     const { db, log } = this.options;
+    const schedulerLog = log.child({ entryPoint: 'storage_cleanup' });
+    let expiredCount = 0;
+    let deletedCount = 0;
+    let failedCount = 0;
+    let firstError: unknown;
+    let failedStage: 'storage.cleanup' | 'document.delete' | undefined;
+
+    if (this.options.beforeDrain) {
+      const expired = await this.options.beforeDrain();
+      if (
+        typeof expired === 'number' &&
+        Number.isFinite(expired) &&
+        expired > 0
+      ) {
+        expiredCount = Math.trunc(expired);
+      }
+    }
     const now = (this.options.now ?? (() => new Date()))();
     const token = randomUUID();
     const timeout = Math.max(1, this.options.timeoutMs ?? 10000);
@@ -135,8 +152,6 @@ export class StorageCleanupDispatcher {
       cleanupRows.map(async (row) => {
         const context = log.child({
           entryPoint: 'storage_cleanup',
-          requestId: row.id,
-          traceId: row.trace_id,
           shopId: row.shop_id,
         });
         const controller = new AbortController();
@@ -163,12 +178,19 @@ export class StorageCleanupDispatcher {
           const acknowledged = await db.execute(
             sql`delete from storage_object_deletions where id=${row.id}::uuid and lease_token=${token}::uuid returning id`,
           );
-          if (acknowledged.length)
+          if (acknowledged.length) {
+            deletedCount += 1;
             context.info(
               { event: 'storage_cleanup_deleted', attempt: row.attempts },
               'storage object deleted',
             );
-        } catch {
+          }
+        } catch (error) {
+          failedCount += 1;
+          if (!failedStage) {
+            failedStage = 'document.delete';
+            firstError = error;
+          }
           const retryAt = new Date(
             (this.options.now ?? (() => new Date()))().getTime() +
               Math.min(3600000, 1000 * 2 ** Math.min(row.attempts, 12)),
@@ -185,6 +207,43 @@ export class StorageCleanupDispatcher {
         }
       }),
     );
+
+    const processedCount = deletedCount + expiredCount;
+    if (processedCount > 0 || failedCount > 0) {
+      const outcome =
+        failedCount === 0
+          ? 'success'
+          : processedCount > 0
+            ? 'degraded'
+            : 'failure';
+      const level: 'info' | 'warn' | 'error' =
+        outcome === 'failure'
+          ? 'error'
+          : outcome === 'degraded'
+            ? 'warn'
+            : 'info';
+      schedulerLog.event(
+        {
+          event: 'storage_cleanup_completed',
+          timestamp: new Date().toISOString(),
+          level,
+          operation: 'storage.cleanup',
+          stage: failedStage,
+          outcome,
+          reason: failedCount > 0 ? 'unexpected_error' : 'none',
+          durationMs: Math.max(0, performance.now() - startedAt),
+          processedCount,
+          deletedCount,
+          expiredCount,
+          failedCount,
+          ...(firstError !== undefined &&
+            getSafeErrorDiagnostics(firstError, {
+              operation: 'storage.cleanup',
+            })),
+        },
+        { runId },
+      );
+    }
     return rows.length;
   }
 }
