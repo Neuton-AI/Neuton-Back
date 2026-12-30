@@ -41,6 +41,11 @@ import {
   type TelemetryServiceName,
 } from './resources.js';
 
+import {
+  createTelemetrySampler,
+  incomingSamplingAttributes,
+} from './sampling.js';
+
 export type TelemetryMode = 'noop' | 'local-capture' | 'otlp' | 'custom';
 
 export interface TelemetryBootstrapOptions extends TelemetryResourceOptions {
@@ -205,6 +210,7 @@ export function createApprovedInstrumentations(
   return [
     new HttpInstrumentation({
       disableIncomingRequestInstrumentation: false,
+      startIncomingSpanHook: incomingSamplingAttributes,
       disableOutgoingRequestInstrumentation: true,
       enableSyntheticSourceDetection: false,
       headersToSpanAttributes: {
@@ -381,7 +387,7 @@ export function initTelemetry(
     spanProcessors,
     metricReaders,
     logRecordProcessors,
-    ...(options?.sampler ? { sampler: options.sampler } : {}),
+    sampler: options?.sampler ?? createTelemetrySampler(sourceEnv),
   });
 
   installSilentOtelDiagnostics(delivery);

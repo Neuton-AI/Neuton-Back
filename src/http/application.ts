@@ -10,6 +10,8 @@ import helmet from 'helmet';
 import { AppError, forbidden, tooLarge } from '../lib/errors.js';
 import { apiLogger } from '../lib/logger/index.js';
 import type { Logger } from '../lib/logger/types.js';
+import { createHttpMetrics, SLOW_PROBE_MS } from '../telemetry/metrics.js';
+import { classifyHttpOperation } from '../telemetry/sampling.js';
 import { ApiExceptionFilter } from './exception-filter.js';
 import { type HttpRequest, resolveTraceId } from './request-context.js';
 
@@ -71,10 +73,12 @@ export async function configureHttpApplication(
   app: NestExpressApplication,
   options: HttpOptions,
 ): Promise<NestExpressApplication> {
+  const recordHttpMetrics = createHttpMetrics();
   app.disable('x-powered-by');
   app.set('trust proxy', options.trustProxy ?? false);
   app.use((req: HttpRequest, res: Response, next: NextFunction) => {
     const started = performance.now();
+    const operationClass = classifyHttpOperation(req.originalUrl);
     req.requestId = randomUUID();
     req.traceId = resolveTraceId(req.headers);
     req.log = (options.logger ?? apiLogger).child({
@@ -91,6 +95,8 @@ export async function configureHttpApplication(
       res.setHeader('Cache-Control', 'no-store');
     }
     res.once('finish', () => {
+      const elapsedMs = performance.now() - started;
+      recordHttpMetrics(operationClass, res.statusCode, elapsedMs);
       const route: unknown = req.route;
       const path =
         route && typeof route === 'object' && 'path' in route
@@ -104,9 +110,15 @@ export async function configureHttpApplication(
         method: req.method,
         route: path ?? 'unmatched',
         statusCode: res.statusCode,
-        durationMs: Math.round(performance.now() - started),
+        durationMs: Math.round(elapsedMs),
       };
-      req.log.info(event, 'request completed');
+      if (
+        operationClass !== 'probe' ||
+        res.statusCode >= 300 ||
+        elapsedMs >= SLOW_PROBE_MS
+      ) {
+        req.log.info(event, 'request completed');
+      }
       options.observe?.(event);
     });
     next();

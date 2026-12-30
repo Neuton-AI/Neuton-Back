@@ -116,6 +116,7 @@ test('rejecting, hanging, and recovering exporters leave requests and healthy si
         NODE_ENV: 'test',
         TELEMETRY_LOGS_ENABLED: 'true',
         TELEMETRY_TRACES_ENABLED: 'true',
+        TELEMETRY_TRACE_UNKNOWN_PERCENT: '100',
         TELEMETRY_METRICS_ENABLED: 'true',
         TELEMETRY_OTLP_ENDPOINT: origin,
         TELEMETRY_EXPORT_TIMEOUT_MS: '120',

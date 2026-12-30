@@ -645,6 +645,7 @@ test('separate compiled API and worker boots on a shared instance emit distinct 
         RENDER_GIT_COMMIT: FULL_RENDER_SHA,
         RENDER_INSTANCE_ID: SHARED_INSTANCE_ID,
         NEUTON_TELEMETRY_LOCAL_TRACE_ENDPOINT: apiCapture.url,
+        TELEMETRY_TRACE_PROBE_PERCENT: '100',
       }),
     );
     assert.equal(apiRun.status, 0, apiRun.stderr || apiRun.stdout);
@@ -660,6 +661,7 @@ test('separate compiled API and worker boots on a shared instance emit distinct 
         RENDER_GIT_COMMIT: FULL_RENDER_SHA,
         RENDER_INSTANCE_ID: SHARED_INSTANCE_ID,
         NEUTON_TELEMETRY_LOCAL_TRACE_ENDPOINT: workerCapture.url,
+        TELEMETRY_TRACE_UNKNOWN_PERCENT: '100',
       }),
     );
     assert.equal(workerRun.status, 0, workerRun.stderr || workerRun.stdout);
