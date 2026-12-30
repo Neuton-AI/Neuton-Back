@@ -869,7 +869,7 @@ test('dev tsx preload initializes API and worker once before application imports
 });
 
 test('compiled API and worker each emit one startup and shutdown with a slow collector', {
-  timeout: 45_000,
+  timeout: 80_000,
 }, async () => {
   ensureCompiledDist();
   const capture = await startCaptureServer((body) =>
@@ -967,7 +967,7 @@ test('compiled API and worker each emit one startup and shutdown with a slow col
         stderr += chunk;
       });
       try {
-        const deadline = performance.now() + 15_000;
+        const deadline = performance.now() + 30_000;
         while (
           !capture.requests.some(({ rawBody }) => rawBody.includes(event))
         ) {

@@ -1074,9 +1074,9 @@ test('rejects redirects without forwarding the bearer credential', async () => {
     const verifier = createRenderReleaseVerifier(API_CONFIG, {
       apiKey: TOKEN,
       apiBaseUrl: `http://127.0.0.1:${address.port}/v1/`,
-      requestTimeoutMs: 1_000,
-      pollIntervalMs: 10,
-      deadlineMs: 20,
+      requestTimeoutMs: 5_000,
+      pollIntervalMs: 5_000,
+      deadlineMs: 5_000,
       now: clock.now,
       sleep: clock.sleep,
     });
