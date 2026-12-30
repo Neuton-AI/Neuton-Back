@@ -16,7 +16,12 @@ import {
 } from '../lib/errors.js';
 import { getSafeErrorDiagnostics } from '../lib/logger/diagnostics.js';
 import { RequestValidationError } from './parse-request.js';
-import type { HttpRequest } from './request-context.js';
+import {
+  getMatchedRoute,
+  type HttpRequest,
+  reasonForStatus,
+  sendDiagnosticError,
+} from './request-context.js';
 
 interface ErrorResponse {
   status: number;
@@ -57,7 +62,7 @@ function describeBodyParserStatus(status: unknown): ErrorResponse | undefined {
   }
 }
 
-function describeError(error: unknown): ErrorResponse {
+function describeError(error: unknown, matched: boolean): ErrorResponse {
   if (error instanceof ZodError) {
     return {
       status: 400,
@@ -86,7 +91,11 @@ function describeError(error: unknown): ErrorResponse {
   if (error instanceof HttpException && error.getStatus() < 500) {
     const status = error.getStatus();
     if (status === 404) {
-      return { status, code: 'NOT_FOUND', message: 'Route not found' };
+      return {
+        status,
+        code: 'NOT_FOUND',
+        message: matched ? 'Resource not found' : 'Route not found',
+      };
     }
     const mapped = describeBodyParserStatus(status);
     if (mapped) {
@@ -103,30 +112,24 @@ function describeError(error: unknown): ErrorResponse {
   return unexpectedError;
 }
 
-function logFailure(
-  logger: HttpRequest['log'] | undefined,
+function failureDiagnostics(
   error: unknown,
-  { status, code, retryAfter }: ErrorResponse,
+  { code, retryAfter }: ErrorResponse,
 ) {
   const sessionStoreFailure = getSessionStoreFailure(error);
   const retryable =
     retryAfter !== undefined || sessionStoreFailure !== undefined;
-  logger?.error(
-    {
-      event: 'http_request_failed',
-      statusCode: status,
-      ...getSafeErrorDiagnostics(error, {
-        operation: 'http.request',
-        errorCode: code,
-        ...(retryable && { retryable, errorCategory: 'database' }),
-      }),
-      ...(sessionStoreFailure && {
-        databaseErrorCode: sessionStoreFailure.databaseErrorCode,
-        sessionStoreDurationMs: sessionStoreFailure.sessionStoreDurationMs,
-      }),
-    },
-    'request failed',
-  );
+  return {
+    ...getSafeErrorDiagnostics(error, {
+      operation: 'http.request',
+      errorCode: code,
+      ...(retryable && { retryable, errorCategory: 'database' }),
+    }),
+    ...(sessionStoreFailure && {
+      databaseErrorCode: sessionStoreFailure.databaseErrorCode,
+      sessionStoreDurationMs: sessionStoreFailure.sessionStoreDurationMs,
+    }),
+  };
 }
 
 function getSessionStoreFailure(error: unknown) {
@@ -137,9 +140,9 @@ function getSessionStoreFailure(error: unknown) {
   }
 }
 
-function safeResponse(error: unknown): ErrorResponse {
+function safeResponse(error: unknown, matched: boolean): ErrorResponse {
   try {
-    return describeError(error);
+    return describeError(error, matched);
   } catch {
     return unexpectedError;
   }
@@ -149,18 +152,30 @@ function safeResponse(error: unknown): ErrorResponse {
 export class ApiExceptionFilter implements ExceptionFilter {
   catch(error: unknown, host: ArgumentsHost): void {
     const http = host.switchToHttp();
-    const request =
-      http.getRequest<Partial<Pick<HttpRequest, 'log' | 'traceId'>>>();
+    const request = http.getRequest<HttpRequest>();
     const response = http.getResponse<Response>();
-    const failure = safeResponse(error);
-    const { status, code, message, details, retryAfter } = failure;
+    if (
+      response.destroyed ||
+      response.writableEnded ||
+      (request.destroyed && !request.complete)
+    ) {
+      return;
+    }
 
+    const matched = getMatchedRoute(request) !== undefined;
+    const failure = safeResponse(error, matched);
+    const { status, code, retryAfter } = failure;
+    request.completion.reason ??= reasonForStatus(status, matched);
+    request.completion.diagnostics =
+      status >= 500 ? failureDiagnostics(error, failure) : { errorCode: code };
+
+    if (response.headersSent) {
+      response.destroy();
+      return;
+    }
     if (retryAfter !== undefined) {
       response.setHeader('Retry-After', String(retryAfter));
     }
-    if (status >= 500) logFailure(request.log, error, failure);
-    response
-      .status(status)
-      .json({ error: { code, message, details, traceId: request.traceId } });
+    sendDiagnosticError(request.requestId, response, failure);
   }
 }

@@ -4,7 +4,8 @@ export const SLOW_PROBE_MS = 1_000;
 
 import type { classifyHttpOperation } from './sampling.js';
 
-function outcomeForStatus(status: number) {
+function outcomeForStatus(status: number | undefined) {
+  if (status === undefined) return 'aborted';
   if (status >= 500) return 'server_error';
   if (status >= 400) return 'client_error';
   if (status >= 300) return 'redirect';
@@ -23,7 +24,7 @@ export function createHttpMetrics(
 
   return (
     operation: ReturnType<typeof classifyHttpOperation>,
-    status: number,
+    status: number | undefined,
     durationMs: number,
   ) => {
     const outcome = outcomeForStatus(status);

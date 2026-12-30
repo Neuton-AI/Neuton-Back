@@ -6,7 +6,6 @@ import {
   metrics,
   trace,
 } from '@opentelemetry/api';
-import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import type { Instrumentation } from '@opentelemetry/instrumentation';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import type { Resource } from '@opentelemetry/resources';
@@ -33,6 +32,7 @@ import {
   type TelemetryCustomExporters,
   type TelemetryExportConfigOverrides,
 } from './exporters.js';
+import { HttpTraceContextPropagator } from './http-propagation.js';
 import {
   createTelemetryResource,
   resolveTelemetryIdentity,
@@ -382,7 +382,7 @@ export function initTelemetry(
   const sdk = new NodeSDK({
     resource,
     autoDetectResources: false,
-    textMapPropagator: new W3CTraceContextPropagator(),
+    textMapPropagator: new HttpTraceContextPropagator(),
     instrumentations,
     spanProcessors,
     metricReaders,

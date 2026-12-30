@@ -10,7 +10,7 @@ import { httpClient } from './support/httpClient.js';
  * Regression net for N-3.
  *
  * Every HTTP error returned by the Nest application must use the canonical
- * `{ error: { code, message } }` envelope with its intended status code and
+ * `{ error: { code, message, diagnosticId } }` envelope with its intended status code and
  * without disclosing internal server messages to unauthenticated callers.
  *
  * These tests drive the real `buildApp` entrypoint so guards, global filters,
@@ -38,7 +38,7 @@ const responseBodySchema = z.object({
     code: z.string(),
     message: z.string(),
     details: z.unknown().optional(),
-    traceId: z.string().optional(),
+    diagnosticId: z.uuid(),
   }),
 });
 
@@ -102,13 +102,12 @@ test('unknown route uses the app 404 envelope', async () => {
 });
 
 test('an unexpected CORS error exports only safe diagnostics and a reviewed response', async () => {
-  const traceId = 'test-cors-failure';
   const response = await app.inject({
     method: 'GET',
     url: '/api/v1/receipts',
     headers: {
       origin: 'https://not-an-allowed-origin.example',
-      'x-trace-id': traceId,
+      'x-trace-id': 'test-cors-failure',
     },
   });
 
@@ -122,15 +121,18 @@ test('an unexpected CORS error exports only safe diagnostics and a reviewed resp
   assert.equal(envelope.message, 'Something went wrong');
   assert.deepEqual(Object.keys(envelope).sort(), [
     'code',
+    'diagnosticId',
     'message',
-    'traceId',
   ]);
-  const failure = records.find(
-    (record) => record.event === 'http_request_failed',
+  const owned = records.filter(
+    (record) => record.diagnosticId === envelope.diagnosticId,
   );
+  assert.equal(owned.length, 1);
+  const [failure] = owned;
   assert.ok(failure);
-  assert.equal(envelope.traceId, traceId);
-  assert.equal(failure.traceId, undefined);
+  assert.equal(failure.event, 'http_request_completed');
+  assert.equal(failure.reason, 'origin_denied');
+  assert.equal(failure.trace_id, undefined);
   assert.equal(failure.rootCauseKnown, true);
   assert.equal(typeof failure.fingerprint, 'string');
   assert.ok(Array.isArray(failure.stackFrames));
@@ -145,7 +147,7 @@ test('an unexpected CORS error exports only safe diagnostics and a reviewed resp
   );
   assert.doesNotMatch(
     JSON.stringify(failure),
-    /Origin not allowed|not-an-allowed-origin|file:\/\//,
+    /Origin not allowed|not-an-allowed-origin|test-cors-failure|file:\/\//,
   );
 });
 

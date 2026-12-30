@@ -115,6 +115,7 @@ test('bounded counters and histograms agree with traces forced on or off', async
       record('probe', 200, 1_100);
       record('probe', 503, 20);
       record('stream', 200, 20_000);
+      record('stream', undefined, 20_000);
       await reader.forceFlush();
       assert.equal(spans.getFinishedSpans().length, expectedSpans);
       const records = metricExporter
@@ -128,7 +129,13 @@ test('bounded counters and histograms agree with traces forced on or off', async
       const histogram = records.find(
         (metric) => metric.descriptor.name === 'neuton.http.request.duration',
       );
-      assert.equal(counter?.dataPoints.length, 5);
+      assert.equal(counter?.dataPoints.length, 6);
+      assert.ok(
+        counter.dataPoints.some(
+          ({ attributes, value }) =>
+            attributes['neuton.outcome'] === 'aborted' && value === 1,
+        ),
+      );
       assert.equal(histogram?.dataPoints.length, 4);
       assert.ok(
         histogram.dataPoints.some(

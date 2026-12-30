@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { getSafeDatabaseErrorCode } from '../dbErrors.js';
 
 export const EVENT_SCHEMA_VERSION = 1;
 export const MAX_EVENT_BYTES = 8_192;
@@ -212,7 +213,7 @@ const baseEventSchema = z.strictObject({
   ...trustedContextSchema.shape,
 });
 
-const httpRouteSchema = z.enum([
+export const httpRouteSchema = z.enum([
   'unmatched',
   'preflight',
   '/health',
@@ -296,21 +297,23 @@ const completionFields = {
 };
 const optionalDiagnostics = failureDiagnosticsSchema.partial().shape;
 
+export const httpMethodSchema = z.enum([
+  'DELETE',
+  'GET',
+  'HEAD',
+  'OPTIONS',
+  'PATCH',
+  'POST',
+  'PUT',
+  'OTHER',
+]);
+
 const httpRequestCompleted = baseEventSchema.extend({
   ...completionFields,
   ...optionalDiagnostics,
   event: z.literal('http_request_completed'),
   route: httpRouteSchema,
-  method: z.enum([
-    'DELETE',
-    'GET',
-    'HEAD',
-    'OPTIONS',
-    'PATCH',
-    'POST',
-    'PUT',
-    'OTHER',
-  ]),
+  method: httpMethodSchema,
   statusCode: z.int().min(100).max(599).optional(),
   outcome: z.enum([
     'success',
@@ -322,6 +325,11 @@ const httpRequestCompleted = baseEventSchema.extend({
     'degraded',
   ]),
   reason,
+  databaseErrorCode: z
+    .string()
+    .refine((code) => getSafeDatabaseErrorCode(code) !== undefined)
+    .optional(),
+  sessionStoreDurationMs: durationMs.optional(),
   queued: z.boolean().optional(),
   pageCount: count.optional(),
   documentCount: count.optional(),
