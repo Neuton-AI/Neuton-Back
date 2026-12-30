@@ -94,7 +94,6 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
       runJob(
         data,
         {
-          id: `worker-${uploadId}`,
           updateProgress: (progress: number) => {
             if (crash && progress === 30) {
               return Promise.reject(new Error('Simulated worker interruption'));

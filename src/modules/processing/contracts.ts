@@ -2,7 +2,7 @@ import type { UploadSource } from '../../db/schema/uploads.js';
 import type { MediaJobData } from '../../lib/queue.js';
 
 export interface ProcessingJob {
-  id?: string;
+  jobRunId?: string;
   attemptsStarted?: number;
   updateProgress(value: number): Promise<unknown>;
 }

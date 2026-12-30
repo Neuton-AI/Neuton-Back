@@ -136,7 +136,6 @@ function harness(
     jobData,
     extracted,
     job: {
-      id: 'job-1',
       getState: () =>
         asyncTestResult(() => assert.fail('Unexpected job state lookup')),
       updateProgress: () => Promise.resolve(undefined),

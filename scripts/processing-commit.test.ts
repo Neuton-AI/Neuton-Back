@@ -124,7 +124,6 @@ test('processing success waits for the durable processed marker to commit', asyn
         kind: 'receipt',
       } satisfies MediaJobData,
       {
-        id: 'job',
         updateProgress: () => {
           assert.equal(db.inTransaction, false);
           return Promise.resolve();
@@ -383,7 +382,6 @@ test('recipe scan saves converted flour, rolls back observations on failure, and
         ]),
     };
     await new DocumentProcessingService(deps).run(payload, {
-      id: 'job',
       updateProgress: () => Promise.resolve(),
     });
   };

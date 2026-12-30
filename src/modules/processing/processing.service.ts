@@ -42,13 +42,18 @@ import {
   updateReceiptProgress,
 } from './processing.persistence.js';
 
-function jobLogContext(data: MediaJobData) {
+function jobLogContext(
+  data: MediaJobData,
+  job: Pick<ProcessingJob, 'jobRunId' | 'attemptsStarted'>,
+) {
   return {
     entryPoint: 'worker',
     kind: data.kind,
     uploadId: data.uploadId,
     shopId: data.shopId,
     userId: data.uploadedBy ?? undefined,
+    jobRunId: job.jobRunId,
+    attempt: job.attemptsStarted,
   };
 }
 
@@ -165,7 +170,8 @@ async function prepareReceipt(
     Awaited<ReturnType<typeof recipeShop>>
   >['countryCode'],
 ) {
-  const jobLogger = workerLogger.child(jobLogContext(data));
+  const logContext = jobLogContext(data, job);
+  const jobLogger = workerLogger.child(logContext);
   const document = await loadDocumentInput(deps, data);
   checkDeadline(deadline);
 
@@ -179,7 +185,7 @@ async function prepareReceipt(
   );
   await job.updateProgress(10);
 
-  const extraction = await deps.extractReceipt(document, jobLogContext(data));
+  const extraction = await deps.extractReceipt(document, logContext);
   checkDeadline(deadline);
 
   if (!extraction) {
@@ -233,16 +239,16 @@ export async function processRecipe(
     existingRecipe.status === 'verified'
   )
     return;
-  const save = await prepareRecipe(deps, data, job.attemptsStarted);
+  const save = await prepareRecipe(deps, data, job);
   await save?.(deps);
 }
 
 async function prepareRecipe(
   deps: WorkerDeps,
   data: ProcessingDocument,
-  attempt?: number,
+  job: Pick<ProcessingJob, 'jobRunId' | 'attemptsStarted'>,
 ) {
-  const logContext = { ...jobLogContext(data), attempt };
+  const logContext = jobLogContext(data, job);
   const jobLogger = workerLogger.child(logContext);
   const document = await loadDocumentInput(deps, data);
   const extraction = await deps.extractRecipe(document, logContext);
@@ -301,7 +307,7 @@ export class DocumentProcessingService {
     };
     if (data.kind === 'recipe') {
       const claim = await claimRecipeGroup(deps, data);
-      if (!claim) return;
+      if (!claim) return 'skipped';
       const { current, recipe } = claim;
       const captured = captureGroupSources(deps, current);
       const completed =
@@ -311,7 +317,7 @@ export class DocumentProcessingService {
         : await prepareRecipe(
             { ...deps, getObjectBytes: captured.getObjectBytes },
             current,
-            job.attemptsStarted,
+            job,
           );
       const sources = save ? await captured.previews() : current.sources;
       await processGroup(
@@ -328,11 +334,11 @@ export class DocumentProcessingService {
         data,
         env.RECEIPT_PROCESSING_TIMEOUT_MS,
       );
-      if (!claim) return;
+      if (!claim) return 'skipped';
       const { current, startedAt, deadline } = claim;
       try {
         const shop = await recipeShop(deps, data.shopId);
-        if (!shop) return;
+        if (!shop) return 'skipped';
         const captured = captureGroupSources(deps, current);
         const save = await prepareReceipt(
           { ...deps, getObjectBytes: captured.getObjectBytes },
@@ -354,5 +360,6 @@ export class DocumentProcessingService {
       }
     }
     for (const effect of effects) await effect();
+    return 'completed';
   }
 }

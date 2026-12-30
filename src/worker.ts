@@ -40,6 +40,7 @@ import {
   recordTerminalFailure,
   type WorkerDeps,
 } from './modules/processing/processing.service.js';
+import { WorkerAttempts } from './telemetry/attempt.js';
 import { installProcessShutdown } from './telemetry/process-shutdown.js';
 
 export {
@@ -60,19 +61,39 @@ const jobIdentitySchema = z.object({
 });
 const mediaKindSchema = z.enum(MEDIA_KINDS);
 
-export function runJob(
+export async function runJob(
   data: ReceivedMediaJob,
   job: ProcessingJob,
   deps: WorkerDeps = defaultWorkerDeps,
 ): Promise<void> {
-  return observeMediaJob(data.traceparent, () => processJob(data, job, deps));
+  await observeMediaJob(data.traceparent, () => processJob(data, job, deps));
+}
+
+export function runTrackedJob(
+  job: Job<ReceivedMediaJob>,
+  attempts: WorkerAttempts,
+  deps: WorkerDeps = defaultWorkerDeps,
+): Promise<void> {
+  return observeMediaJob(job.data.traceparent, () =>
+    attempts.run(job, (jobRunId) =>
+      processJob(
+        job.data,
+        {
+          jobRunId,
+          attemptsStarted: job.attemptsStarted,
+          updateProgress: (value) => job.updateProgress(value),
+        },
+        deps,
+      ),
+    ),
+  );
 }
 
 async function processJob(
   data: ReceivedMediaJob,
   job: ProcessingJob,
   deps: WorkerDeps,
-): Promise<void> {
+): Promise<'completed' | 'skipped'> {
   if (data.kind === 'order') {
     throw new UnrecoverableError('Order document processing has been retired');
   }
@@ -87,15 +108,8 @@ async function processJob(
     );
   }
   const validJob = { ...data, ...identity.data, kind: kind.data };
-  const jobLogger = workerLogger.child({ kind: validJob.kind });
-  jobLogger.info('job started');
 
   if (!geminiCircuitBreaker.canExecute()) {
-    const status = geminiCircuitBreaker.getStatus();
-    jobLogger.warn(
-      { circuitState: status.state, failureCount: status.failureCount },
-      'circuit breaker open, failing fast',
-    );
     throw new CircuitOpenError(env.CIRCUIT_BREAKER_RESET_MS);
   }
 
@@ -110,8 +124,9 @@ async function processJob(
 
   try {
     checkDeadline();
-    await new DocumentProcessingService(deps).run(validJob, job);
+    const result = await new DocumentProcessingService(deps).run(validJob, job);
     geminiCircuitBreaker.recordSuccess();
+    return result;
   } catch (error) {
     const reason = error instanceof ReceiptAttemptFailure ? error.cause : error;
     const permanent =
@@ -132,8 +147,6 @@ async function processJob(
     }
     throw error;
   }
-
-  jobLogger.info('job completed');
 }
 
 export async function recordFinalJobFailure(
@@ -197,9 +210,10 @@ function isEntrypoint(): boolean {
 }
 
 function startWorker(): void {
+  const attempts = new WorkerAttempts(env.JOB_LOCK_DURATION_MS);
   const worker = new Worker<ReceivedMediaJob>(
     QUEUE_NAME,
-    (job) => runJob(job.data, job),
+    (job) => runTrackedJob(job, attempts),
     {
       connection: createRedisConnection(),
       concurrency: env.RECEIPT_WORKER_CONCURRENCY,
@@ -208,16 +222,23 @@ function startWorker(): void {
   );
 
   const pendingFailureWrites = new Set<Promise<void>>();
+  worker.on('completed', (job) => {
+    attempts.completed(job);
+  });
+  worker.on('stalled', (id) => {
+    void attempts
+      .stalled(id, () => Job.fromId<ReceivedMediaJob>(worker, id))
+      .catch((error: unknown) => {
+        workerLogger.error(
+          getSafeErrorDiagnostics(error, { operation: 'worker.stall_state' }),
+          'could not check stalled job state',
+        );
+      });
+  });
   worker.on('failed', (job, error) => {
-    const uploadId = groupId.safeParse(job?.data.uploadId).data;
-    workerLogger.error(
-      {
-        uploadId,
-        ...getSafeErrorDiagnostics(error, { operation: 'worker.job' }),
-      },
-      'job failed',
-    );
     if (!job) return;
+    attempts.failed(job, error);
+    const uploadId = groupId.safeParse(job.data.uploadId).data;
     const failureWrite = recordFinalJobFailure(defaultWorkerDeps, job, error)
       .catch((stateError: unknown) => {
         workerLogger.error(
@@ -330,6 +351,9 @@ function startWorker(): void {
       clearInterval(sweepTimer);
       clearInterval(billingTimer);
       return worker.close();
+    },
+    () => {
+      attempts.flush();
     },
     () => Promise.allSettled(pendingFailureWrites),
     async () => sweep,

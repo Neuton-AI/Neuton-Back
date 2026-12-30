@@ -932,7 +932,6 @@ test('durably processed group skips all worker effects after queue redelivery', 
   await runJob(
     receiptJob,
     {
-      id: 'duplicate',
       updateProgress: () =>
         assert.fail('Processed job must not report progress'),
     },
@@ -1010,7 +1009,7 @@ test('jobs missing a group ID or reservation are rejected before queue or databa
     await assert.rejects(
       runJob(
         data,
-        { id: 'malformed', updateProgress: () => Promise.resolve(undefined) },
+        { updateProgress: () => Promise.resolve(undefined) },
         inactiveWorker(testDatabase(db)),
       ),
       { name: 'UnrecoverableError', message: /quota reservation/ },

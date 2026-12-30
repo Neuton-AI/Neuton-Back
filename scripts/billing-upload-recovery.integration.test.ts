@@ -128,7 +128,7 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
     assert.notEqual(secondJob.quotaLeaseToken, firstJob.quotaLeaseToken);
     const updateProgress = () =>
       assert.fail('Stale and invalid attempts must not report progress');
-    await runJob(firstJob, { id: 'stale-attempt', updateProgress }, workerDeps);
+    await runJob(firstJob, { updateProgress }, workerDeps);
     await recordTerminalFailure(
       workerDeps,
       firstJob,
@@ -143,11 +143,7 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
       sql`select status, error_message from recipes where id = ${initial.recipeId}`;
     const beforeInvalid = await recipeState();
     const wrongKind = { ...secondJob, kind: 'receipt' as const };
-    await runJob(
-      wrongKind,
-      { id: 'invalid-attempt', updateProgress },
-      workerDeps,
-    );
+    await runJob(wrongKind, { updateProgress }, workerDeps);
     await recordTerminalFailure(
       workerDeps,
       wrongKind,

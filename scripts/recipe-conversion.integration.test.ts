@@ -169,7 +169,6 @@ async function createScan(
     extractions: () => extractions,
     run: () =>
       new DocumentProcessingService(deps).run(data, {
-        id: name,
         updateProgress: () => Promise.resolve(),
       }),
     read: () =>
