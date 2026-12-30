@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
-import { db as database } from '../src/db/client.js';
+import { db as database, sql } from '../src/db/client.js';
 import * as schema from '../src/db/schema/index.js';
 import { getDatabaseErrorCode } from '../src/lib/dbErrors.js';
 import type { RecipeIngredient } from '../src/lib/gemini.js';
@@ -14,6 +14,7 @@ import {
   type WorkerDeps,
 } from '../src/modules/processing/processing.service.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
+import { observeDocumentCommit } from '../src/telemetry/transaction.js';
 import { FakeDb } from './support/fakeDb.js';
 import { priceResult } from './support/priceResult.js';
 import { skipWithoutDisposableDatabase } from './support/testEnv.js';
@@ -473,4 +474,110 @@ test('recipe scan saves converted flour, rolls back observations on failure, and
   } finally {
     await database.delete(schema.shops).where(eq(schema.shops.id, shop.id));
   }
+});
+
+test('receipt transaction evidence requires an acknowledged settlement', async (t) => {
+  const events: Record<string, unknown>[] = [];
+  t.mock.method(workerLogger, 'event', (event: Record<string, unknown>) => {
+    events.push(event);
+  });
+  const unavailable = new Error('synthetic acknowledgement loss');
+  await assert.rejects(
+    observeDocumentCommit('receipt.commit', { uploadId: id }, 2, (step) => {
+      step('upload.complete');
+      step('transaction.commit');
+      return Promise.reject(unavailable);
+    }),
+    (error) => error === unavailable,
+  );
+  assert.equal(events.length, 1);
+  const [first] = events;
+  assert.ok(first);
+  assert.equal(first.outcome, 'unknown');
+  assert.equal(first.failedStep, 'transaction.commit');
+  assert.equal(first.attempt, 2);
+  assert.equal(first.retryable, undefined);
+});
+
+test('receipt transaction evidence tracks the actual PostgreSQL settlement', {
+  skip: skipWithoutDisposableDatabase,
+}, async (t) => {
+  const events: Record<string, unknown>[] = [];
+  t.mock.method(workerLogger, 'event', (event: Record<string, unknown>) => {
+    events.push(event);
+  });
+  const failure = new Error('synthetic late quota failure');
+  await assert.rejects(
+    observeDocumentCommit('receipt.commit', { uploadId: id }, 1, (step) =>
+      sql.begin(async (tx) => {
+        step('receipt.save');
+        await tx`create table receipt_rollback_probe (id integer)`;
+        step('quota.settle');
+        throw failure;
+      }),
+    ),
+    (error) => error === failure,
+  );
+  const [probe] =
+    await sql`select to_regclass('receipt_rollback_probe') as relation`;
+  assert.equal(probe?.relation, null);
+
+  await observeDocumentCommit('receipt.commit', { uploadId: id }, 2, (step) =>
+    sql.begin(async (tx) => {
+      step('receipt.save');
+      await tx`select 1`;
+      step('transaction.commit');
+    }),
+  );
+
+  await assert.rejects(
+    observeDocumentCommit('receipt.failure', { uploadId: id }, 3, (step) =>
+      sql.begin(async (tx) => {
+        step('failure.record');
+        await tx`select 1`;
+        step('quota.release');
+        await tx`do $$ begin raise exception 'synthetic serialization conflict' using errcode = '40001'; end $$`;
+      }),
+    ),
+    (error) => getDatabaseErrorCode(error) === '40001',
+  );
+
+  assert.deepEqual(
+    events.map(
+      ({ operation, outcome, failedStep, attempt, sqlState, retryable }) => ({
+        operation,
+        outcome,
+        failedStep,
+        attempt,
+        sqlState,
+        retryable,
+      }),
+    ),
+    [
+      {
+        operation: 'receipt.commit',
+        outcome: 'rolled_back',
+        failedStep: 'quota.settle',
+        attempt: 1,
+        sqlState: undefined,
+        retryable: false,
+      },
+      {
+        operation: 'receipt.commit',
+        outcome: 'committed',
+        failedStep: undefined,
+        attempt: 2,
+        sqlState: undefined,
+        retryable: undefined,
+      },
+      {
+        operation: 'receipt.failure',
+        outcome: 'rolled_back',
+        failedStep: 'quota.release',
+        attempt: 3,
+        sqlState: '40001',
+        retryable: true,
+      },
+    ],
+  );
 });

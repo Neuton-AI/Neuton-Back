@@ -29,6 +29,7 @@ import { resolveRecipeInventoryLinks } from '../../lib/recipeInventory.js';
 import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
 import type { PreparedRecipePrices } from '../../lib/recipePriceFallback.js';
 import type { setUnitsData } from '../../lib/supermarket/conversion.js';
+import { observeDocumentCommit } from '../../telemetry/transaction.js';
 import {
   matchesUploadHold,
   releaseUploadHold,
@@ -313,32 +314,42 @@ export async function recordTerminalFailure(
     reason instanceof ExtractionTimeoutError ||
     (reason instanceof Error && reason.message.includes('deadline exceeded'));
   try {
-    await deps.db.transaction(async (tx) => {
-      const group = await lockGroupedUpload(tx, data);
-      if (
-        !group?.upload.queuedAt ||
-        !(await matchesUploadHold(tx, group.upload, token, expiredBefore))
-      )
-        return;
-      if (
-        attempt &&
-        group.receipt?.processingStartedAt?.getTime() !==
-          attempt.startedAt.getTime()
-      )
-        return;
-      await writeTerminalFailure(
-        tx,
-        data,
-        group.documentId,
-        message,
-        isTimeout,
-      );
-      await releaseUploadHold(tx, group.upload, token);
-      await tx
-        .update(mediaUploads)
-        .set({ queuedAt: null })
-        .where(eq(mediaUploads.id, group.upload.id));
-    });
+    await observeDocumentCommit(
+      data.kind === 'receipt' ? 'receipt.failure' : 'recipe.failure',
+      { shopId: data.shopId, uploadId: data.uploadId },
+      undefined,
+      (step) =>
+        deps.db.transaction(async (tx) => {
+          const group = await lockGroupedUpload(tx, data);
+          if (
+            !group?.upload.queuedAt ||
+            !(await matchesUploadHold(tx, group.upload, token, expiredBefore))
+          )
+            return;
+          if (
+            attempt &&
+            group.receipt?.processingStartedAt?.getTime() !==
+              attempt.startedAt.getTime()
+          )
+            return;
+          step('failure.record');
+          await writeTerminalFailure(
+            tx,
+            data,
+            group.documentId,
+            message,
+            isTimeout,
+          );
+          step('quota.release');
+          await releaseUploadHold(tx, group.upload, token);
+          step('upload.clear_queue');
+          await tx
+            .update(mediaUploads)
+            .set({ queuedAt: null })
+            .where(eq(mediaUploads.id, group.upload.id));
+          step('transaction.commit');
+        }),
+    );
   } catch (updateError) {
     workerLogger
       .child({
@@ -572,35 +583,46 @@ export async function processGroup(
     current: ProcessingDocument;
     sources: ProcessingDocument['sources'];
     receiptStartedAt?: Date;
+    attempt?: number;
   },
 ) {
-  await deps.db.transaction(async (tx) => {
-    const group = await lockQueuedGroup(tx, data);
-    if (!group) return;
-    const { upload, documentId } = group;
-    if (
-      prepared.receiptStartedAt &&
-      (group.receipt?.status !== 'processing' ||
-        group.receipt.processingStartedAt?.getTime() !==
-          prepared.receiptStartedAt.getTime())
-    ) {
-      return;
-    }
-    const current = { ...data, documentId, sources: upload.sources };
-    const transactionDeps = { ...deps, db: tx };
-    if (
-      prepared.current.documentId !== documentId ||
-      JSON.stringify(prepared.current.sources) !==
-        JSON.stringify(upload.sources)
-    ) {
-      throw new Error('Document sources changed during processing');
-    }
-    await operation(transactionDeps, current);
-    const processedAt = new Date();
-    await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
-    await tx
-      .update(mediaUploads)
-      .set({ processedAt, sources: prepared.sources })
-      .where(eq(mediaUploads.id, upload.id));
-  });
+  await observeDocumentCommit(
+    data.kind === 'receipt' ? 'receipt.commit' : 'recipe.commit',
+    { shopId: data.shopId, uploadId: data.uploadId },
+    prepared.attempt,
+    (step) =>
+      deps.db.transaction(async (tx) => {
+        const group = await lockQueuedGroup(tx, data);
+        if (!group) return;
+        const { upload, documentId } = group;
+        if (
+          prepared.receiptStartedAt &&
+          (group.receipt?.status !== 'processing' ||
+            group.receipt.processingStartedAt?.getTime() !==
+              prepared.receiptStartedAt.getTime())
+        ) {
+          return;
+        }
+        const current = { ...data, documentId, sources: upload.sources };
+        const transactionDeps = { ...deps, db: tx };
+        if (
+          prepared.current.documentId !== documentId ||
+          JSON.stringify(prepared.current.sources) !==
+            JSON.stringify(upload.sources)
+        ) {
+          throw new Error('Document sources changed during processing');
+        }
+        step(data.kind === 'receipt' ? 'receipt.save' : 'recipe.save');
+        await operation(transactionDeps, current);
+        const processedAt = new Date();
+        step('quota.settle');
+        await settleUploadUsage(tx, upload, data.quotaLeaseToken, processedAt);
+        step('upload.complete');
+        await tx
+          .update(mediaUploads)
+          .set({ processedAt, sources: prepared.sources })
+          .where(eq(mediaUploads.id, upload.id));
+        step('transaction.commit');
+      }),
+  );
 }

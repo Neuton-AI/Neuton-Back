@@ -12,6 +12,7 @@ import {
 import { DatabaseError as PgError } from 'pg';
 import type { Sql } from 'postgres';
 import { z } from 'zod';
+import { captureTransactionCommand } from './transaction.js';
 
 type Outcome = 'success' | 'error';
 type DriverQuery = {
@@ -169,6 +170,7 @@ function sampledClientSpan(
         parent,
       );
   }
+  return undefined;
 }
 
 function startObservation(
@@ -291,6 +293,12 @@ function observeQuery(
   tables: ReadonlySet<string>,
   cursors: WeakMap<DriverQuery, AttachCursorCallbacks>,
 ) {
+  const first = query.strings[0];
+  const command =
+    first && first.length <= 16 ? first.trim().toUpperCase() : undefined;
+  const captureSettlement = captureTransactionCommand(
+    query.strings.length === 1 ? command : undefined,
+  );
   let single = false;
   const finish = startObservation('postgres.js', 'query', () => {
     const description = describeQuery(query, tables);
@@ -312,6 +320,15 @@ function observeQuery(
       const resolve = query.resolve;
       wrappedResolve = function (this: DriverQuery, value) {
         resolve.call(this, value);
+        if (captureSettlement) {
+          if (
+            Array.isArray(value) &&
+            'command' in value &&
+            typeof value.command === 'string'
+          ) {
+            captureSettlement(value.command);
+          }
+        }
         settle('success', () => resultMetadata(value, single));
       };
       query.resolve = wrappedResolve;
@@ -320,6 +337,13 @@ function observeQuery(
       const reject = query.reject;
       wrappedReject = function (this: DriverQuery, error) {
         reject.call(this, error);
+        if (
+          captureSettlement &&
+          error instanceof sql.PostgresError &&
+          sqlStates.has(error.code)
+        ) {
+          captureSettlement(undefined, error.code);
+        }
         settle('error', () =>
           error instanceof sql.PostgresError ? safeSqlState(error.code) : {},
         );

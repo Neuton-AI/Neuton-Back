@@ -327,7 +327,7 @@ export class DocumentProcessingService {
         async (transactionDeps) => {
           await save?.(transactionDeps);
         },
-        { current, sources },
+        { current, sources, attempt: job.attemptsStarted },
       );
     } else {
       const claim = await claimReceiptGroup(
@@ -354,6 +354,7 @@ export class DocumentProcessingService {
           current,
           sources,
           receiptStartedAt: startedAt,
+          attempt: job.attemptsStarted,
         });
       } catch (error) {
         throw new ReceiptAttemptFailure(startedAt, error);

@@ -3,6 +3,7 @@ import type { MediaJobData } from '../../lib/queue.js';
 
 export interface ProcessingJob {
   id?: string;
+  attemptsStarted?: number;
   updateProgress(value: number): Promise<unknown>;
 }
 export type ProcessingDocument = MediaJobData & {

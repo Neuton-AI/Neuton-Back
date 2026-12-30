@@ -490,10 +490,13 @@ const dbTransactionSettled = baseEventSchema.extend({
       'recipe.save',
       'quota.settle',
       'upload.complete',
+      'failure.record',
+      'quota.release',
+      'upload.clear_queue',
     ])
     .optional(),
   sqlState: sqlState.optional(),
-  attempt,
+  attempt: attempt.optional(),
 });
 const uploadDispatched = baseEventSchema.extend({
   ...completionFields,
