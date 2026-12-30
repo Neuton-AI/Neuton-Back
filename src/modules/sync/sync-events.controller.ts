@@ -1,6 +1,11 @@
 import { Controller, Get, Inject, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { forbidden } from '../../lib/errors.js';
+import {
+  markStreamOpened,
+  type StreamEnd,
+  setStreamEnd,
+} from '../../http/request-context.js';
+import { AppError, forbidden } from '../../lib/errors.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import { IdentityService } from '../identity/identity.service.js';
@@ -54,8 +59,8 @@ export class SyncEventsController {
         throw forbidden();
     };
     return this.openStream(
+      request,
       response,
-      actor.log,
       actor.shop.id,
       'reconcile',
       authorize,
@@ -75,8 +80,8 @@ export class SyncEventsController {
       if (current.user.id !== actor.user.id) throw forbidden();
     };
     return this.openStream(
+      request,
       response,
-      actor.log,
       invitationEventScope(actor.user.id),
       'invitations-changed',
       authorize,
@@ -84,8 +89,8 @@ export class SyncEventsController {
   }
 
   private async openStream(
+    request: Request,
     response: Response,
-    log: ActorContext['log'],
     scope: string,
     eventName: 'reconcile' | 'invitations-changed',
     authorize: () => Promise<void>,
@@ -110,18 +115,40 @@ export class SyncEventsController {
     };
     const isClosed = (): boolean => state.closed;
     const isPending = (): boolean => state.pending;
-    const stop = () => {
+    const stop = (end?: StreamEnd) => {
       if (isClosed()) {
         return;
       }
       state.closed = true;
+      if (end) setStreamEnd(request, end);
       state.detach?.();
       state.detachAccess?.();
       clearTimeout(state.timer);
       clearInterval(state.heartbeat);
       response.end();
     };
-    response.once('close', stop);
+    response.once('close', () => {
+      stop();
+    });
+    const closeStream = () => {
+      stop({ outcome: 'closed', reason: 'stream_closed' });
+    };
+    const failStream = (error: unknown) => {
+      if (
+        error instanceof AppError &&
+        [401, 403, 404].includes(error.statusCode)
+      ) {
+        stop({ outcome: 'access_revoked', reason: 'access_revoked' });
+      } else {
+        stop({
+          outcome: 'closed',
+          reason:
+            error instanceof AppError && error.statusCode === 503
+              ? 'dependency_unavailable'
+              : 'unexpected_error',
+        });
+      }
+    };
     const send = async () => {
       if (isClosed() || state.sending) {
         return;
@@ -134,10 +161,10 @@ export class SyncEventsController {
           return;
         }
         if (!response.write(`event: ${eventName}\ndata: {}\n\n`)) {
-          stop();
+          closeStream();
         }
-      } catch {
-        stop();
+      } catch (error) {
+        failStream(error);
       } finally {
         state.sending = false;
         if (isPending() && !isClosed()) {
@@ -152,7 +179,7 @@ export class SyncEventsController {
       state.timer = setTimeout(
         () => {
           state.timer = undefined;
-          send().catch(stop);
+          send().catch(failStream);
         },
         250 + Math.random() * 4000,
       );
@@ -167,10 +194,10 @@ export class SyncEventsController {
           return;
         }
         if (!response.write(': heartbeat\n\n')) {
-          stop();
+          closeStream();
         }
-      } catch {
-        stop();
+      } catch (error) {
+        failStream(error);
       }
     };
     try {
@@ -185,8 +212,12 @@ export class SyncEventsController {
       });
       response.flushHeaders();
       state.detach = this.events.subscribe(scope, (event) => {
-        if (event === 'unavailable' || event === 'removed') {
-          stop();
+        if (event === 'unavailable') {
+          stop({ outcome: 'listener_lost', reason: 'listener_lost' });
+          return;
+        }
+        if (event === 'removed') {
+          stop({ outcome: 'access_revoked', reason: 'access_revoked' });
           return;
         }
         state.pending = true;
@@ -200,25 +231,22 @@ export class SyncEventsController {
           state.pending = true;
           clearTimeout(state.timer);
           state.timer = undefined;
-          send().catch(stop);
+          send().catch(failStream);
         });
       }
       state.pending = true;
       await send();
       if (!isClosed()) {
+        markStreamOpened(request);
         state.heartbeat = setInterval(() => {
-          sendHeartbeat().catch(stop);
+          sendHeartbeat().catch(failStream);
         }, 15000);
       }
     } catch {
-      log.error(
-        { event: 'sync_listener_unavailable' },
-        'Sync listener unavailable',
-      );
       if (!response.headersSent) {
         response.status(503);
       }
-      stop();
+      stop({ outcome: 'open_failed', reason: 'dependency_unavailable' });
     }
   }
 }

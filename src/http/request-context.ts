@@ -13,11 +13,33 @@ export type HttpCompletionEvent = Extract<
   { event: 'http_request_completed' }
 >;
 
+export type StreamEvent = Extract<
+  TelemetryEventInput,
+  { event: 'sync_stream_event' }
+>;
+
+export type StreamEnd = {
+  outcome: Exclude<StreamEvent['outcome'], 'opened' | 'client_disconnected'>;
+  reason: StreamEvent['reason'];
+};
+
+type SyncCompletion = Pick<
+  HttpCompletionEvent,
+  'syncOutcome' | 'pageCount' | 'documentCount' | 'hasMore'
+> & {
+  operation: 'sync.changes' | 'sync.mutation' | 'sync.snapshot';
+  mutationId?: string;
+  reason?: HttpCompletionEvent['reason'];
+};
+
 interface HttpCompletionContext {
   route?: HttpCompletionEvent['route'];
   reason?: HttpCompletionEvent['reason'];
   userId?: string;
   shopId?: string;
+  sync?: SyncCompletion;
+  streamOpened?: () => void;
+  streamEnd?: StreamEnd;
   diagnostics?: Partial<FailureDiagnostics> &
     Pick<HttpCompletionEvent, 'databaseErrorCode' | 'sessionStoreDurationMs'>;
 }
@@ -38,6 +60,25 @@ export function initRequestCompletion(
   request.completion = context;
   completions.set(request, context);
   return context;
+}
+
+export function bindActorCompletion(request: object, actor: object): void {
+  const completion = completions.get(request);
+  if (completion) completions.set(actor, completion);
+}
+
+export function setSyncCompletion(actor: object, fields: SyncCompletion): void {
+  const completion = completions.get(actor);
+  if (completion) completion.sync = { ...completion.sync, ...fields };
+}
+
+export function markStreamOpened(request: object): void {
+  completions.get(request)?.streamOpened?.();
+}
+
+export function setStreamEnd(request: object, end: StreamEnd): void {
+  const completion = completions.get(request);
+  if (completion) completion.streamEnd = end;
 }
 
 export function setRequestCompletionReason(

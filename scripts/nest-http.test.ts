@@ -288,7 +288,10 @@ test('Nest HTTP foundation preserves errors, correlation, security and raw webho
       'https://neuton.test',
     );
     assert.equal(cors.headers['access-control-expose-headers'], 'Retry-After');
-    assert.equal(events.length, 10);
+    assert.equal(events.length, 8);
+    assert.ok(
+      events.every(({ route }) => route !== '/health' && route !== 'preflight'),
+    );
     assert.ok(
       events.every(
         (event) =>
@@ -434,8 +437,11 @@ test('finish and close record each request once and retain only committed status
     stream.end();
     await streaming;
 
+    const completions = events.filter(
+      ({ event }) => event === 'http_request_completed',
+    );
     assert.deepEqual(
-      events.map(({ outcome, reason, statusCode, route, syncRunId }) => ({
+      completions.map(({ outcome, reason, statusCode, route, syncRunId }) => ({
         outcome,
         reason,
         statusCode,
@@ -443,13 +449,6 @@ test('finish and close record each request once and retain only committed status
         syncRunId,
       })),
       [
-        {
-          outcome: 'success',
-          reason: 'none',
-          statusCode: 200,
-          route: '/health',
-          syncRunId: undefined,
-        },
         {
           outcome: 'aborted',
           reason: 'client_disconnected',
@@ -466,7 +465,16 @@ test('finish and close record each request once and retain only committed status
         },
       ],
     );
-    assert.equal(new Set(events.map((event) => event.requestId)).size, 3);
+    assert.equal(new Set(events.map((event) => event.requestId)).size, 2);
+    const lifecycle = events.filter(
+      ({ event }) => event === 'sync_stream_event',
+    );
+    assert.equal(lifecycle.length, 1);
+    const [streamEnd] = lifecycle;
+    assert.ok(streamEnd);
+    assert.equal(streamEnd.outcome, 'client_disconnected');
+    assert.equal(streamEnd.stage, 'sync.stream.setup');
+    assert.equal(streamEnd.requestId, completions[1]?.requestId);
     assert.doesNotMatch(JSON.stringify(events), /upload-secret|private-cursor/);
   } finally {
     await app.close();

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ROOT_CONTEXT, SpanKind, TraceFlags, trace } from '@opentelemetry/api';
+import {
+  metrics,
+  ROOT_CONTEXT,
+  SpanKind,
+  TraceFlags,
+  trace,
+} from '@opentelemetry/api';
 import {
   AggregationTemporality,
   InMemoryMetricExporter,
@@ -11,7 +17,11 @@ import {
   SamplingDecision,
   SimpleSpanProcessor,
 } from '@opentelemetry/sdk-trace';
-import { createHttpMetrics } from '../src/telemetry/metrics.js';
+import { METRIC_HTTP_SERVER_REQUEST_DURATION } from '@opentelemetry/semantic-conventions';
+import {
+  createHttpMetrics,
+  createStreamMetrics,
+} from '../src/telemetry/metrics.js';
 import {
   classifyHttpOperation,
   createTelemetrySampler,
@@ -116,6 +126,39 @@ test('bounded counters and histograms agree with traces forced on or off', async
       record('probe', 503, 20);
       record('stream', 200, 20_000);
       record('stream', undefined, 20_000);
+      record('sync', 200, 50, {
+        method: 'POST',
+        route: '/api/v1/sync/changes',
+        syncOutcome: 'reset',
+      });
+      const recordStream = createStreamMetrics();
+      const stream = {
+        event: 'sync_stream_event',
+        level: 'info',
+        timestamp: new Date().toISOString(),
+        operation: 'sync.stream',
+        route: '/api/v1/sync/events',
+      } as const;
+      recordStream({
+        ...stream,
+        stage: 'sync.stream.setup',
+        outcome: 'opened',
+        reason: 'none',
+        durationMs: 45,
+      });
+      recordStream({
+        ...stream,
+        stage: 'sync.stream.lifetime',
+        outcome: 'client_disconnected',
+        reason: 'client_disconnected',
+        durationMs: 20_000,
+      });
+      metrics
+        .getMeter('@opentelemetry/instrumentation-http')
+        .createHistogram(METRIC_HTTP_SERVER_REQUEST_DURATION, {
+          unit: 's',
+        })
+        .record(20);
       await reader.forceFlush();
       assert.equal(spans.getFinishedSpans().length, expectedSpans);
       const records = metricExporter
@@ -129,14 +172,20 @@ test('bounded counters and histograms agree with traces forced on or off', async
       const histogram = records.find(
         (metric) => metric.descriptor.name === 'neuton.http.request.duration',
       );
-      assert.equal(counter?.dataPoints.length, 6);
+      assert.ok(
+        records.every(
+          ({ descriptor }) =>
+            descriptor.name !== METRIC_HTTP_SERVER_REQUEST_DURATION,
+        ),
+      );
+      assert.equal(counter?.dataPoints.length, 7);
       assert.ok(
         counter.dataPoints.some(
           ({ attributes, value }) =>
             attributes['neuton.outcome'] === 'aborted' && value === 1,
         ),
       );
-      assert.equal(histogram?.dataPoints.length, 4);
+      assert.equal(histogram?.dataPoints.length, 5);
       assert.ok(
         histogram.dataPoints.some(
           ({ value }) =>
@@ -144,6 +193,34 @@ test('bounded counters and histograms agree with traces forced on or off', async
         ),
       );
       assert.doesNotMatch(JSON.stringify(records), /synthetic/);
+      const reset = counter.dataPoints.find(
+        ({ attributes }) => attributes['neuton.sync.outcome'] === 'reset',
+      );
+      assert.equal(reset?.attributes['http.route'], '/api/v1/sync/changes');
+      assert.equal(reset.attributes['http.request.method'], 'POST');
+      assert.equal(reset.value, 1);
+      const streamCounter = records.find(
+        (metric) => metric.descriptor.name === 'neuton.sync.stream.events',
+      );
+      assert.deepEqual(
+        streamCounter?.dataPoints.map(({ attributes, value }) => [
+          attributes['http.route'],
+          attributes['neuton.outcome'],
+          value,
+        ]),
+        [
+          ['/api/v1/sync/events', 'opened', 1],
+          ['/api/v1/sync/events', 'client_disconnected', 1],
+        ],
+      );
+      const setup = records.find(
+        (metric) =>
+          metric.descriptor.name === 'neuton.sync.stream.setup.duration',
+      );
+      assert.equal(setup?.dataPoints.length, 1);
+      const measuredSetup = setup.dataPoints[0]?.value;
+      assert.ok(typeof measuredSetup === 'object' && 'sum' in measuredSetup);
+      assert.equal(measuredSetup.sum, 0.045);
       return records.map(({ descriptor, dataPoints }) => ({
         name: descriptor.name,
         points: dataPoints.map(({ attributes, value }) => ({

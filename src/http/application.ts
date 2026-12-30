@@ -10,10 +10,18 @@ import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import { z } from 'zod';
 import { AppError, forbidden, tooLarge } from '../lib/errors.js';
-import { httpMethodSchema, httpRouteSchema } from '../lib/logger/events.js';
+import {
+  httpMethodSchema,
+  httpRouteSchema,
+  syncStreamRouteSchema,
+} from '../lib/logger/events.js';
 import { apiLogger } from '../lib/logger/index.js';
 import type { Logger } from '../lib/logger/types.js';
-import { createHttpMetrics, SLOW_PROBE_MS } from '../telemetry/metrics.js';
+import {
+  createHttpMetrics,
+  createStreamMetrics,
+  SLOW_PROBE_MS,
+} from '../telemetry/metrics.js';
 import { classifyHttpOperation } from '../telemetry/sampling.js';
 import { ApiExceptionFilter } from './exception-filter.js';
 import {
@@ -22,6 +30,7 @@ import {
   type HttpRequest,
   initRequestCompletion,
   reasonForStatus,
+  type StreamEvent,
   sendDiagnosticError,
 } from './request-context.js';
 
@@ -41,6 +50,69 @@ function completionOutcome(
   if (status >= 500) return 'failure';
   if (status === 409) return 'conflict';
   return status >= 400 ? 'rejected' : 'success';
+}
+
+function syncResponseOutcome(
+  completion: HttpRequest['completion'],
+  httpOutcome: HttpCompletionEvent['outcome'],
+): HttpCompletionEvent['syncOutcome'] {
+  if (httpOutcome === 'success') return completion.sync?.syncOutcome;
+  if (
+    completion.sync?.operation === 'sync.mutation' &&
+    (httpOutcome === 'conflict' || httpOutcome === 'rejected')
+  )
+    return httpOutcome;
+  return undefined;
+}
+
+function completionResult(
+  completion: HttpRequest['completion'],
+  httpOutcome: HttpCompletionEvent['outcome'],
+  syncOutcome: HttpCompletionEvent['syncOutcome'],
+  statusCode: number | undefined,
+  matched: boolean,
+): Pick<HttpCompletionEvent, 'outcome' | 'reason' | 'level'> {
+  const streamEnd = completion.streamEnd;
+  let outcome = httpOutcome;
+  if (syncOutcome === 'reset' || syncOutcome === 'conflict')
+    outcome = syncOutcome;
+  if (
+    streamEnd?.outcome === 'listener_lost' ||
+    (streamEnd?.reason === 'dependency_unavailable' &&
+      httpOutcome === 'success')
+  )
+    outcome = 'degraded';
+  if (streamEnd?.outcome === 'access_revoked') outcome = 'rejected';
+  if (streamEnd?.reason === 'unexpected_error') outcome = 'failure';
+  const reason =
+    streamEnd?.reason ??
+    (syncOutcome === 'reset' ? completion.sync?.reason : undefined) ??
+    completion.reason ??
+    (httpOutcome === 'aborted'
+      ? 'client_disconnected'
+      : reasonForStatus(statusCode ?? 0, matched));
+  let level: HttpCompletionEvent['level'] =
+    outcome === 'success' ? 'info' : 'warn';
+  if (
+    (reason === 'unexpected_error' && statusCode !== undefined) ||
+    (outcome === 'failure' && reason !== 'dependency_unavailable')
+  )
+    level = 'error';
+  return {
+    outcome,
+    reason: syncOutcome === 'conflict' ? 'conflict' : reason,
+    level,
+  };
+}
+
+function streamTerminalOutcome(
+  end: HttpRequest['completion']['streamEnd'],
+  disconnected: boolean,
+  endedDuringSetup: boolean,
+): StreamEvent['outcome'] {
+  if (end && end.outcome !== 'closed') return end.outcome;
+  if (!end && disconnected) return 'client_disconnected';
+  return endedDuringSetup ? 'open_failed' : 'closed';
 }
 
 function sendRateLimit(
@@ -116,6 +188,7 @@ export async function configureHttpApplication(
   options: HttpOptions,
 ): Promise<NestExpressApplication> {
   const recordHttpMetrics = createHttpMetrics();
+  const recordStreamMetrics = createStreamMetrics();
   const logger = options.logger ?? apiLogger;
   app.disable('x-powered-by');
   app.set('trust proxy', options.trustProxy ?? false);
@@ -125,10 +198,12 @@ export async function configureHttpApplication(
     const activeSpan = trace.getSpanContext(requestContext);
     const operationClass = classifyHttpOperation(req.originalUrl);
     const requestId = randomUUID();
-    const syncRunId =
-      operationClass === 'sync' ||
-      /^\/api\/v1\/sync\/events\/?$/i.test(req.path)
-        ? syncRunIdSchema.safeParse(req.headers['x-sync-run-id']).data
+    const method = httpMethodSchema.safeParse(req.method).data ?? 'OTHER';
+    const streamRoute =
+      operationClass === 'stream' && (method === 'GET' || method === 'HEAD')
+        ? syncStreamRouteSchema.safeParse(
+            req.path.toLowerCase().replace(/\/$/, ''),
+          ).data
         : undefined;
     req.requestId = requestId;
     req.traceId =
@@ -136,7 +211,72 @@ export async function configureHttpApplication(
         ? activeSpan.traceId
         : requestId;
     req.log = logger.child({ requestId, entryPoint: 'http' });
-    initRequestCompletion(req);
+    const completion = initRequestCompletion(req);
+    const syncRunHeader = req.headers['x-sync-run-id'];
+    const providedSyncRunId =
+      typeof syncRunHeader === 'string'
+        ? syncRunIdSchema.safeParse(syncRunHeader).data
+        : undefined;
+    const requestIds = () => {
+      const syncRunId =
+        operationClass === 'sync' ||
+        streamRoute === '/api/v1/sync/events' ||
+        completion.sync !== undefined
+          ? providedSyncRunId
+          : undefined;
+      return {
+        requestId,
+        diagnosticId: requestId,
+        ...(syncRunId && { syncRunId }),
+        ...(completion.sync?.mutationId && {
+          mutationId: completion.sync.mutationId,
+        }),
+        ...(completion.userId && { userId: completion.userId }),
+        ...(completion.shopId && { shopId: completion.shopId }),
+      };
+    };
+    const emit = (event: HttpCompletionEvent | StreamEvent) => {
+      const ids = requestIds();
+      logger.event(event, ids);
+      options.observe?.({ ...event, ...ids, entryPoint: 'http' });
+    };
+    let openedAt: number | undefined;
+    const emitStream = (
+      outcome: StreamEvent['outcome'],
+      reason: StreamEvent['reason'],
+      durationMs: number,
+      setupFinished: boolean,
+    ) => {
+      const level =
+        reason === 'unexpected_error' || outcome === 'listener_lost'
+          ? 'error'
+          : outcome === 'open_failed' ||
+              outcome === 'access_revoked' ||
+              reason === 'dependency_unavailable'
+            ? 'warn'
+            : 'info';
+      const event: StreamEvent = {
+        event: 'sync_stream_event',
+        level,
+        timestamp: new Date().toISOString(),
+        operation: 'sync.stream',
+        stage: setupFinished ? 'sync.stream.setup' : 'sync.stream.lifetime',
+        route: streamRoute,
+        outcome,
+        reason,
+        durationMs: Math.round(durationMs),
+      };
+      context.with(requestContext, () => {
+        recordStreamMetrics(event);
+        emit(event);
+      });
+    };
+    if (streamRoute) {
+      completion.streamOpened = () => {
+        openedAt = performance.now();
+        emitStream('opened', 'none', openedAt - started, true);
+      };
+    }
     if (
       /^\/api\/v1\/(auth(?:\/|$)|session\/?$|profile\/password\/?$)/i.test(
         req.path,
@@ -151,62 +291,77 @@ export async function configureHttpApplication(
       res.off('finish', complete);
       res.off('close', complete);
 
-      const elapsedMs = performance.now() - started;
+      const finishedAt = performance.now();
+      const elapsedMs = finishedAt - started;
       const statusCode = res.headersSent ? res.statusCode : undefined;
-      const outcome = completionOutcome(statusCode, res.writableFinished);
+      const httpOutcome = completionOutcome(statusCode, res.writableFinished);
       const matchedRoute = getMatchedRoute(req);
-      const route = httpRouteSchema.safeParse(matchedRoute).data ?? 'unmatched';
-      const rejection = req.completion.reason;
-      const reason =
-        rejection ??
-        (outcome === 'aborted'
-          ? 'client_disconnected'
-          : reasonForStatus(res.statusCode, matchedRoute !== undefined));
-      let level: HttpCompletionEvent['level'] = 'info';
-      if (outcome !== 'success') level = 'warn';
-      if (
-        (reason === 'unexpected_error' && statusCode !== undefined) ||
-        (outcome === 'failure' && reason !== 'dependency_unavailable')
-      ) {
-        level = 'error';
-      }
+      const route =
+        httpRouteSchema.safeParse(matchedRoute).data ??
+        streamRoute ??
+        'unmatched';
+      const sync = completion.sync;
+      const syncOutcome = syncResponseOutcome(completion, httpOutcome);
+      const result = completionResult(
+        completion,
+        httpOutcome,
+        syncOutcome,
+        statusCode,
+        matchedRoute !== undefined,
+      );
 
       const event: HttpCompletionEvent = {
-        ...req.completion.diagnostics,
+        ...completion.diagnostics,
         event: 'http_request_completed',
-        level,
+        ...result,
         timestamp: new Date().toISOString(),
-        operation: 'http.request',
-        method: httpMethodSchema.safeParse(req.method).data ?? 'OTHER',
-        route: req.completion.route ?? route,
+        operation: sync?.operation ?? 'http.request',
+        method,
+        route: completion.route ?? route,
         ...(statusCode !== undefined && { statusCode }),
         durationMs: Math.round(elapsedMs),
-        outcome,
-        reason,
-      };
-      const ids = {
-        requestId,
-        diagnosticId: requestId,
-        ...(syncRunId && { syncRunId }),
-        ...(req.completion.userId && { userId: req.completion.userId }),
-        ...(req.completion.shopId && { shopId: req.completion.shopId }),
+        ...(syncOutcome && { syncOutcome }),
+        ...(sync?.pageCount !== undefined &&
+          httpOutcome === 'success' && {
+            pageCount: sync.pageCount,
+            documentCount: sync.documentCount,
+            hasMore: sync.hasMore,
+          }),
       };
       context.with(requestContext, () => {
         recordHttpMetrics(
           operationClass,
-          outcome === 'aborted' ? undefined : statusCode,
+          httpOutcome === 'aborted' ? undefined : statusCode,
           elapsedMs,
+          event,
         );
         if (
           operationClass !== 'probe' ||
-          outcome !== 'success' ||
+          result.outcome !== 'success' ||
           res.statusCode >= 300 ||
           elapsedMs >= SLOW_PROBE_MS
         ) {
-          logger.event(event, ids);
+          emit(event);
         }
-        options.observe?.({ ...event, ...ids, entryPoint: 'http' });
       });
+      if (streamRoute) {
+        const endedDuringSetup = openedAt === undefined;
+        const streamOutcome = streamTerminalOutcome(
+          completion.streamEnd,
+          httpOutcome === 'aborted',
+          endedDuringSetup,
+        );
+        const streamReason =
+          streamOutcome === 'closed' && result.reason === 'none'
+            ? 'stream_closed'
+            : result.reason;
+        emitStream(
+          streamOutcome,
+          streamReason,
+          finishedAt - (openedAt ?? started),
+          endedDuringSetup,
+        );
+      }
     };
     res.once('finish', complete);
     res.once('close', complete);

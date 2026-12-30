@@ -180,6 +180,9 @@ const reason = z.enum([
   'access_revoked',
   'stream_closed',
   'cursor_expired',
+  'cursor_out_of_range',
+  'page_out_of_range',
+  'access_scope_changed',
   'reset_required',
   'local_reconciliation_failed',
   'circuit_open',
@@ -334,6 +337,9 @@ const httpRequestCompleted = baseEventSchema.extend({
   pageCount: count.optional(),
   documentCount: count.optional(),
   hasMore: z.boolean().optional(),
+  syncOutcome: z
+    .enum(['changes', 'unchanged', 'reset', 'applied', 'conflict', 'rejected'])
+    .optional(),
 });
 
 const outcome = z.enum([
@@ -424,10 +430,16 @@ const syncCompleted = baseEventSchema.extend({
   appliedCount: count.optional(),
   hasMore: z.boolean().optional(),
 });
+export const syncStreamRouteSchema = z.enum([
+  '/api/v1/sync/events',
+  '/api/v1/shop-invitations/events',
+]);
+
 const syncStreamEvent = baseEventSchema.extend({
   ...completionFields,
   ...optionalDiagnostics,
   event: z.literal('sync_stream_event'),
+  route: syncStreamRouteSchema.optional(),
   outcome: z.enum([
     'opened',
     'open_failed',

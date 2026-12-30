@@ -10,7 +10,10 @@ import type { Instrumentation } from '@opentelemetry/instrumentation';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import type { Resource } from '@opentelemetry/resources';
 import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
-import type { IMetricReader } from '@opentelemetry/sdk-metrics';
+import {
+  AggregationType,
+  type IMetricReader,
+} from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import type {
   ReadableSpan,
@@ -18,6 +21,7 @@ import type {
   Span,
   SpanProcessor,
 } from '@opentelemetry/sdk-trace';
+import { METRIC_HTTP_SERVER_REQUEST_DURATION } from '@opentelemetry/semantic-conventions';
 import {
   installSilentOtelDiagnostics,
   type RecoveryProbeFn,
@@ -386,6 +390,13 @@ export function initTelemetry(
     instrumentations,
     spanProcessors,
     metricReaders,
+    views: [
+      {
+        meterName: '@opentelemetry/instrumentation-http',
+        instrumentName: METRIC_HTTP_SERVER_REQUEST_DURATION,
+        aggregation: { type: AggregationType.DROP },
+      },
+    ],
     logRecordProcessors,
     sampler: options?.sampler ?? createTelemetrySampler(sourceEnv),
   });

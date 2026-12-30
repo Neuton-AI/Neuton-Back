@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { sql } from 'drizzle-orm';
+import { LoggerImpl } from '../src/lib/logger/index.js';
 import { PostgresSyncEvents } from '../src/modules/sync/postgres-sync-events.js';
 import { SyncPersistence } from '../src/modules/sync/sync.persistence.js';
 import {
@@ -26,6 +27,12 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
   const foreignShop = randomUUID();
   const userId = randomUUID();
   const foreignId = randomUUID();
+  const logs: Record<string, unknown>[] = [];
+  const logger = new LoggerImpl(
+    { write: (_level, _message, record) => logs.push(record) },
+    {},
+    'info',
+  );
   const app = await buildSyncApplication(
     db,
     {
@@ -41,7 +48,21 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
       deliveryBaseFee: '5',
     },
     userId,
+    'owner',
+    { logger },
   );
+  const syncRunId = randomUUID();
+  const readChanges = (payload: unknown, runId: string = syncRunId) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/sync/changes?cursor=synthetic-query-value',
+      headers: {
+        cookie: '__Host-neuton-session=test-session',
+        'x-shop-id': shopId,
+        'x-sync-run-id': runId,
+      },
+      payload,
+    });
   const hints: string[] = [];
   const events = new SyncEvents();
   const source = new PostgresSyncEvents(
@@ -72,6 +93,7 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
     assert.equal(first.status, 'changes');
     assert.equal(first.documents.length, 500);
     assert.ok(first.page);
+    assert.equal((await readChanges({})).statusCode, 200);
     const deletedId = requireTestValue(first.documents[0]).id;
     let release!: () => void;
     let staged!: () => void;
@@ -126,15 +148,7 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
       /rollback/,
     );
     const cursor = { cursor: changes.cursor, accessKey: changes.accessKey };
-    const response = await app.inject({
-      method: 'POST',
-      url: '/api/v1/sync/changes',
-      headers: {
-        cookie: '__Host-neuton-session=test-session',
-        'x-shop-id': shopId,
-      },
-      payload: cursor,
-    });
+    const response = await readChanges(cursor);
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(readTestResponseField(response.json(), 'documents'), []);
     assert.equal(
@@ -156,6 +170,91 @@ test('sync pages across concurrent commits, sends tombstones, and resets on chan
     const reset = await sync.changes(shopId, userId, cursor);
     assert.equal(reset.status, 'reset');
     assert.notEqual(reset.accessKey, cursor.accessKey);
+    const resetResponse = await readChanges(cursor, 'synthetic-malformed-run');
+    assert.equal(resetResponse.statusCode, 200);
+    assert.equal(
+      readTestResponseField(resetResponse.json(), 'status'),
+      'reset',
+    );
+    assert.equal(
+      readTestResponseField(resetResponse.json(), 'resetReason'),
+      undefined,
+    );
+    const syncLogs = logs.filter(
+      ({ operation }) => operation === 'sync.changes',
+    );
+    assert.deepEqual(
+      syncLogs.map(
+        ({
+          syncOutcome,
+          outcome,
+          reason,
+          documentCount,
+          pageCount,
+          hasMore,
+          syncRunId: runId,
+          statusCode,
+          route,
+        }) => [
+          syncOutcome,
+          outcome,
+          reason,
+          documentCount,
+          pageCount,
+          hasMore,
+          runId,
+          statusCode,
+          route,
+        ],
+      ),
+      [
+        [
+          'changes',
+          'success',
+          'none',
+          500,
+          1,
+          true,
+          syncRunId,
+          200,
+          '/api/v1/sync/changes',
+        ],
+        [
+          'unchanged',
+          'success',
+          'none',
+          0,
+          1,
+          false,
+          syncRunId,
+          200,
+          '/api/v1/sync/changes',
+        ],
+        [
+          'reset',
+          'reset',
+          'access_scope_changed',
+          0,
+          0,
+          false,
+          undefined,
+          200,
+          '/api/v1/sync/changes',
+        ],
+      ],
+    );
+    assert.doesNotMatch(
+      JSON.stringify(logs),
+      /synthetic-query-value|synthetic-malformed-run|test-session/,
+    );
+    for (const value of [
+      cursor.accessKey,
+      reset.accessKey,
+      deletedId,
+      foreignId,
+    ]) {
+      assert.ok(!JSON.stringify(logs).includes(value));
+    }
     await db.execute(
       sql`delete from shop_members where shop_id = ${shopId}::uuid and user_id = ${userId}::uuid`,
     );
