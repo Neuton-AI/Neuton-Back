@@ -32,12 +32,21 @@ type SyncCompletion = Pick<
   reason?: HttpCompletionEvent['reason'];
 };
 
+type UploadCompletion = {
+  uploadId: string;
+  receiptId?: string | null;
+  recipeId?: string | null;
+  queued: boolean;
+  dispatchOutcome: NonNullable<HttpCompletionEvent['dispatchOutcome']>;
+};
+
 interface HttpCompletionContext {
   route?: HttpCompletionEvent['route'];
   reason?: HttpCompletionEvent['reason'];
   userId?: string;
   shopId?: string;
   sync?: SyncCompletion;
+  upload?: UploadCompletion;
   streamOpened?: () => void;
   streamEnd?: StreamEnd;
   diagnostics?: Partial<FailureDiagnostics> &
@@ -70,6 +79,14 @@ export function bindActorCompletion(request: object, actor: object): void {
 export function setSyncCompletion(actor: object, fields: SyncCompletion): void {
   const completion = completions.get(actor);
   if (completion) completion.sync = { ...completion.sync, ...fields };
+}
+
+export function setUploadCompletion(
+  actor: object,
+  fields: UploadCompletion,
+): void {
+  const completion = completions.get(actor);
+  if (completion) completion.upload = fields;
 }
 
 export function markStreamOpened(request: object): void {

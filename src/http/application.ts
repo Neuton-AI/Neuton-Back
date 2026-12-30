@@ -224,6 +224,16 @@ export async function configureHttpApplication(
         completion.sync !== undefined
           ? providedSyncRunId
           : undefined;
+      const upload = completion.upload;
+      const uploadId = upload
+        ? syncRunIdSchema.safeParse(upload.uploadId).data
+        : undefined;
+      const receiptId = upload?.receiptId
+        ? syncRunIdSchema.safeParse(upload.receiptId).data
+        : undefined;
+      const recipeId = upload?.recipeId
+        ? syncRunIdSchema.safeParse(upload.recipeId).data
+        : undefined;
       return {
         requestId,
         diagnosticId: requestId,
@@ -233,6 +243,9 @@ export async function configureHttpApplication(
         }),
         ...(completion.userId && { userId: completion.userId }),
         ...(completion.shopId && { shopId: completion.shopId }),
+        ...(uploadId && { uploadId }),
+        ...(receiptId && { receiptId }),
+        ...(recipeId && { recipeId }),
       };
     };
     const emit = (event: HttpCompletionEvent | StreamEvent) => {
@@ -310,16 +323,29 @@ export async function configureHttpApplication(
         matchedRoute !== undefined,
       );
 
+      const upload = completion.upload;
+      const uploadDegraded =
+        upload?.dispatchOutcome === 'unavailable' && httpOutcome === 'success';
       const event: HttpCompletionEvent = {
         ...completion.diagnostics,
         event: 'http_request_completed',
         ...result,
+        ...(uploadDegraded && {
+          level: 'warn' as const,
+          outcome: 'degraded' as const,
+          reason: 'dependency_unavailable' as const,
+        }),
         timestamp: new Date().toISOString(),
         operation: sync?.operation ?? 'http.request',
         method,
         route: completion.route ?? route,
         ...(statusCode !== undefined && { statusCode }),
         durationMs: Math.round(elapsedMs),
+        ...(upload &&
+          httpOutcome === 'success' && {
+            queued: upload.queued,
+            dispatchOutcome: upload.dispatchOutcome,
+          }),
         ...(syncOutcome && { syncOutcome }),
         ...(sync?.pageCount !== undefined &&
           httpOutcome === 'success' && {

@@ -334,6 +334,16 @@ const httpRequestCompleted = baseEventSchema.extend({
     .optional(),
   sessionStoreDurationMs: durationMs.optional(),
   queued: z.boolean().optional(),
+  dispatchOutcome: z
+    .enum([
+      'queued',
+      'reused',
+      'retried',
+      'already_processed',
+      'skipped',
+      'unavailable',
+    ])
+    .optional(),
   pageCount: count.optional(),
   documentCount: count.optional(),
   hasMore: z.boolean().optional(),

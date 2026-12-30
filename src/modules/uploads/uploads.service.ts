@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { setUploadCompletion } from '../../http/request-context.js';
 import { forbidden } from '../../lib/errors.js';
 import type { ActorContext } from '../identity/contracts.js';
 import type {
@@ -50,20 +51,18 @@ export class UploadsService {
       shopId: actor.shop.id,
       traceId: actor.traceId,
     });
-    actor.log.info(
-      {
-        event: 'upload_dispatch_completed',
-        uploadId: result.uploadId,
-        queued: result.queued,
-      },
-      'upload dispatch completed',
-    );
+    setUploadCompletion(actor, {
+      uploadId: result.uploadId,
+      receiptId: result.receiptId,
+      recipeId: result.recipeId,
+      queued: result.queued,
+      dispatchOutcome: result.dispatchOutcome,
+    });
     return {
       uploadId: result.uploadId,
       receiptId: result.receiptId,
       recipeId: result.recipeId,
       queued: result.queued,
-      jobId: result.jobId,
       ...('reason' in result && result.reason ? { reason: result.reason } : {}),
     };
   }

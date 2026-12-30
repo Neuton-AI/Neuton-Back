@@ -7,7 +7,6 @@ import { Module } from '@nestjs/common';
 import request from 'supertest';
 import type { Receipt, ReceiptItem } from '../src/db/schema/receipts.js';
 import { createHttpApplication } from '../src/http/application.js';
-import { mediaJobId } from '../src/lib/queue.js';
 import { CategoriesModule } from '../src/modules/categories/categories.module.js';
 import { InventoryModule } from '../src/modules/inventory/inventory.module.js';
 import { ReceiptsModule } from '../src/modules/receipts/receipts.module.js';
@@ -220,12 +219,18 @@ test('Nest grouped uploads reject old payloads and redispatch stable identities 
         .set(headers)
         .send({ uploadId: UPLOAD });
       assert.equal(complete.status, 202);
-      assert.equal(
-        readTestResponseField(complete.body, 'jobId'),
-        mediaJobId(UPLOAD, LEASE),
-      );
+      assert.equal(readTestResponseField(complete.body, 'uploadId'), UPLOAD);
+      assert.equal(readTestResponseField(complete.body, 'queued'), true);
+      assert.equal(readTestResponseField(complete.body, 'jobId'), undefined);
+      assert.ok(!JSON.stringify(complete.body).includes(LEASE));
     }
     assert.equal(h.dispatched.length, 2);
+    for (const rawJob of h.dispatched) {
+      const uploadId = readTestResponseField(rawJob, 'uploadId');
+      const quotaLeaseToken = readTestResponseField(rawJob, 'quotaLeaseToken');
+      assert.equal(uploadId, UPLOAD);
+      assert.equal(quotaLeaseToken, LEASE);
+    }
     assert.equal(
       (
         await request(h.app.getHttpServer())

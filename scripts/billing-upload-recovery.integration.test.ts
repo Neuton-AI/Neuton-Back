@@ -93,12 +93,17 @@ test('expired presigns compete for capacity again, and retired jobs cannot touch
     dispatchAvailable = true;
     const firstJob = requireTestValue(submitted[0]);
     assert.ok(firstJob.quotaLeaseToken);
-    const jobId = mediaJobId(initial.uploadId, firstJob.quotaLeaseToken);
-    assert.equal((await complete(initial.uploadId)).jobId, jobId);
-    assert.equal((await complete(initial.uploadId)).jobId, jobId);
+    const firstComplete = await complete(initial.uploadId);
+    const secondComplete = await complete(initial.uploadId);
+    assert.equal(firstComplete.queued, true);
+    assert.equal(secondComplete.queued, true);
+    assert.equal('jobId' in firstComplete, false);
+    assert.equal('jobId' in secondComplete, false);
     assert.ok(
       submitted.every(
-        (job) => job.quotaLeaseToken === firstJob.quotaLeaseToken,
+        (job) =>
+          mediaJobId(job.uploadId, job.quotaLeaseToken) ===
+          mediaJobId(initial.uploadId, firstJob.quotaLeaseToken),
       ),
     );
 

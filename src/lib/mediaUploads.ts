@@ -21,7 +21,7 @@ import {
 } from '../modules/identity/authorization.js';
 import type { ShopRole } from '../modules/identity/contracts.js';
 import { badRequest, conflict, notFound, tooLarge } from './errors.js';
-import { enqueueMediaJob, mediaJobId } from './queue.js';
+import { enqueueMediaJob } from './queue.js';
 import { htmlFree } from './safeText.js';
 import {
   assertContentType,
@@ -316,8 +316,8 @@ export async function completeDocument(
   },
 ) {
   const body = parseRequest(completeSchema, input.body);
-  const { upload, kind, quotaLeaseToken } = await deps.db.transaction(
-    async (tx) => {
+  const { upload, kind, quotaLeaseToken, alreadyQueued } =
+    await deps.db.transaction(async (tx) => {
       const upload = await findUpload(tx, input.shopId, body.uploadId, true);
       const kind = authorizeUpload(input.role, upload.kind);
       assertSourceOwnership(upload);
@@ -326,6 +326,7 @@ export async function completeDocument(
           upload,
           kind,
           quotaLeaseToken: await refreshUploadHold(tx, upload),
+          alreadyQueued: true,
         };
       }
       validateSourceLimits(upload.sources);
@@ -353,9 +354,8 @@ export async function completeDocument(
         .update(mediaUploads)
         .set({ queuedAt: new Date() })
         .where(eq(mediaUploads.id, upload.id));
-      return { upload, kind, quotaLeaseToken };
-    },
-  );
+      return { upload, kind, quotaLeaseToken, alreadyQueued: false };
+    });
   const identity = {
     uploadId: upload.id,
     receiptId: upload.receiptId,
@@ -365,7 +365,7 @@ export async function completeDocument(
     return {
       ...identity,
       queued: true,
-      jobId: mediaJobId(upload.id, quotaLeaseToken),
+      dispatchOutcome: 'already_processed' as const,
     };
   const enqueued = await deps.enqueueMediaJob({
     uploadId: upload.id,
@@ -375,5 +375,13 @@ export async function completeDocument(
     quotaLeaseToken,
     traceId: input.traceId,
   });
-  return { ...identity, ...enqueued };
+  const dispatchOutcome =
+    enqueued.dispatchOutcome ??
+    (enqueued.queued ? (alreadyQueued ? 'reused' : 'queued') : 'unavailable');
+  return {
+    ...identity,
+    queued: enqueued.queued,
+    dispatchOutcome,
+    ...(enqueued.reason ? { reason: enqueued.reason } : {}),
+  };
 }

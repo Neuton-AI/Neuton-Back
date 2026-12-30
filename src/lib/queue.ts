@@ -51,9 +51,13 @@ export function getMediaQueue(): Queue<MediaJobData> {
   return queue;
 }
 
+export type QueueDispatchOutcome =
+  'queued' | 'reused' | 'retried' | 'unavailable';
+
 export interface EnqueueResult {
   queued: boolean;
   jobId: string | null;
+  dispatchOutcome?: QueueDispatchOutcome;
   reason?: string;
 }
 
@@ -70,11 +74,22 @@ export async function enqueueMediaJobOn(
   const jobId = mediaJobId(data.uploadId, data.quotaLeaseToken);
   const existing = await mediaQueue.getJob(jobId);
   if (existing) {
-    if ((await existing.getState()) === 'failed') await existing.retry();
-    return { queued: true, jobId: String(existing.id) };
+    if ((await existing.getState()) === 'failed') {
+      await existing.retry();
+      return {
+        queued: true,
+        jobId: String(existing.id),
+        dispatchOutcome: 'retried',
+      };
+    }
+    return {
+      queued: true,
+      jobId: String(existing.id),
+      dispatchOutcome: 'reused',
+    };
   }
   const job = await mediaQueue.add(data.kind, data, { jobId });
-  return { queued: true, jobId: String(job.id) };
+  return { queued: true, jobId: String(job.id), dispatchOutcome: 'queued' };
 }
 
 export async function enqueueMediaJob(
@@ -86,7 +101,12 @@ export async function enqueueMediaJob(
     return await enqueueMediaJobOn(getMediaQueue(), data);
   } catch (error) {
     if (env.QUEUE_OPTIONAL) {
-      return { queued: false, jobId: null, reason: 'queue unavailable' };
+      return {
+        queued: false,
+        jobId: null,
+        dispatchOutcome: 'unavailable',
+        reason: 'queue unavailable',
+      };
     }
     throw error;
   }
