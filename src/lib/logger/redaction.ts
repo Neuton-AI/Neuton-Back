@@ -103,6 +103,7 @@ const reviewedOperations = new Set([
   'document.convert',
   'document.delete',
   'document.download',
+  'document.inspect',
   'document.extract',
   'document.sign',
   'document.upload',

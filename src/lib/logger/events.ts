@@ -352,6 +352,7 @@ const dependency = z.enum([
   'product_enrichment',
   'subscription_billing',
   'object_storage',
+  'document_conversion',
 ]);
 const provider = z.enum([
   'postgres',
@@ -365,6 +366,7 @@ const provider = z.enum([
   'paddle',
   'cloudflare',
   'cloudflare_r2',
+  'libheif',
   's3',
 ]);
 const dependencyFields = { dependency, provider, operation };
@@ -447,7 +449,7 @@ const dependencyCallCompleted = baseEventSchema.extend({
   retryable: z.boolean().optional(),
   fallback: z.boolean().optional(),
   technology: z
-    .enum(['postgresql', 'redis', 'http', 'generative_ai', 's3'])
+    .enum(['postgresql', 'redis', 'http', 'generative_ai', 's3', 'wasm'])
     .optional(),
   model: label.optional(),
   nativeCode: z
