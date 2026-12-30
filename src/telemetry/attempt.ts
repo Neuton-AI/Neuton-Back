@@ -8,6 +8,7 @@ import { getSafeErrorDiagnostics } from '../lib/logger/diagnostics.js';
 import type { TelemetryEventInput } from '../lib/logger/events.js';
 import { workerLogger } from '../lib/logger/index.js';
 import { QUEUE_NAME, type ReceivedMediaJob } from '../lib/queue.js';
+import type { ProcessingAttemptEvidence } from '../modules/processing/contracts.js';
 
 type AttemptJob = Pick<
   Job<ReceivedMediaJob>,
@@ -44,6 +45,7 @@ interface ObservedAttempt {
   stalledCounter: number;
   finishedOn?: number;
   result?: ProcessingResult;
+  evidence: ProcessingAttemptEvidence;
   timeout?: NodeJS.Timeout;
 }
 
@@ -84,12 +86,16 @@ export class WorkerAttempts {
 
   async run(
     job: AttemptJob,
-    execute: (jobRunId: string) => Promise<ProcessingResult>,
+    execute: (
+      jobRunId: string,
+      evidence: ProcessingAttemptEvidence,
+    ) => Promise<ProcessingResult>,
   ): Promise<void> {
     const id = job.id;
     const jobRunId = randomUUID();
+    const evidence: ProcessingAttemptEvidence = {};
     if (!id) {
-      await execute(jobRunId);
+      await execute(jobRunId, evidence);
       return;
     }
     const prior = this.#pending.get(id);
@@ -103,10 +109,11 @@ export class WorkerAttempts {
       attemptsMade: job.attemptsMade,
       stalledCounter: job.stalledCounter,
       finishedOn: job.finishedOn,
+      evidence,
     };
     this.#pending.set(id, attempt);
     try {
-      attempt.result = await execute(jobRunId);
+      attempt.result = await execute(jobRunId, evidence);
     } finally {
       attempt.finishedAt = performance.now();
       if (this.#pending.get(id) === attempt) {
@@ -202,10 +209,20 @@ export class WorkerAttempts {
           queueWaitMs,
           attempt: attempt.attempt,
           maxAttempts: attemptNumber.safeParse(job.opts.attempts).data,
+          stage: attempt.evidence.failedStage,
+          lastCompletedStage: attempt.evidence.lastCompletedStage,
+          failurePersisted: attempt.evidence.failurePersisted,
+          quotaOutcome: attempt.evidence.quotaOutcome,
           ...(error !== undefined &&
             getSafeErrorDiagnostics(error, { operation })),
         },
-        { jobRunId: attempt.jobRunId, uploadId, shopId },
+        {
+          jobRunId: attempt.jobRunId,
+          uploadId,
+          shopId,
+          receiptId: attempt.evidence.receiptId,
+          recipeId: attempt.evidence.recipeId,
+        },
       );
     });
   }

@@ -1,9 +1,19 @@
 import type { UploadSource } from '../../db/schema/uploads.js';
 import type { MediaJobData } from '../../lib/queue.js';
 
+export interface ProcessingAttemptEvidence {
+  receiptId?: string;
+  recipeId?: string;
+  lastCompletedStage?: string;
+  failedStage?: string;
+  failurePersisted?: boolean;
+  quotaOutcome?: 'reserved' | 'committed' | 'released' | 'unknown';
+}
+
 export interface ProcessingJob {
   jobRunId?: string;
   attemptsStarted?: number;
+  evidence?: ProcessingAttemptEvidence;
   updateProgress(value: number): Promise<unknown>;
 }
 export type ProcessingDocument = MediaJobData & {

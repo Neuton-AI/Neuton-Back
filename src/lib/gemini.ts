@@ -7,6 +7,7 @@ import {
   extractMeasuredTokens,
   observeDependencyCall,
 } from '../telemetry/dependency.js';
+import { recordProcessingFallback } from '../telemetry/processing.js';
 import { asNumber } from './extractionNumbers.js';
 import {
   ExtractionTimeoutError,
@@ -327,6 +328,7 @@ export async function walkModels<T>(
           return value;
         },
       );
+      if (attempt > 1) recordProcessingFallback();
       return result;
     } catch (error) {
       signal?.throwIfAborted();

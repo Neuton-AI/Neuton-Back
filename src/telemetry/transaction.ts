@@ -16,10 +16,16 @@ type Step =
   | 'upload.clear_queue';
 type TransactionOperation =
   'receipt.commit' | 'recipe.commit' | 'receipt.failure' | 'recipe.failure';
-type Outcome = 'committed' | 'rolled_back' | 'unknown';
+export type TransactionOutcome = 'committed' | 'rolled_back' | 'unknown';
+
+export interface TransactionSettlement {
+  outcome: TransactionOutcome;
+  failedStep?: Step;
+  sqlState?: string;
+}
 
 interface Settlement {
-  outcome: Outcome;
+  outcome: TransactionOutcome;
   sqlState?: string;
 }
 
@@ -49,7 +55,7 @@ export async function observeDocumentCommit(
   correlation: TrustedContext,
   attempt: number | undefined,
   run: (step: (next: Step) => void) => Promise<void>,
-): Promise<void> {
+): Promise<TransactionSettlement> {
   const started = performance.now();
   const settlement: Settlement = { outcome: 'unknown' };
   const progress: { step: Step } = { step: 'transaction.begin' };
@@ -72,6 +78,12 @@ export async function observeDocumentCommit(
         }),
       ),
     );
+    return {
+      outcome: settlement.outcome,
+      failedStep:
+        settlement.outcome === 'rolled_back' ? progress.step : undefined,
+      sqlState: settlement.sqlState,
+    };
   } catch (error) {
     failed = true;
     if (settlement.outcome === 'rolled_back') {

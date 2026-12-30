@@ -570,7 +570,7 @@ const workerAttemptCompleted = baseEventSchema.extend({
   quotaOutcome: quotaState.optional(),
 });
 
-const iso4217MinorUnits = new Map(
+export const iso4217MinorUnits = new Map(
   (
     [
       [
@@ -600,6 +600,7 @@ const documentProcessing = baseEventSchema.extend({
   ...optionalDiagnostics,
   event: z.literal('document_processing_completed'),
   outcome,
+  lastCompletedStage: operation.optional(),
   documentState: z
     .enum(['completed', 'failed', 'processing', 'unknown'])
     .optional(),

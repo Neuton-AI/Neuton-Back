@@ -11,16 +11,21 @@ import {
   extractReceipt,
   extractRecipe,
 } from '../../lib/gemini.js';
+import { ExtractionTimeoutError } from '../../lib/jobErrors.js';
 import { workerLogger } from '../../lib/logger/index.js';
 import type { MediaJobData } from '../../lib/queue.js';
 import { convertRecipeToBaseUnits } from '../../lib/recipeConversion.js';
-import { prepareRecipeFallbackPrices } from '../../lib/recipePriceFallback.js';
+import {
+  normalizePriceName,
+  prepareRecipeFallbackPrices,
+} from '../../lib/recipePriceFallback.js';
 import { getObjectBytes, putPreviewBytes } from '../../lib/storage.js';
 import { setUnitsData } from '../../lib/supermarket/conversion.js';
 import {
   enrichReciptItems,
   searchProductForCountry,
 } from '../../lib/supermarket/product-search.js';
+import { ProcessingTracker } from '../../telemetry/processing.js';
 import {
   type ProcessingDocument,
   type ProcessingJob,
@@ -169,10 +174,18 @@ async function prepareReceipt(
   countryCode: NonNullable<
     Awaited<ReturnType<typeof recipeShop>>
   >['countryCode'],
+  tracker?: ProcessingTracker,
 ) {
   const logContext = jobLogContext(data, job);
   const jobLogger = workerLogger.child(logContext);
-  const document = await loadDocumentInput(deps, data);
+  const runStage = <T>(
+    stage: Parameters<ProcessingTracker['stage']>[0],
+    fn: () => Promise<T> | T,
+  ) => (tracker ? tracker.stage(stage, fn) : Promise.resolve(fn()));
+
+  const document = await runStage('receipt.download', () =>
+    loadDocumentInput(deps, data),
+  );
   checkDeadline(deadline);
 
   await updateReceiptProgress(
@@ -185,18 +198,35 @@ async function prepareReceipt(
   );
   await job.updateProgress(10);
 
-  const extraction = await deps.extractReceipt(document, logContext);
-  checkDeadline(deadline);
+  const extraction = await runStage('receipt.extract', async () => {
+    const extracted = await deps.extractReceipt(document, logContext);
+    checkDeadline(deadline);
+    if (!extracted) {
+      throw new Error('Gemini returned no parsable receipt extraction');
+    }
+    return extracted;
+  });
 
-  if (!extraction) {
-    throw new Error('Gemini returned no parsable receipt extraction');
-  }
-
-  const receiptItemsWithEnrichment = await enrichReciptItems(
-    extraction,
-    deps.searchProductForCountry(countryCode),
+  const receiptItemsWithEnrichment = await runStage('receipt.enrich', () =>
+    enrichReciptItems(extraction, deps.searchProductForCountry(countryCode)),
   );
-  const itemsWithUnitsAmounts = setUnitsData(receiptItemsWithEnrichment);
+  const itemCount = receiptItemsWithEnrichment.length;
+  const matchedItemCount = receiptItemsWithEnrichment.filter(
+    ({ itemEnrichment }) => itemEnrichment.length > 0,
+  ).length;
+  tracker?.setCounts({
+    itemCount,
+    matchedItemCount,
+    unmatchedItemCount: itemCount - matchedItemCount,
+  });
+
+  const itemsWithUnitsAmounts = await runStage('receipt.normalize', () =>
+    setUnitsData(receiptItemsWithEnrichment),
+  );
+  const derivedTotal =
+    extraction.totalAmount ??
+    extraction.items.reduce((sum, item) => sum + (item.totalPrice ?? 0), 0);
+  tracker?.setReceiptTotal(derivedTotal, extraction.currency);
 
   await updateReceiptProgress(
     deps,
@@ -247,32 +277,62 @@ async function prepareRecipe(
   deps: WorkerDeps,
   data: ProcessingDocument,
   job: Pick<ProcessingJob, 'jobRunId' | 'attemptsStarted'>,
+  tracker?: ProcessingTracker,
 ) {
   const logContext = jobLogContext(data, job);
   const jobLogger = workerLogger.child(logContext);
-  const document = await loadDocumentInput(deps, data);
-  const extraction = await deps.extractRecipe(document, logContext);
+  const runStage = <T>(
+    stage: Parameters<ProcessingTracker['stage']>[0],
+    fn: () => Promise<T> | T,
+  ) => (tracker ? tracker.stage(stage, fn) : Promise.resolve(fn()));
 
-  if (!extraction?.name) {
-    throw new Error('Gemini returned no parsable recipe extraction');
-  }
-
-  const convertedRecipe = convertRecipeToBaseUnits(extraction);
-
-  const shop = await recipeShop(deps, data.shopId);
-  if (!shop) return;
-  const linkedIngredientIds = await recipeLinks(
-    deps,
-    data.shopId,
-    convertedRecipe.ingredients,
+  const document = await runStage('recipe.download', () =>
+    loadDocumentInput(deps, data),
   );
-  const fallbackPrices = await prepareRecipeFallbackPrices(
-    convertedRecipe.ingredients.map((ingredient, index) => ({
-      ...ingredient,
-      inventoryItemId: linkedIngredientIds[index] ?? null,
-    })),
-    deps.searchProductForCountry(shop.countryCode),
+  const extraction = await runStage('recipe.extract', async () => {
+    const extracted = await deps.extractRecipe(document, logContext);
+    if (!extracted?.name) {
+      throw new Error('Gemini returned no parsable recipe extraction');
+    }
+    return extracted;
+  });
+
+  const convertedRecipe = await runStage('recipe.normalize', () =>
+    convertRecipeToBaseUnits(extraction),
   );
+
+  const enriched = await runStage('recipe.enrich', async () => {
+    const shop = await recipeShop(deps, data.shopId);
+    if (!shop) return undefined;
+    const linkedIngredientIds = await recipeLinks(
+      deps,
+      data.shopId,
+      convertedRecipe.ingredients,
+    );
+    const fallbackPrices = await prepareRecipeFallbackPrices(
+      convertedRecipe.ingredients.map((ingredient, index) => ({
+        ...ingredient,
+        inventoryItemId: linkedIngredientIds[index] ?? null,
+      })),
+      deps.searchProductForCountry(shop.countryCode),
+    );
+    return { shop, linkedIngredientIds, fallbackPrices };
+  });
+  if (!enriched) return;
+
+  const { shop, linkedIngredientIds, fallbackPrices } = enriched;
+  const itemCount = convertedRecipe.ingredients.length;
+  const matchedItemCount = convertedRecipe.ingredients.filter(
+    (ingredient, index) =>
+      linkedIngredientIds[index] != null ||
+      fallbackPrices.get(normalizePriceName(ingredient.rawMaterialName)) !=
+        null,
+  ).length;
+  tracker?.setCounts({
+    itemCount,
+    matchedItemCount,
+    unmatchedItemCount: itemCount - matchedItemCount,
+  });
 
   return (transactionDeps: WorkerCommitDeps) =>
     saveRecipe(
@@ -297,6 +357,100 @@ export class DocumentProcessingService {
   constructor(deps: WorkerDeps = defaultWorkerDeps) {
     this.deps = deps;
   }
+  async #runRecipe(
+    deps: WorkerDeps,
+    data: MediaJobData,
+    job: ProcessingJob,
+    tracker: ProcessingTracker,
+  ) {
+    const claim = await tracker.stage('recipe.claim', () =>
+      claimRecipeGroup(deps, data),
+    );
+    if (!claim) {
+      tracker.emit({ outcome: 'skipped', reason: 'no_work' });
+      return undefined;
+    }
+    const { current, recipe } = claim;
+    tracker.setDocumentId(current.documentId);
+    const captured = captureGroupSources(deps, current);
+    const completed =
+      recipe.status === 'verified' || recipe.status === 'unverified';
+    const save = completed
+      ? undefined
+      : await prepareRecipe(
+          { ...deps, getObjectBytes: captured.getObjectBytes },
+          current,
+          job,
+          tracker,
+        );
+    const sources = save
+      ? await tracker.stage('recipe.preview', () => captured.previews())
+      : current.sources;
+    return tracker.stage('recipe.commit', () =>
+      processGroup(
+        deps,
+        data,
+        async (transactionDeps) => {
+          await save?.(transactionDeps);
+        },
+        {
+          current,
+          sources,
+          attempt: job.attemptsStarted,
+          jobRunId: job.jobRunId,
+        },
+      ),
+    );
+  }
+
+  async #runReceipt(
+    deps: WorkerDeps,
+    data: MediaJobData,
+    job: ProcessingJob,
+    tracker: ProcessingTracker,
+  ) {
+    const claim = await tracker.stage('receipt.claim', () =>
+      claimReceiptGroup(deps, data, env.RECEIPT_PROCESSING_TIMEOUT_MS),
+    );
+    if (!claim) {
+      tracker.emit({ outcome: 'skipped', reason: 'no_work' });
+      return undefined;
+    }
+    const { current, startedAt, deadline } = claim;
+    tracker.setDocumentId(current.documentId);
+    try {
+      const shop = await recipeShop(deps, data.shopId);
+      if (!shop) {
+        tracker.emit({ outcome: 'skipped', reason: 'resource_not_found' });
+        return undefined;
+      }
+      const captured = captureGroupSources(deps, current);
+      const save = await prepareReceipt(
+        { ...deps, getObjectBytes: captured.getObjectBytes },
+        current,
+        job,
+        startedAt,
+        deadline,
+        shop.countryCode,
+        tracker,
+      );
+      const sources = await tracker.stage('receipt.preview', () =>
+        captured.previews(),
+      );
+      return await tracker.stage('receipt.commit', () =>
+        processGroup(deps, data, save, {
+          current,
+          sources,
+          receiptStartedAt: startedAt,
+          attempt: job.attemptsStarted,
+          jobRunId: job.jobRunId,
+        }),
+      );
+    } catch (error) {
+      throw new ReceiptAttemptFailure(startedAt, error);
+    }
+  }
+
   async run(data: MediaJobData, job: ProcessingJob) {
     const effects: CommitEffect[] = [];
     const deps: WorkerDeps = {
@@ -305,61 +459,62 @@ export class DocumentProcessingService {
         effects.push(effect);
       },
     };
-    if (data.kind === 'recipe') {
-      const claim = await claimRecipeGroup(deps, data);
-      if (!claim) return 'skipped';
-      const { current, recipe } = claim;
-      const captured = captureGroupSources(deps, current);
-      const completed =
-        recipe.status === 'verified' || recipe.status === 'unverified';
-      const save = completed
-        ? undefined
-        : await prepareRecipe(
-            { ...deps, getObjectBytes: captured.getObjectBytes },
-            current,
-            job,
-          );
-      const sources = save ? await captured.previews() : current.sources;
-      await processGroup(
-        deps,
-        data,
-        async (transactionDeps) => {
-          await save?.(transactionDeps);
-        },
-        { current, sources, attempt: job.attemptsStarted },
-      );
-    } else {
-      const claim = await claimReceiptGroup(
-        deps,
-        data,
-        env.RECEIPT_PROCESSING_TIMEOUT_MS,
-      );
-      if (!claim) return 'skipped';
-      const { current, startedAt, deadline } = claim;
-      try {
-        const shop = await recipeShop(deps, data.shopId);
-        if (!shop) return 'skipped';
-        const captured = captureGroupSources(deps, current);
-        const save = await prepareReceipt(
-          { ...deps, getObjectBytes: captured.getObjectBytes },
-          current,
-          job,
-          startedAt,
-          deadline,
-          shop.countryCode,
-        );
-        const sources = await captured.previews();
-        await processGroup(deps, data, save, {
-          current,
-          sources,
-          receiptStartedAt: startedAt,
-          attempt: job.attemptsStarted,
-        });
-      } catch (error) {
-        throw new ReceiptAttemptFailure(startedAt, error);
+    const tracker = new ProcessingTracker({
+      kind: data.kind,
+      shopId: data.shopId,
+      uploadId: data.uploadId,
+      userId: data.uploadedBy ?? undefined,
+      jobRunId: job.jobRunId,
+      evidence: job.evidence,
+    });
+    const commitStage =
+      data.kind === 'receipt' ? 'receipt.commit' : 'recipe.commit';
+
+    try {
+      const groupResult =
+        data.kind === 'recipe'
+          ? await this.#runRecipe(deps, data, job, tracker)
+          : await this.#runReceipt(deps, data, job, tracker);
+      if (!groupResult) return 'skipped';
+      if (!groupResult.executed) {
+        tracker.emit({ outcome: 'skipped', reason: 'stale_attempt' });
+        return 'skipped';
       }
+      for (const effect of effects) await effect();
+      if (groupResult.settlement.outcome === 'committed') {
+        tracker.emit({
+          outcome: 'success',
+          reason: 'none',
+          documentState: 'completed',
+          quotaOutcome: 'committed',
+        });
+      } else {
+        tracker.emit({
+          outcome: 'unknown',
+          reason: 'commit_unconfirmed',
+          documentState: 'unknown',
+          quotaOutcome: 'unknown',
+        });
+      }
+      return 'completed';
+    } catch (error) {
+      const cause =
+        error instanceof ReceiptAttemptFailure ? error.cause : error;
+      const isTimeout =
+        cause instanceof ExtractionTimeoutError ||
+        (cause instanceof Error && cause.message.includes('deadline exceeded'));
+      const failedAtCommit = tracker.failedStage === commitStage;
+      tracker.emit({
+        outcome: 'failure',
+        reason: isTimeout
+          ? 'timeout'
+          : failedAtCommit
+            ? 'transaction_failed'
+            : 'unexpected_error',
+        documentState: failedAtCommit ? 'unknown' : 'processing',
+        error: cause,
+      });
+      throw error;
     }
-    for (const effect of effects) await effect();
-    return 'completed';
   }
 }

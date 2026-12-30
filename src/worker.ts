@@ -75,12 +75,13 @@ export function runTrackedJob(
   deps: WorkerDeps = defaultWorkerDeps,
 ): Promise<void> {
   return observeMediaJob(job.data.traceparent, () =>
-    attempts.run(job, (jobRunId) =>
+    attempts.run(job, (jobRunId, evidence) =>
       processJob(
         job.data,
         {
           jobRunId,
           attemptsStarted: job.attemptsStarted,
+          evidence,
           updateProgress: (value) => job.updateProgress(value),
         },
         deps,
@@ -139,7 +140,16 @@ async function processJob(
     const deadlineExceeded =
       reason instanceof Error && reason.message.includes('deadline exceeded');
     if (permanent || deadlineExceeded) {
-      await recordTerminalFailure(deps, validJob, error);
+      const failureRecord = await recordTerminalFailure(
+        deps,
+        validJob,
+        error,
+        undefined,
+        { jobRunId: job.jobRunId },
+      );
+      if (job.evidence) {
+        job.evidence.failurePersisted = failureRecord.failurePersisted;
+      }
       throw Object.assign(
         new UnrecoverableError(publicFailureMessage(reason)),
         { cause: error },
@@ -354,6 +364,7 @@ function startWorker(): void {
     },
     () => {
       attempts.flush();
+      return Promise.resolve();
     },
     () => Promise.allSettled(pendingFailureWrites),
     async () => sweep,

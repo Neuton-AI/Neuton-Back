@@ -29,7 +29,11 @@ import { resolveRecipeInventoryLinks } from '../../lib/recipeInventory.js';
 import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
 import type { PreparedRecipePrices } from '../../lib/recipePriceFallback.js';
 import type { setUnitsData } from '../../lib/supermarket/conversion.js';
-import { observeDocumentCommit } from '../../telemetry/transaction.js';
+import {
+  observeDocumentCommit,
+  type TransactionOutcome,
+  type TransactionSettlement,
+} from '../../telemetry/transaction.js';
 import {
   matchesUploadHold,
   releaseUploadHold,
@@ -299,13 +303,22 @@ export async function saveRecipe(
     'recipe extracted and set to unverified',
   );
 }
+export interface TerminalFailureRecordResult {
+  failurePersisted: boolean;
+  documentState: 'failed' | 'unknown';
+  written: boolean;
+  settlementOutcome: TransactionOutcome;
+}
+
 export async function recordTerminalFailure(
   deps: WorkerDeps,
   data: MediaJobData,
   error: unknown,
   expiredBefore?: Date,
-): Promise<void> {
+  options?: { jobRunId?: string },
+): Promise<TerminalFailureRecordResult> {
   const token = data.quotaLeaseToken;
+  const startedAt = performance.now();
 
   const attempt = error instanceof ReceiptAttemptFailure ? error : undefined;
   const reason = attempt ? attempt.cause : error;
@@ -313,10 +326,19 @@ export async function recordTerminalFailure(
   const isTimeout =
     reason instanceof ExtractionTimeoutError ||
     (reason instanceof Error && reason.message.includes('deadline exceeded'));
+  const state: { written: boolean; documentId?: string } = { written: false };
+  const operation =
+    data.kind === 'receipt' ? 'receipt.failure' : 'recipe.failure';
+  const processOperation =
+    data.kind === 'receipt' ? 'receipt.process' : 'recipe.process';
   try {
-    await observeDocumentCommit(
-      data.kind === 'receipt' ? 'receipt.failure' : 'recipe.failure',
-      { shopId: data.shopId, uploadId: data.uploadId },
+    const settlement = await observeDocumentCommit(
+      operation,
+      {
+        shopId: data.shopId,
+        uploadId: data.uploadId,
+        jobRunId: options?.jobRunId,
+      },
       undefined,
       (step) =>
         deps.db.transaction(async (tx) => {
@@ -332,6 +354,7 @@ export async function recordTerminalFailure(
               attempt.startedAt.getTime()
           )
             return;
+          state.documentId = group.documentId;
           step('failure.record');
           await writeTerminalFailure(
             tx,
@@ -340,6 +363,7 @@ export async function recordTerminalFailure(
             message,
             isTimeout,
           );
+          state.written = true;
           step('quota.release');
           await releaseUploadHold(tx, group.upload, token);
           step('upload.clear_queue');
@@ -350,7 +374,47 @@ export async function recordTerminalFailure(
           step('transaction.commit');
         }),
     );
+    const failurePersisted =
+      state.written && settlement.outcome === 'committed';
+    const documentState: 'failed' | 'unknown' = failurePersisted
+      ? 'failed'
+      : 'unknown';
+    return {
+      failurePersisted,
+      documentState,
+      written: state.written,
+      settlementOutcome: settlement.outcome,
+    };
   } catch (updateError) {
+    workerLogger.event(
+      {
+        event: 'document_processing_completed',
+        timestamp: new Date().toISOString(),
+        level: 'error',
+        operation: processOperation,
+        kind: data.kind,
+        durationMs: Math.max(0, performance.now() - startedAt),
+        outcome: 'failure',
+        stage: operation,
+        reason: 'failure_persistence_failed',
+        documentState: 'unknown',
+        failurePersisted: false,
+        ...getSafeErrorDiagnostics(updateError, {
+          operation: 'processing.record_failure',
+        }),
+      },
+      {
+        shopId: data.shopId,
+        uploadId: data.uploadId,
+        userId: data.uploadedBy ?? undefined,
+        jobRunId: options?.jobRunId,
+        ...(state.documentId
+          ? data.kind === 'receipt'
+            ? { receiptId: state.documentId }
+            : { recipeId: state.documentId }
+          : {}),
+      },
+    );
     workerLogger
       .child({
         kind: data.kind,
@@ -363,6 +427,12 @@ export async function recordTerminalFailure(
         }),
         'could not record terminal failure',
       );
+    return {
+      failurePersisted: false,
+      documentState: 'unknown',
+      written: false,
+      settlementOutcome: 'unknown',
+    };
   }
 }
 
@@ -583,11 +653,20 @@ export async function processGroup(
     sources: ProcessingDocument['sources'];
     receiptStartedAt?: Date;
     attempt?: number;
+    jobRunId?: string;
   },
-) {
-  await observeDocumentCommit(
+): Promise<{ executed: boolean; settlement: TransactionSettlement }> {
+  let executed = false;
+  const settlement = await observeDocumentCommit(
     data.kind === 'receipt' ? 'receipt.commit' : 'recipe.commit',
-    { shopId: data.shopId, uploadId: data.uploadId },
+    {
+      shopId: data.shopId,
+      uploadId: data.uploadId,
+      jobRunId: prepared.jobRunId,
+      ...(data.kind === 'receipt'
+        ? { receiptId: prepared.current.documentId }
+        : { recipeId: prepared.current.documentId }),
+    },
     prepared.attempt,
     (step) =>
       deps.db.transaction(async (tx) => {
@@ -621,7 +700,9 @@ export async function processGroup(
           .update(mediaUploads)
           .set({ processedAt, sources: prepared.sources })
           .where(eq(mediaUploads.id, upload.id));
+        executed = true;
         step('transaction.commit');
       }),
   );
+  return { executed, settlement };
 }
