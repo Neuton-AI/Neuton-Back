@@ -356,7 +356,6 @@ export async function recordTerminalFailure(
         kind: data.kind,
         shopId: data.shopId,
         userId: data.uploadedBy ?? undefined,
-        traceId: data.traceId,
       })
       .error(
         getSafeErrorDiagnostics(updateError, {

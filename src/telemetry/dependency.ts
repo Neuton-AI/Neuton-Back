@@ -367,6 +367,7 @@ export interface DependencyObservationOptions {
   operation: string;
   attempt: number;
   technology?: DependencyTechnology;
+  spanKind?: SpanKind.CLIENT | SpanKind.PRODUCER;
   model?: string;
   fallback?: boolean;
   context?: TrustedContext | LogContext;
@@ -423,7 +424,7 @@ function startDependencySpan(
   const span = trace.getTracer('neuton.dependency').startSpan(
     options.operation,
     {
-      kind: SpanKind.CLIENT,
+      kind: options.spanKind ?? SpanKind.CLIENT,
       attributes: {
         'neuton.dependency': options.dependency,
         'neuton.provider': options.provider,

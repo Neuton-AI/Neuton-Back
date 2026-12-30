@@ -49,7 +49,6 @@ export class UploadsService {
       body,
       role: actor.role,
       shopId: actor.shop.id,
-      traceId: actor.traceId,
     });
     setUploadCompletion(actor, {
       uploadId: result.uploadId,

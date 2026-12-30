@@ -119,7 +119,7 @@ const dispatchedJobSchema = z.object({
   shopId: z.string(),
   uploadedBy: z.string().nullable(),
   kind: z.enum(MEDIA_KINDS),
-  traceId: z.string().optional(),
+  traceparent: z.string().optional(),
 }) satisfies z.ZodType<MediaJobData>;
 
 function inactiveWorker(db: WorkerDeps['db']): WorkerDeps {
@@ -625,7 +625,6 @@ test('completion verifies every source then enqueues one ordered document', asyn
     kind: 'receipt',
     uploadedBy: USER,
     quotaLeaseToken: LEASE,
-    traceId: undefined,
   });
   assert.equal(h.db.onlyCallTo('update', 'mediaUploads').inTransaction, true);
 });

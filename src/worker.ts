@@ -17,6 +17,7 @@ import {
   createRedisConnection,
   type MediaJobData,
   mediaJobId,
+  observeMediaJob,
   QUEUE_NAME,
   type ReceivedMediaJob,
 } from './lib/queue.js';
@@ -51,18 +52,6 @@ export {
   type WorkerDeps,
 } from './modules/processing/processing.service.js';
 
-function jobLogContext(data: ReceivedMediaJob, job: ProcessingJob) {
-  return {
-    entryPoint: 'worker',
-    requestId: job.id,
-    jobId: job.id,
-    kind: data.kind,
-    shopId: data.shopId,
-    userId: data.uploadedBy ?? undefined,
-    traceId: data.traceId,
-  };
-}
-
 const groupId = z.guid();
 const jobIdentitySchema = z.object({
   uploadId: groupId,
@@ -71,15 +60,22 @@ const jobIdentitySchema = z.object({
 });
 const mediaKindSchema = z.enum(MEDIA_KINDS);
 
-export async function runJob(
+export function runJob(
   data: ReceivedMediaJob,
   job: ProcessingJob,
   deps: WorkerDeps = defaultWorkerDeps,
 ): Promise<void> {
+  return observeMediaJob(data.traceparent, () => processJob(data, job, deps));
+}
+
+async function processJob(
+  data: ReceivedMediaJob,
+  job: ProcessingJob,
+  deps: WorkerDeps,
+): Promise<void> {
   if (data.kind === 'order') {
     throw new UnrecoverableError('Order document processing has been retired');
   }
-  const jobLogger = workerLogger.child(jobLogContext(data, job));
   const kind = mediaKindSchema.safeParse(data.kind);
   if (!kind.success) {
     throw new UnrecoverableError(`Unsupported job kind: ${data.kind}`);
@@ -91,6 +87,7 @@ export async function runJob(
     );
   }
   const validJob = { ...data, ...identity.data, kind: kind.data };
+  const jobLogger = workerLogger.child({ kind: validJob.kind });
   jobLogger.info('job started');
 
   if (!geminiCircuitBreaker.canExecute()) {
@@ -210,12 +207,6 @@ function startWorker(): void {
     },
   );
 
-  worker.on('completed', (job) => {
-    workerLogger.info(
-      { jobId: job.id, traceId: job.data.traceId, shopId: job.data.shopId },
-      'job done',
-    );
-  });
   const pendingFailureWrites = new Set<Promise<void>>();
   worker.on('failed', (job, error) => {
     const uploadId = groupId.safeParse(job?.data.uploadId).data;
@@ -223,8 +214,6 @@ function startWorker(): void {
       {
         uploadId,
         ...getSafeErrorDiagnostics(error, { operation: 'worker.job' }),
-        traceId: job?.data.traceId,
-        shopId: job?.data.shopId,
       },
       'job failed',
     );

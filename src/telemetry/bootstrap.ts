@@ -109,6 +109,8 @@ const BLOCKED_SPAN_ATTRIBUTES = new Set([
   'network.peer.port',
   'db.statement',
   'db.query.text',
+  'messaging.message.id',
+  'messaging.message.body',
   'exception.message',
   'exception.stacktrace',
 ]);

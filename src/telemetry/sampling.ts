@@ -11,7 +11,7 @@ import {
   type SamplingResult,
 } from '@opentelemetry/sdk-trace';
 
-const SAMPLING_CLASS = 'neuton.operation.class';
+export const SAMPLING_CLASS = 'neuton.operation.class';
 
 const defaults = {
   critical: 100,

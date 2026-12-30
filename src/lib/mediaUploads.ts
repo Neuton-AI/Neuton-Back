@@ -312,7 +312,6 @@ export async function completeDocument(
     body: unknown;
     shopId: string;
     role: ShopRole;
-    traceId?: string;
   },
 ) {
   const body = parseRequest(completeSchema, input.body);
@@ -373,7 +372,6 @@ export async function completeDocument(
     uploadedBy: upload.uploadedBy,
     kind,
     quotaLeaseToken,
-    traceId: input.traceId,
   });
   const dispatchOutcome =
     enqueued.dispatchOutcome ??

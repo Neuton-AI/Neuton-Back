@@ -42,15 +42,13 @@ import {
   updateReceiptProgress,
 } from './processing.persistence.js';
 
-function jobLogContext(data: MediaJobData, job: ProcessingJob) {
+function jobLogContext(data: MediaJobData) {
   return {
     entryPoint: 'worker',
-    requestId: job.id,
-    jobId: job.id,
     kind: data.kind,
+    uploadId: data.uploadId,
     shopId: data.shopId,
     userId: data.uploadedBy ?? undefined,
-    traceId: data.traceId,
   };
 }
 
@@ -167,7 +165,7 @@ async function prepareReceipt(
     Awaited<ReturnType<typeof recipeShop>>
   >['countryCode'],
 ) {
-  const jobLogger = workerLogger.child(jobLogContext(data, job));
+  const jobLogger = workerLogger.child(jobLogContext(data));
   const document = await loadDocumentInput(deps, data);
   checkDeadline(deadline);
 
@@ -181,10 +179,7 @@ async function prepareReceipt(
   );
   await job.updateProgress(10);
 
-  const extraction = await deps.extractReceipt(
-    document,
-    jobLogContext(data, job),
-  );
+  const extraction = await deps.extractReceipt(document, jobLogContext(data));
   checkDeadline(deadline);
 
   if (!extraction) {
@@ -238,21 +233,19 @@ export async function processRecipe(
     existingRecipe.status === 'verified'
   )
     return;
-  const save = await prepareRecipe(deps, data, job);
+  const save = await prepareRecipe(deps, data, job.attemptsStarted);
   await save?.(deps);
 }
 
 async function prepareRecipe(
   deps: WorkerDeps,
   data: ProcessingDocument,
-  job: ProcessingJob,
+  attempt?: number,
 ) {
-  const jobLogger = workerLogger.child(jobLogContext(data, job));
+  const logContext = { ...jobLogContext(data), attempt };
+  const jobLogger = workerLogger.child(logContext);
   const document = await loadDocumentInput(deps, data);
-  const extraction = await deps.extractRecipe(
-    document,
-    jobLogContext(data, job),
-  );
+  const extraction = await deps.extractRecipe(document, logContext);
 
   if (!extraction?.name) {
     throw new Error('Gemini returned no parsable recipe extraction');
@@ -318,7 +311,7 @@ export class DocumentProcessingService {
         : await prepareRecipe(
             { ...deps, getObjectBytes: captured.getObjectBytes },
             current,
-            job,
+            job.attemptsStarted,
           );
       const sources = save ? await captured.previews() : current.sources;
       await processGroup(
