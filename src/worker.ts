@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Job, UnrecoverableError, Worker } from 'bullmq';
 import { z } from 'zod';
@@ -42,6 +41,11 @@ import {
 } from './modules/processing/processing.service.js';
 import { WorkerAttempts } from './telemetry/attempt.js';
 import { installProcessShutdown } from './telemetry/process-shutdown.js';
+import {
+  type RecoverySweepCounts,
+  runBillingSweep,
+  runWorkerSweep,
+} from './telemetry/scheduled.js';
 
 export {
   defaultWorkerDeps,
@@ -185,30 +189,41 @@ export async function recoverExpiredQueuedUploads(
   deps: WorkerDeps,
   getState: (jobId: string) => ReturnType<Job<MediaJobData>['getState']>,
   now = new Date(),
-) {
+): Promise<RecoverySweepCounts> {
   const expired = await findExpiredQueuedUploads(deps.db, now);
+  let recoveredCount = 0;
+  let deferredCount = 0;
+  let failedCount = 0;
   for (const data of expired) {
-    const state = await getState(
-      mediaJobId(data.uploadId, data.quotaLeaseToken),
-    );
-    if (state === 'unknown' || state === 'failed' || state === 'completed') {
-      await recordTerminalFailure(
-        deps,
-        { ...data, uploadedBy: null },
-        new Error('Processing stopped. Submit the document to try again.'),
-        now,
-        { recovery: true },
+    try {
+      const state = await getState(
+        mediaJobId(data.uploadId, data.quotaLeaseToken),
       );
-    } else {
-      await deferQueuedUploadExpiry(
-        deps.db,
-        data.shopId,
-        data.uploadId,
-        data.quotaLeaseToken,
-        now,
-      );
+      if (state === 'unknown' || state === 'failed' || state === 'completed') {
+        const result = await recordTerminalFailure(
+          deps,
+          { ...data, uploadedBy: null },
+          new Error('Processing stopped. Submit the document to try again.'),
+          now,
+          { recovery: true },
+        );
+        if (result.quotaOutcome === 'released') recoveredCount += 1;
+        else if (!result.failurePersisted && !result.written) failedCount += 1;
+      } else {
+        await deferQueuedUploadExpiry(
+          deps.db,
+          data.shopId,
+          data.uploadId,
+          data.quotaLeaseToken,
+          now,
+        );
+        deferredCount += 1;
+      }
+    } catch {
+      failedCount += 1;
     }
   }
+  return { recoveredCount, deferredCount, failedCount };
 }
 
 function isEntrypoint(): boolean {
@@ -277,31 +292,23 @@ function startWorker(): void {
 
   let sweep: Promise<void> | undefined;
   const expireHolds = () => {
-    sweep ??= releaseAbandonedUploads(db)
-      .then(async (released) => {
-        if (released.length)
-          workerLogger.info(
-            { count: released.length },
-            'abandoned upload holds released',
-          );
-        await reportBillingSignals(
+    sweep ??= runWorkerSweep({
+      releaseAbandoned: () => releaseAbandonedUploads(db),
+      reportSignals: (runId) =>
+        reportBillingSignals(
           db,
           workerLogger.child({
             entryPoint: 'scheduler',
-            requestId: randomUUID(),
+            runId,
           }),
-        );
-        await recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
+        ),
+      recoverExpired: () =>
+        recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
           const job = await Job.fromId<ReceivedMediaJob>(worker, id);
           return job ? job.getState() : 'unknown';
-        });
-      })
-      .catch((error: unknown) => {
-        workerLogger.error(
-          getSafeErrorDiagnostics(error, { operation: 'worker.cleanup' }),
-          'upload hold cleanup failed',
-        );
-      })
+        }),
+    })
+      .then(() => undefined)
       .finally(() => {
         sweep = undefined;
       });
@@ -331,22 +338,8 @@ function startWorker(): void {
   );
   let billingRun: Promise<void> | undefined;
   const syncBilling = () => {
-    billingRun ??= Promise.allSettled(
-      billingWorkers.map(async (billing) => {
-        for (
-          let count = 0;
-          count < 10 && (await billing.processEvent());
-          count++
-        ) {
-          if (stopping) return;
-        }
-        if (!stopping) await billing.reconcileDue();
-      }),
-    )
-      .then((results) => {
-        if (results.some(({ status }) => status === 'rejected'))
-          workerLogger.error('Paddle billing sweep failed');
-      })
+    billingRun ??= runBillingSweep(billingWorkers, () => stopping)
+      .then(() => undefined)
       .finally(() => {
         billingRun = undefined;
       });

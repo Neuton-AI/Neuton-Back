@@ -8,11 +8,13 @@ import { setImmediate } from 'node:timers/promises';
 import { UnrecoverableError } from 'bullmq';
 import type { ReceiptExtraction, RecipeExtraction } from '../src/lib/gemini.js';
 import { PROCESSING_FAILURE_MESSAGE } from '../src/lib/jobErrors.js';
+import { LoggerImpl, workerLogger } from '../src/lib/logger/index.js';
 import { searchProductForCountry } from '../src/lib/supermarket/product-search.js';
 import type {
   ProcessingDocument,
   ProcessingJob,
 } from '../src/modules/processing/contracts.js';
+import { runBillingSweep, runWorkerSweep } from '../src/telemetry/scheduled.js';
 import {
   findOrCreateInventoryItem,
   processReceipt,
@@ -1656,4 +1658,92 @@ test('recipe: preserves repeated linked lines before verification and skips supe
   assert.equal(db.callsTo('select', 'ingredientConversions').length, 0);
   const recipeWrite = db.callsTo('update', 'recipes').at(-1)?.set;
   assert.equal(recipeWrite?.status, 'unverified');
+});
+
+test('worker sweeps suppress empty successes, attribute partial failures, and avoid fabricated billing work', async (t) => {
+  const captured: Array<{
+    event: Record<string, unknown>;
+    context: Record<string, unknown> | undefined;
+  }> = [];
+  const childStub = new LoggerImpl(
+    {
+      write: () => undefined,
+    },
+    {
+      service: 'neuton-worker',
+      environment: 'test',
+      version: 'dev',
+      entryPoint: 'scheduler',
+    },
+    'debug',
+  );
+  t.mock.method(
+    childStub,
+    'event',
+    (event: Record<string, unknown>, context?: Record<string, unknown>) => {
+      captured.push({ event, context });
+    },
+  );
+  t.mock.method(workerLogger, 'child', () => childStub);
+
+  // 1. Idle empty worker sweep emits nothing
+  const empty = await runWorkerSweep({
+    releaseAbandoned: () => Promise.resolve([]),
+    reportSignals: () => Promise.resolve(undefined),
+    recoverExpired: () =>
+      Promise.resolve({ recoveredCount: 0, deferredCount: 0, failedCount: 0 }),
+  });
+  assert.equal(empty.emitted, false);
+  assert.equal(captured.length, 0);
+
+  // 2. Disabled billing readers produce no fabricated work
+  const disabledBilling = await runBillingSweep([]);
+  assert.equal(disabledBilling, undefined);
+  assert.equal(captured.length, 0);
+
+  // 3. Partial failure in worker sweep emits degraded summary with runId, counts, and failed stage
+  const degraded = await runWorkerSweep({
+    releaseAbandoned: () =>
+      Promise.resolve([{ document_id: 'a' }, { document_id: 'b' }]),
+    reportSignals: () => Promise.resolve(undefined),
+    recoverExpired: () =>
+      Promise.resolve({ recoveredCount: 0, deferredCount: 0, failedCount: 1 }),
+  });
+  assert.equal(degraded.emitted, true);
+  assert.equal(degraded.outcome, 'degraded');
+  assert.equal(captured.length, 1);
+  const [workerSummary] = captured;
+  assert.ok(workerSummary);
+  assert.equal(workerSummary.event.event, 'scheduled_run_completed');
+  assert.equal(workerSummary.event.operation, 'worker.cleanup');
+  assert.equal(workerSummary.event.outcome, 'degraded');
+  assert.equal(workerSummary.event.stage, 'worker.cleanup');
+  assert.equal(workerSummary.event.processedCount, 2);
+  assert.equal(workerSummary.event.failedCount, 1);
+  assert.equal(workerSummary.context?.runId, degraded.runId);
+
+  // 4. Partial failure in billing sweep emits degraded summary with bounded counts and stage
+  captured.length = 0;
+  let called = false;
+  const billingDegraded = await runBillingSweep([
+    {
+      processEvent: () => {
+        if (called) return Promise.resolve(false);
+        called = true;
+        return Promise.resolve(true);
+      },
+      reconcileDue: () =>
+        Promise.resolve({ processedCount: 0, failedCount: 1 }),
+    },
+  ]);
+  assert.ok(billingDegraded);
+  assert.equal(billingDegraded.emitted, true);
+  assert.equal(billingDegraded.outcome, 'degraded');
+  assert.equal(captured.length, 1);
+  const [billingSummary] = captured;
+  assert.ok(billingSummary);
+  assert.equal(billingSummary.event.operation, 'billing.reconcile');
+  assert.equal(billingSummary.event.stage, 'billing.reconcile');
+  assert.equal(billingSummary.event.processedCount, 1);
+  assert.equal(billingSummary.event.failedCount, 1);
 });

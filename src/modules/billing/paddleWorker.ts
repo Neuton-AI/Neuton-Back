@@ -239,8 +239,13 @@ export class PaddleBillingWorker {
     return true;
   }
 
-  async reconcileDue() {
+  async reconcileDue(): Promise<{
+    processedCount: number;
+    failedCount: number;
+  }> {
     const now = this.clock();
+    let processedCount = 0;
+    let failedCount = 0;
     const dueCheckouts = and(
       eq(paddleCheckoutIntents.environment, this.environment),
       isNull(paddleCheckoutIntents.closedAt),
@@ -280,8 +285,8 @@ export class PaddleBillingWorker {
         })
         .where(and(dueCheckouts, eq(paddleCheckoutIntents.id, id)))
         .returning();
-      if (claimed)
-        await this.reconcile(
+      if (claimed) {
+        const result = await this.reconcile(
           'checkout',
           async () => {
             if (claimed.transactionId)
@@ -306,6 +311,9 @@ export class PaddleBillingWorker {
             recovery: !claimed.transactionId,
           },
         );
+        if (result === 'processed') processedCount += 1;
+        else if (result === 'failed') failedCount += 1;
+      }
     }
     for (const { shopId } of subscriptions) {
       const [claimed] = await this.db
@@ -313,21 +321,25 @@ export class PaddleBillingWorker {
         .set({ reconcileAt: nextPaddleRead(now) })
         .where(and(dueSubscriptions, eq(shopBilling.shopId, shopId)))
         .returning();
-      if (claimed)
-        await this.reconcile(
+      if (claimed) {
+        const result = await this.reconcile(
           'subscription',
           () =>
             prepareSubscription(this.db, this.reader, claimed, this.clock()),
           { shopId: claimed.shopId },
         );
+        if (result === 'processed') processedCount += 1;
+        else if (result === 'failed') failedCount += 1;
+      }
     }
+    return { processedCount, failedCount };
   }
 
   private async reconcile(
     operation: string,
     prepare: () => Promise<Projection | undefined>,
     meta: { checkoutId?: string; shopId?: string; recovery?: boolean },
-  ) {
+  ): Promise<'processed' | 'skipped' | 'failed'> {
     const startedAt = performance.now();
     const stage = meta.recovery ? 'recovery' : 'reconciliation';
     const correlation = {
@@ -360,6 +372,7 @@ export class PaddleBillingWorker {
         },
         correlation,
       );
+      return apply ? 'processed' : 'skipped';
     } catch (error) {
       this.report({ environment: this.environment, operation }, error);
       workerLogger.event(
@@ -377,6 +390,7 @@ export class PaddleBillingWorker {
         },
         correlation,
       );
+      return 'failed';
     }
   }
 }
