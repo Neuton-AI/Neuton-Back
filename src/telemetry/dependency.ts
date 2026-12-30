@@ -23,7 +23,7 @@ import { apiLogger, workerLogger } from '../lib/logger/index.js';
 import type { LogContext, Logger } from '../lib/logger/types.js';
 import { resolveTelemetryIdentity } from './resources.js';
 
-export type DependencyCallEvent = Extract<
+type DependencyCallEvent = Extract<
   TelemetryEventInput,
   { event: 'dependency_call_completed' }
 >;
@@ -36,12 +36,8 @@ export type DependencyCapability = DependencyCallEvent['dependency'];
 export type DependencyProvider = DependencyCallEvent['provider'];
 export type DependencyOutcome = DependencyCallEvent['outcome'];
 export type DependencyReason = DependencyCallEvent['reason'];
-export type DependencyTechnology = NonNullable<
-  DependencyCallEvent['technology']
->;
-export type DependencyNativeCode = NonNullable<
-  DependencyCallEvent['nativeCode']
->;
+type DependencyTechnology = NonNullable<DependencyCallEvent['technology']>;
+type DependencyNativeCode = NonNullable<DependencyCallEvent['nativeCode']>;
 
 const uuidSchema = z.uuid();
 const labelSchema = z
@@ -96,7 +92,7 @@ export interface DependencyMetrics {
   }): void;
 }
 
-export function createDependencyMetrics(
+function createDependencyMetrics(
   meter: Meter = metrics.getMeter('neuton.dependency'),
 ): DependencyMetrics {
   const operations = meter.createCounter('neuton.dependency.operations', {
@@ -140,7 +136,7 @@ export function activeServiceLogger(): Logger {
     : apiLogger;
 }
 
-export function safeTrustedContext(
+function safeTrustedContext(
   source?: TrustedContext | LogContext,
 ): TrustedContext {
   const entries = toRecord(source);
@@ -244,14 +240,14 @@ function readErrorMessage(error: unknown): string {
   return typeof message === 'string' ? message : '';
 }
 
-export interface ClassifiedDependencyFailure {
+interface ClassifiedDependencyFailure {
   outcome: Exclude<DependencyOutcome, 'success'>;
   reason: DependencyReason;
   retryable: boolean;
   nativeCode?: DependencyNativeCode;
 }
 
-export function classifyDependencyFailure(
+function classifyDependencyFailure(
   error: unknown,
 ): ClassifiedDependencyFailure {
   const nativeCode = readNativeCode(error);

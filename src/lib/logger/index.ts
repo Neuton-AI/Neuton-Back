@@ -265,4 +265,3 @@ export const loggerFactory = createLoggerFactory();
 
 export const apiLogger = loggerFactory.create('api');
 export const workerLogger = loggerFactory.create('worker');
-export const geminiLogger = loggerFactory.create('gemini');

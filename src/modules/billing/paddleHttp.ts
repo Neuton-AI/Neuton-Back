@@ -63,7 +63,7 @@ function isDowngradeBody(body: unknown): boolean {
   return customData !== undefined && 'neuton_downgrade' in customData;
 }
 
-export function billingOperationForRequest(
+function billingOperationForRequest(
   url: URL,
   method: string,
   body?: unknown,
