@@ -149,6 +149,7 @@ async function processJob(
       );
       if (job.evidence) {
         job.evidence.failurePersisted = failureRecord.failurePersisted;
+        job.evidence.quotaOutcome = failureRecord.quotaOutcome;
       }
       throw Object.assign(
         new UnrecoverableError(publicFailureMessage(reason)),
@@ -196,6 +197,7 @@ export async function recoverExpiredQueuedUploads(
         { ...data, uploadedBy: null },
         new Error('Processing stopped. Submit the document to try again.'),
         now,
+        { recovery: true },
       );
     } else {
       await deferQueuedUploadExpiry(

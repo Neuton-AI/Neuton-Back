@@ -29,15 +29,18 @@ import { resolveRecipeInventoryLinks } from '../../lib/recipeInventory.js';
 import { resolveUniqueRecipeName } from '../../lib/recipeName.js';
 import type { PreparedRecipePrices } from '../../lib/recipePriceFallback.js';
 import type { setUnitsData } from '../../lib/supermarket/conversion.js';
+import { recordQuotaOutcome } from '../../telemetry/quota.js';
 import {
   observeDocumentCommit,
   type TransactionOutcome,
   type TransactionSettlement,
 } from '../../telemetry/transaction.js';
 import {
+  inspectUploadHoldState,
   matchesUploadHold,
   releaseUploadHold,
   settleUploadUsage,
+  type UploadHoldReleaseResult,
 } from '../billing/quota.persistence.js';
 import { type ProcessingDocument, ReceiptAttemptFailure } from './contracts.js';
 import { resolveRecipeLines } from './processing.recipe-lines.js';
@@ -306,8 +309,87 @@ export async function saveRecipe(
 export interface TerminalFailureRecordResult {
   failurePersisted: boolean;
   documentState: 'failed' | 'unknown';
+  quotaOutcome: 'reserved' | 'committed' | 'released' | 'unknown';
   written: boolean;
   settlementOutcome: TransactionOutcome;
+}
+
+function failureDocumentCorrelation(
+  data: MediaJobData,
+  documentId: string | undefined,
+  jobRunId: string | undefined,
+) {
+  return {
+    shopId: data.shopId,
+    uploadId: data.uploadId,
+    userId: data.uploadedBy ?? undefined,
+    jobRunId,
+    ...(documentId
+      ? data.kind === 'receipt'
+        ? { receiptId: documentId }
+        : { recipeId: documentId }
+      : {}),
+  };
+}
+
+function finalizeQuotaReleaseOutcome(params: {
+  settlement: TransactionSettlement;
+  release?: UploadHoldReleaseResult;
+  mismatch?: 'committed' | 'already_released' | 'stale_attempt' | 'unknown';
+  recovery: boolean;
+  durationMs: number;
+  correlation: ReturnType<typeof failureDocumentCorrelation>;
+}): TerminalFailureRecordResult['quotaOutcome'] {
+  const quotaOp = params.recovery ? 'quota.sweep' : 'quota.release';
+  if (params.release) {
+    if (params.settlement.outcome !== 'committed') {
+      recordQuotaOutcome({
+        operation: quotaOp,
+        outcome: 'unknown',
+        reason: 'commit_unconfirmed',
+        durationMs: params.durationMs,
+        affectedRowCount: params.release.affectedRowCount,
+        correlation: params.correlation,
+      });
+      return 'unknown';
+    }
+    if (params.release.outcome === 'released') {
+      recordQuotaOutcome({
+        operation: quotaOp,
+        outcome: params.recovery ? 'recovered' : 'released',
+        reason: 'none',
+        durationMs: params.durationMs,
+        affectedRowCount: params.release.affectedRowCount,
+        correlation: params.correlation,
+      });
+      return 'released';
+    }
+    recordQuotaOutcome({
+      operation: quotaOp,
+      outcome: params.release.outcome,
+      reason: params.release.outcome,
+      durationMs: params.durationMs,
+      affectedRowCount: 0,
+      correlation: params.correlation,
+    });
+    return params.release.outcome === 'already_released'
+      ? 'released'
+      : 'unknown';
+  }
+  if (params.mismatch) {
+    recordQuotaOutcome({
+      operation: quotaOp,
+      outcome: params.mismatch,
+      reason:
+        params.mismatch === 'committed' ? 'already_processed' : params.mismatch,
+      durationMs: params.durationMs,
+      affectedRowCount: 0,
+      correlation: params.correlation,
+    });
+    if (params.mismatch === 'already_released') return 'released';
+    if (params.mismatch === 'committed') return 'committed';
+  }
+  return 'unknown';
 }
 
 export async function recordTerminalFailure(
@@ -315,10 +397,11 @@ export async function recordTerminalFailure(
   data: MediaJobData,
   error: unknown,
   expiredBefore?: Date,
-  options?: { jobRunId?: string },
+  options?: { jobRunId?: string; recovery?: boolean },
 ): Promise<TerminalFailureRecordResult> {
   const token = data.quotaLeaseToken;
   const startedAt = performance.now();
+  const recovery = options?.recovery === true;
 
   const attempt = error instanceof ReceiptAttemptFailure ? error : undefined;
   const reason = attempt ? attempt.cause : error;
@@ -326,11 +409,17 @@ export async function recordTerminalFailure(
   const isTimeout =
     reason instanceof ExtractionTimeoutError ||
     (reason instanceof Error && reason.message.includes('deadline exceeded'));
-  const state: { written: boolean; documentId?: string } = { written: false };
+  const state: {
+    written: boolean;
+    documentId?: string;
+    release?: UploadHoldReleaseResult;
+    mismatch?: 'committed' | 'already_released' | 'stale_attempt' | 'unknown';
+  } = { written: false };
   const operation =
     data.kind === 'receipt' ? 'receipt.failure' : 'recipe.failure';
   const processOperation =
     data.kind === 'receipt' ? 'receipt.process' : 'recipe.process';
+  const quotaOp = recovery ? 'quota.sweep' : 'quota.release';
   try {
     const settlement = await observeDocumentCommit(
       operation,
@@ -343,18 +432,29 @@ export async function recordTerminalFailure(
       (step) =>
         deps.db.transaction(async (tx) => {
           const group = await lockGroupedUpload(tx, data);
+          if (!group?.upload.queuedAt) return;
+          state.documentId = group.documentId;
           if (
-            !group?.upload.queuedAt ||
             !(await matchesUploadHold(tx, group.upload, token, expiredBefore))
-          )
+          ) {
+            const inspected = await inspectUploadHoldState(
+              tx,
+              group.upload,
+              token,
+              expiredBefore,
+            );
+            state.mismatch =
+              inspected === 'reserved' ? 'stale_attempt' : inspected;
             return;
+          }
           if (
             attempt &&
             group.receipt?.processingStartedAt?.getTime() !==
               attempt.startedAt.getTime()
-          )
+          ) {
+            state.mismatch = 'stale_attempt';
             return;
-          state.documentId = group.documentId;
+          }
           step('failure.record');
           await writeTerminalFailure(
             tx,
@@ -365,7 +465,7 @@ export async function recordTerminalFailure(
           );
           state.written = true;
           step('quota.release');
-          await releaseUploadHold(tx, group.upload, token);
+          state.release = await releaseUploadHold(tx, group.upload, token);
           step('upload.clear_queue');
           await tx
             .update(mediaUploads)
@@ -374,18 +474,47 @@ export async function recordTerminalFailure(
           step('transaction.commit');
         }),
     );
+    const correlation = failureDocumentCorrelation(
+      data,
+      state.documentId,
+      options?.jobRunId,
+    );
     const failurePersisted =
       state.written && settlement.outcome === 'committed';
     const documentState: 'failed' | 'unknown' = failurePersisted
       ? 'failed'
       : 'unknown';
+    const quotaOutcome = finalizeQuotaReleaseOutcome({
+      settlement,
+      release: state.release,
+      mismatch: state.mismatch,
+      recovery,
+      durationMs: performance.now() - startedAt,
+      correlation,
+    });
     return {
       failurePersisted,
       documentState,
+      quotaOutcome,
       written: state.written,
       settlementOutcome: settlement.outcome,
     };
   } catch (updateError) {
+    const durationMs = Math.max(0, performance.now() - startedAt);
+    const correlation = failureDocumentCorrelation(
+      data,
+      state.documentId,
+      options?.jobRunId,
+    );
+    recordQuotaOutcome({
+      operation: quotaOp,
+      outcome: 'failed',
+      reason: 'compensation_failed',
+      durationMs,
+      affectedRowCount: 0,
+      error: updateError,
+      correlation,
+    });
     workerLogger.event(
       {
         event: 'document_processing_completed',
@@ -393,27 +522,18 @@ export async function recordTerminalFailure(
         level: 'error',
         operation: processOperation,
         kind: data.kind,
-        durationMs: Math.max(0, performance.now() - startedAt),
+        durationMs,
         outcome: 'failure',
         stage: operation,
         reason: 'failure_persistence_failed',
         documentState: 'unknown',
         failurePersisted: false,
+        quotaOutcome: 'unknown',
         ...getSafeErrorDiagnostics(updateError, {
           operation: 'processing.record_failure',
         }),
       },
-      {
-        shopId: data.shopId,
-        uploadId: data.uploadId,
-        userId: data.uploadedBy ?? undefined,
-        jobRunId: options?.jobRunId,
-        ...(state.documentId
-          ? data.kind === 'receipt'
-            ? { receiptId: state.documentId }
-            : { recipeId: state.documentId }
-          : {}),
-      },
+      correlation,
     );
     workerLogger
       .child({
@@ -430,6 +550,7 @@ export async function recordTerminalFailure(
     return {
       failurePersisted: false,
       documentState: 'unknown',
+      quotaOutcome: 'unknown',
       written: false,
       settlementOutcome: 'unknown',
     };
@@ -656,17 +777,19 @@ export async function processGroup(
     jobRunId?: string;
   },
 ): Promise<{ executed: boolean; settlement: TransactionSettlement }> {
-  let executed = false;
+  const startedAt = performance.now();
+  const correlation = {
+    shopId: data.shopId,
+    uploadId: data.uploadId,
+    jobRunId: prepared.jobRunId,
+    ...(data.kind === 'receipt'
+      ? { receiptId: prepared.current.documentId }
+      : { recipeId: prepared.current.documentId }),
+  };
+  const runState = { executed: false };
   const settlement = await observeDocumentCommit(
     data.kind === 'receipt' ? 'receipt.commit' : 'recipe.commit',
-    {
-      shopId: data.shopId,
-      uploadId: data.uploadId,
-      jobRunId: prepared.jobRunId,
-      ...(data.kind === 'receipt'
-        ? { receiptId: prepared.current.documentId }
-        : { recipeId: prepared.current.documentId }),
-    },
+    correlation,
     prepared.attempt,
     (step) =>
       deps.db.transaction(async (tx) => {
@@ -700,9 +823,20 @@ export async function processGroup(
           .update(mediaUploads)
           .set({ processedAt, sources: prepared.sources })
           .where(eq(mediaUploads.id, upload.id));
-        executed = true;
+        runState.executed = true;
         step('transaction.commit');
       }),
   );
-  return { executed, settlement };
+  if (runState.executed) {
+    recordQuotaOutcome({
+      operation: 'quota.settle',
+      outcome: settlement.outcome === 'committed' ? 'committed' : 'unknown',
+      reason:
+        settlement.outcome === 'committed' ? 'none' : 'commit_unconfirmed',
+      durationMs: performance.now() - startedAt,
+      affectedRowCount: settlement.outcome === 'committed' ? 1 : 0,
+      correlation,
+    });
+  }
+  return { executed: runState.executed, settlement };
 }

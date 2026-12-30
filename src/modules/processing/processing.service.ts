@@ -512,6 +512,7 @@ export class DocumentProcessingService {
             ? 'transaction_failed'
             : 'unexpected_error',
         documentState: failedAtCommit ? 'unknown' : 'processing',
+        quotaOutcome: failedAtCommit ? 'unknown' : 'reserved',
         error: cause,
       });
       throw error;
