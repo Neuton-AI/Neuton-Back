@@ -72,6 +72,10 @@ function liveAt(now: Date) {
   );
 }
 
+export type SessionResolution =
+  | { status: 'active'; session: SessionRecord & { email: string | null } }
+  | { status: 'expired' | 'changed' | 'invalid' };
+
 export class SessionService {
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private readonly db: Database;
@@ -154,23 +158,52 @@ export class SessionService {
     return { secret, session };
   }
 
-  async resolve(secret: string | undefined) {
-    if (!secret || !validSecret(secret)) return null;
+  async resolveDetailed(
+    secret: string | undefined,
+  ): Promise<SessionResolution> {
+    if (!secret || !validSecret(secret)) return { status: 'invalid' };
     const now = this.now();
     return this.withStore(async () => {
-      const [session] = await this.db
-        .select({ ...sessionFields, email: users.email })
+      const [row] = await this.db
+        .select({
+          ...sessionFields,
+          email: users.email,
+          revokedAt: userSessions.revokedAt,
+          userSecurityVersion: users.securityVersion,
+        })
         .from(userSessions)
         .innerJoin(users, eq(users.id, userSessions.userId))
-        .where(
-          and(
-            eq(userSessions.secretDigest, digest(secret)),
-            eq(userSessions.securityVersion, users.securityVersion),
-            liveAt(now),
-          ),
-        );
-      return session ?? null;
+        .where(eq(userSessions.secretDigest, digest(secret)));
+      if (!row) return { status: 'invalid' };
+      if (
+        row.revokedAt !== null ||
+        row.securityVersion !== row.userSecurityVersion
+      ) {
+        return { status: 'changed' };
+      }
+      if (row.idleExpiresAt <= now || row.absoluteExpiresAt <= now) {
+        return { status: 'expired' };
+      }
+      return {
+        status: 'active',
+        session: {
+          id: row.id,
+          userId: row.userId,
+          securityVersion: row.securityVersion,
+          signInMethod: row.signInMethod,
+          createdAt: row.createdAt,
+          lastActivityAt: row.lastActivityAt,
+          idleExpiresAt: row.idleExpiresAt,
+          absoluteExpiresAt: row.absoluteExpiresAt,
+          email: row.email,
+        },
+      };
     });
+  }
+
+  async resolve(secret: string | undefined) {
+    const result = await this.resolveDetailed(secret);
+    return result.status === 'active' ? result.session : null;
   }
 
   async contextExists(secret: string | undefined): Promise<boolean> {

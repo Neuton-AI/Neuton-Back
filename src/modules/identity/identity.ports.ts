@@ -2,12 +2,19 @@ import type { ShopRole } from '../../db/schema/enums.js';
 import type { ShopContext } from './contracts.js';
 import type { SessionRecord } from './session.service.js';
 
+export type VerifiedSession = {
+  id: string;
+  email: string | null;
+  session?: SessionRecord;
+};
+
+export type SessionVerificationResult =
+  | { status: 'active'; user: VerifiedSession }
+  | { status: 'expired' | 'changed' | 'invalid' };
+
 export abstract class SessionVerifier {
-  abstract verify(secret: string): Promise<{
-    id: string;
-    email: string | null;
-    session?: SessionRecord;
-  } | null>;
+  abstract verify(secret: string): Promise<VerifiedSession | null>;
+  verifyDetailed?(secret: string): Promise<SessionVerificationResult>;
 }
 
 export abstract class IdentityRepository {

@@ -20,6 +20,7 @@ import {
   getMatchedRoute,
   type HttpCompletionEvent,
   type HttpRequest,
+  initRequestCompletion,
   reasonForStatus,
   sendDiagnosticError,
 } from './request-context.js';
@@ -135,7 +136,7 @@ export async function configureHttpApplication(
         ? activeSpan.traceId
         : requestId;
     req.log = logger.child({ requestId, entryPoint: 'http' });
-    req.completion = {};
+    initRequestCompletion(req);
     if (
       /^\/api\/v1\/(auth(?:\/|$)|session\/?$|profile\/password\/?$)/i.test(
         req.path,
@@ -187,6 +188,8 @@ export async function configureHttpApplication(
         requestId,
         diagnosticId: requestId,
         ...(syncRunId && { syncRunId }),
+        ...(req.completion.userId && { userId: req.completion.userId }),
+        ...(req.completion.shopId && { shopId: req.completion.shopId }),
       };
       context.with(requestContext, () => {
         recordHttpMetrics(
