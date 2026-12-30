@@ -506,7 +506,7 @@ test('extraction telemetry normalizes Google and OpenAI responses, tokens, fault
   }
 });
 
-test('circuit breaker emits distinct transitions only when state changes', async () => {
+test('circuit breaker emits distinct transitions only when state changes', async (t) => {
   const { CircuitBreaker } = await import('../src/lib/circuitBreaker.js');
   const transitions: Record<string, unknown>[] = [];
   const logger = new LoggerImpl(
@@ -519,6 +519,8 @@ test('circuit breaker emits distinct transitions only when state changes', async
     'debug',
     'worker',
   );
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
   const breaker = new CircuitBreaker(2, 10, {
     dependency: 'document_extraction',
     provider: 'google',
@@ -535,7 +537,7 @@ test('circuit breaker emits distinct transitions only when state changes', async
   breaker.forceOpen();
   assert.equal(transitions.length, 1);
 
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  now += 25;
   assert.equal(breaker.getState(), 'half-open');
   assert.equal(breaker.getState(), 'half-open');
   assert.equal(transitions.length, 2);
@@ -544,7 +546,7 @@ test('circuit breaker emits distinct transitions only when state changes', async
   assert.equal(breaker.getState(), 'open');
   assert.equal(transitions.length, 3);
 
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  now += 25;
   assert.equal(breaker.getState(), 'half-open');
   breaker.recordSuccess();
   breaker.recordSuccess();
