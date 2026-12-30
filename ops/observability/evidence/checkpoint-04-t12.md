@@ -8,5 +8,6 @@ Backend candidate `e56cbf3` includes the T12 transport retirement in `9733cd5`. 
 - The metrics test compared exported counters and histograms with traces forced on and off. Measurements agreed in both cases. The test ran in 2.1 seconds.
 - Both compiled entry points emitted one startup record and one shutdown record under a slow loopback collector. The combined test ran in 9.7 seconds and enforced the process exit deadline internally.
 - The disposable PostgreSQL run passed all seven tests across upload quota, upload recovery, worker settlement, and authentication.
+- An additional run with a disposable Docker Redis 7 container bound to loopback and the local disposable PostgreSQL runner passed all four tests in the BullMQ retry, upload recovery, and worker settlement suites. It confirmed automatic retry retains the quota reservation, terminal failure releases it, and redelivery settles once. The test runner reported 104.3 seconds and zero skips. Both disposable services were stopped.
 
 Confirm hosted Render stdout forwarding is disabled for the API and worker before enabling OTLP logs into the same Loki destination. See [hosting.md](../hosting.md).
