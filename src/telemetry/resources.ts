@@ -10,19 +10,6 @@ import {
   ATTR_SERVICE_VERSION,
 } from '@opentelemetry/semantic-conventions';
 
-export const APPROVED_TELEMETRY_SERVICES = [
-  'neuton-api',
-  'neuton-worker',
-] as const;
-
-export const APPROVED_TELEMETRY_ENVIRONMENTS = [
-  'development',
-  'test',
-  'preview',
-  'staging',
-  'production',
-] as const;
-
 export const APPROVED_RESOURCE_ATTRIBUTE_KEYS = [
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
@@ -30,9 +17,9 @@ export const APPROVED_RESOURCE_ATTRIBUTE_KEYS = [
   ATTR_SERVICE_INSTANCE_ID,
 ] as const;
 
-export type TelemetryServiceName = (typeof APPROVED_TELEMETRY_SERVICES)[number];
-export type TelemetryEnvironment =
-  (typeof APPROVED_TELEMETRY_ENVIRONMENTS)[number];
+export type TelemetryServiceName = 'neuton-api' | 'neuton-worker';
+type TelemetryEnvironment =
+  'development' | 'test' | 'preview' | 'staging' | 'production';
 
 export interface TelemetryResourceOptions {
   readonly serviceName?: TelemetryServiceName;
@@ -96,7 +83,7 @@ function parseSafePattern(
   return trimmed;
 }
 
-export function resolveTelemetryServiceName(
+function resolveTelemetryServiceName(
   options?: Pick<TelemetryResourceOptions, 'serviceName' | 'env' | 'argv'>,
 ): TelemetryServiceName {
   if (options?.serviceName) return options.serviceName;
@@ -111,7 +98,7 @@ export function resolveTelemetryServiceName(
   return 'neuton-api';
 }
 
-export function resolveTelemetryEnvironment(
+function resolveTelemetryEnvironment(
   options?: Pick<TelemetryResourceOptions, 'environment' | 'env'>,
 ): TelemetryEnvironment {
   if (options?.environment) return options.environment;
@@ -124,7 +111,7 @@ export function resolveTelemetryEnvironment(
   );
 }
 
-export function resolveTelemetryVersion(
+function resolveTelemetryVersion(
   environment: TelemetryEnvironment,
   options?: Pick<TelemetryResourceOptions, 'version' | 'env'>,
 ): string {

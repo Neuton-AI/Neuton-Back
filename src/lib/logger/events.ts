@@ -58,7 +58,7 @@ export const trustedContextSchema = z.strictObject({
   runId: identifier.optional(),
 });
 
-export const eventIdentitySchema = z.strictObject({
+const eventIdentitySchema = z.strictObject({
   service: z.enum(['neuton-api', 'neuton-worker', 'neuton-front']),
   environment: z.enum([
     'development',
@@ -96,7 +96,6 @@ export const trustedEventContextSchema = eventIdentitySchema
   .refine(hasTraceContext);
 
 export type TrustedContext = z.infer<typeof trustedContextSchema>;
-export type EventIdentity = z.infer<typeof eventIdentitySchema>;
 export type TrustedEventContext = z.infer<typeof trustedEventContextSchema>;
 
 const safeSymbol = z
@@ -708,7 +707,6 @@ export const eventSchema = z
   .refine(hasTraceContext);
 
 export type TelemetryEvent = z.infer<typeof eventSchema>;
-export type EventName = TelemetryEvent['event'];
 type WithoutTrustedFields<Event> = Event extends TelemetryEvent
   ? Omit<Event, keyof TrustedEventContext | 'schemaVersion'>
   : never;

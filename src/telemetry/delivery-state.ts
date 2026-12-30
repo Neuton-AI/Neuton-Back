@@ -2,9 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type DiagLogger, DiagLogLevel, diag } from '@opentelemetry/api';
 import { setGlobalErrorHandler } from '@opentelemetry/core';
 
-export const TELEMETRY_SIGNALS = ['logs', 'traces', 'metrics'] as const;
-
-export type TelemetrySignal = (typeof TELEMETRY_SIGNALS)[number];
+export type TelemetrySignal = 'logs' | 'traces' | 'metrics';
 export type SignalDeliveryStatus = 'disabled' | 'healthy' | 'outage';
 export type DeliveryFailureReason =
   'timeout' | 'rejected' | 'network' | 'invalid_config' | 'error';

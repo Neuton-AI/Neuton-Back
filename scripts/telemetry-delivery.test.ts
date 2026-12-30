@@ -50,7 +50,9 @@ test('the app environment loads with a missing endpoint or credential', () => {
       'tsx',
       '--input-type=module',
       '-e',
-      `const { telemetryExportConfig } = await import('./src/env.ts');
+      `await import('./src/env.ts');
+      const { resolveTelemetryExportConfig } = await import('./src/telemetry/exporters.ts');
+      const telemetryExportConfig = resolveTelemetryExportConfig(process.env);
       console.log(telemetryExportConfig.configWarnings.join(','));`,
     ],
     { env: childEnv, encoding: 'utf8', timeout: 10_000, windowsHide: true },

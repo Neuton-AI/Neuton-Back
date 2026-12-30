@@ -1,7 +1,6 @@
 import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
 import { urlSchema } from './lib/urlSchema.js';
-import { resolveTelemetryExportConfig } from './telemetry/exporters.js';
 
 if (process.env.NEUTON_SKIP_ENV_FILES !== '1') {
   loadDotenv();
@@ -293,7 +292,6 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
-export const telemetryExportConfig = resolveTelemetryExportConfig(process.env);
 export const sessionOrigin = env.APP_ORIGIN;
 
 export type Env = typeof env;

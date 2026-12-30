@@ -39,7 +39,7 @@ import {
   type TelemetrySignal,
 } from './delivery-state.js';
 
-export const DEFAULT_TELEMETRY_LIMITS = {
+const DEFAULT_TELEMETRY_LIMITS = {
   exportTimeoutMs: 3_000,
   shutdownTimeoutMs: 3_000,
   logsMaxQueueSize: 512,
@@ -71,7 +71,7 @@ const EMPTY_OTLP_PROBE_BODIES: Record<TelemetrySignal, string> = {
   metrics: '{"resourceMetrics":[]}',
 };
 
-export interface ResolvedBatchSignalConfig {
+interface ResolvedBatchSignalConfig {
   readonly enabled: boolean;
   readonly endpoint?: string;
   readonly isLocalLoopback: boolean;
@@ -86,7 +86,7 @@ export interface ResolvedBatchSignalConfig {
   readonly probeTimeoutMs: number;
 }
 
-export interface ResolvedMetricsSignalConfig {
+interface ResolvedMetricsSignalConfig {
   readonly enabled: boolean;
   readonly endpoint?: string;
   readonly isLocalLoopback: boolean;
@@ -590,7 +590,7 @@ function classifyExportError(error: unknown): DeliveryFailureReason {
   return 'rejected';
 }
 
-export function createOtlpQuietProbe(
+function createOtlpQuietProbe(
   signal: TelemetrySignal,
   url: string,
   headers: Readonly<Record<string, string>>,
@@ -625,7 +625,7 @@ interface BatchExporterAdapter<T> {
   forceFlush?(): Promise<void>;
 }
 
-export interface BoundedBatchOptions {
+interface BoundedBatchOptions {
   readonly maxQueueSize: number;
   readonly maxExportBatchSize: number;
   readonly scheduledDelayMs: number;
@@ -846,7 +846,7 @@ class BoundedBatchQueue<T> {
   }
 }
 
-export class BoundedBatchSpanProcessor implements SpanProcessor {
+class BoundedBatchSpanProcessor implements SpanProcessor {
   readonly #batchQueue: BoundedBatchQueue<ReadableSpan>;
 
   constructor(
@@ -878,7 +878,7 @@ export class BoundedBatchSpanProcessor implements SpanProcessor {
   }
 }
 
-export class BoundedBatchLogProcessor implements LogRecordProcessor {
+class BoundedBatchLogProcessor implements LogRecordProcessor {
   readonly #batchQueue: BoundedBatchQueue<ReadableLogRecord>;
 
   constructor(
@@ -923,7 +923,7 @@ function filterMetricPoints<T extends MetricData>(
   return { ...metric, dataPoints: metric.dataPoints.filter(keep) };
 }
 
-export class BoundedPushMetricExporter implements PushMetricExporter {
+class BoundedPushMetricExporter implements PushMetricExporter {
   readonly #delegate: PushMetricExporter;
   readonly #controller: SignalDeliveryController;
   readonly #exportTimeoutMs: number;
@@ -1058,7 +1058,7 @@ export class BoundedPushMetricExporter implements PushMetricExporter {
   }
 }
 
-export function createBoundedMetricReader(
+function createBoundedMetricReader(
   exporter: PushMetricExporter,
   controller: SignalDeliveryController,
   config: ResolvedMetricsSignalConfig,
