@@ -25,6 +25,18 @@ The names-only GitHub Actions secret query returned `[]` for each repository. Th
 
 Render CLI and an existing Render API credential were unavailable in this worktree. T45 needs an authorized isolated Render target with a confirmed service map and authenticated read access, an isolated Pages project with authenticated status access, and an isolated Loki marker destination. Compare one actual successful rollout and rollback per host against full SHAs, host IDs and completion times, and verify the expected per-service markers, including a repeated delivery and a same-SHA redeploy. An unavailable or ambiguous host record should leave the marker pending.
 
+## Trusted release runner setup (T45)
+
+`.github/workflows/observability-release.yml` runs `ops/observability/releases/run.ts` under `permissions: contents: read` with a serialized concurrency group (`observability-release-markers`, `cancel-in-progress: false`).
+
+- **Triggers:** `workflow_dispatch` (explicit Render or Cloudflare Pages deploy/rollback verification) and a 15-minute `schedule` (bounded host reconciliation that covers host-initiated auto-deploys, dashboard deploys and rollbacks without a paid Render webhook).
+- **Cross-run deduplication:** `.cache/observability-release-dedupe.json` is persisted via `actions/cache` and bounded by entry count (`500`) and TTL (`30d`) in `ops/observability/releases/dedupe.ts`. Keys use `platform/environment/service/deploymentId`, so repeated triggers for the same deployment emit nothing while same-SHA redeploys with a new deployment ID emit a fresh marker.
+- **Secret and variable scopes:**
+  - Repository variables (`vars`): `RENDER_RELEASE_TARGETS_JSON`, `PAGES_RELEASE_TARGETS_JSON`, `GRAFANA_OTLP_LOGS_ENDPOINT`.
+  - Host read-only secrets (`secrets`): `RENDER_API_KEY` (Render read-only workspace key), `CLOUDFLARE_PAGES_API_TOKEN` (Cloudflare `Pages Read` token).
+  - Telemetry write secret (`secrets`): `GRAFANA_OTLP_AUTH_HEADER` (scoped to `logs:write` only, kept separate from host read keys).
+- **Best-effort behavior:** Marker delivery uses a bounded timeout (`3s`), rejects redirects (`redirect: 'error'`), never replays dropped records and runs with `continue-on-error: true` so a logging outage never fails or rolls back a deployment.
+
 ## Grafana Cloud collection
 
 The Back runtime uses one remote application log route over OTLP. Keep Render stdout available locally and verify Render's external log forwarding is disabled for these services before enabling OTLP logs for the same Grafana destination. The trusted path uses an isolated Grafana Cloud OTLP gateway with a stack instance identity and a Cloud Access Policy token scoped to the required writes (`logs:write`, `traces:write`, `metrics:write` where enabled). Give query verification separate read access. Faro browser intake and Pages Function telemetry have distinct trust boundaries and are covered in the Pages notes. [Grafana Cloud OTLP endpoint](https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/) · [Cloud Access Policies](https://grafana.com/docs/grafana-cloud/security-and-account-management/authentication-and-permissions/access-policies/)
