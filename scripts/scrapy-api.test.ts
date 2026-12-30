@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type {
+  TelemetryEventInput,
+  TrustedContext,
+} from '../src/lib/logger/events.js';
+import { LoggerImpl } from '../src/lib/logger/index.js';
+import { enrichReciptItems } from '../src/lib/supermarket/product-search.js';
 import {
   createScrapySearch,
   ScrapyApiError,
 } from '../src/lib/supermarket/scrapy-api.js';
+import { resetDependencyMetricsForTest } from '../src/telemetry/dependency.js';
 import { asyncTestResult } from './support/asyncTestResult.js';
 import { requireTestValue } from './support/requireTestValue.js';
 
@@ -235,4 +242,184 @@ test('transport failures and invalid JSON are errors, and oversized queries neve
       statusCode: 400,
     });
   }
+});
+
+test('concurrent empty match and timeout attach distinct outcomes and hide private content', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const recordedEvents: Record<string, unknown>[] = [];
+  const metricRecords: Record<string, unknown>[] = [];
+  const customLogger = new LoggerImpl(
+    {
+      write: (
+        _level: unknown,
+        _message: unknown,
+        meta: Record<string, unknown>,
+      ) => {
+        recordedEvents.push(meta);
+      },
+    },
+    {},
+    'debug',
+    'api',
+  );
+  resetDependencyMetricsForTest({
+    record(input) {
+      metricRecords.push({ ...input });
+    },
+  });
+  t.after(() => {
+    resetDependencyMetricsForTest(undefined);
+  });
+
+  const forwardEvent = customLogger.event.bind(customLogger);
+  t.mock.method(
+    LoggerImpl.prototype,
+    'event',
+    (payload: TelemetryEventInput, trusted?: TrustedContext) => {
+      forwardEvent(payload, trusted);
+    },
+  );
+
+  const secretDescription = 'PRIVATE_DESCRIPTION_CANARY_4441';
+
+  let calls = 0;
+  const search = createScrapySearch({
+    ...config,
+    timeoutMs: 50,
+    fetch: async (_url, init) => {
+      calls++;
+      if (calls === 1) return Response.json([]);
+      return new Promise<Response>((_resolve, reject) => {
+        requireTestValue(init.signal).addEventListener(
+          'abort',
+          () => {
+            const signal = requireTestValue(init.signal);
+            reject(
+              signal.reason instanceof Error
+                ? signal.reason
+                : new Error(
+                    typeof signal.reason === 'string'
+                      ? signal.reason
+                      : 'aborted',
+                  ),
+            );
+          },
+          { once: true },
+        );
+      });
+    },
+  });
+
+  const emptyPromise = search(secretDescription);
+  const timeoutPromise = search('milk');
+  t.mock.timers.tick(50);
+  const [emptyResult, timeoutResult] = await Promise.allSettled([
+    emptyPromise,
+    timeoutPromise,
+  ]);
+
+  assert.equal(emptyResult.status, 'fulfilled');
+  assert.deepEqual(emptyResult.value, []);
+  assert.equal(timeoutResult.status, 'rejected');
+  assert.equal(calls, 2);
+
+  const depEvents = recordedEvents.filter(
+    (entry) => entry.event === 'dependency_call_completed',
+  );
+  assert.equal(depEvents.length, 2);
+
+  const emptyEvent = depEvents.find(
+    (entry) => entry.outcome === 'success' && entry.reason === 'none',
+  );
+  const timeoutEvent = depEvents.find(
+    (entry) => entry.outcome === 'failure' && entry.reason === 'timeout',
+  );
+  assert.ok(emptyEvent, 'missing empty match event');
+  assert.ok(timeoutEvent, 'missing timeout event');
+  assert.equal(emptyEvent.attempt, 1);
+  assert.equal(timeoutEvent.attempt, 1);
+  assert.equal(emptyEvent.dependency, 'product_enrichment');
+  assert.equal(emptyEvent.provider, 'scrapy');
+  assert.equal(emptyEvent.operation, 'catalog.lookup');
+  assert.equal(timeoutEvent.dependency, 'product_enrichment');
+  assert.equal(timeoutEvent.provider, 'scrapy');
+  assert.equal(timeoutEvent.operation, 'catalog.lookup');
+
+  assert.ok(metricRecords.length >= 2);
+
+  const serialized = JSON.stringify(recordedEvents);
+  assert.ok(!serialized.includes(secretDescription));
+  assert.ok(!serialized.includes('/v1/search'));
+});
+
+test('degraded enrichment records a degraded outcome per item', async (t) => {
+  const recordedEvents: Record<string, unknown>[] = [];
+  const customLogger = new LoggerImpl(
+    {
+      write: (
+        _level: unknown,
+        _message: unknown,
+        meta: Record<string, unknown>,
+      ) => {
+        recordedEvents.push(meta);
+      },
+    },
+    {},
+    'debug',
+    'api',
+  );
+  const forwardEvent = customLogger.event.bind(customLogger);
+  t.mock.method(
+    LoggerImpl.prototype,
+    'event',
+    (payload: TelemetryEventInput, trusted?: TrustedContext) => {
+      forwardEvent(payload, trusted);
+    },
+  );
+
+  const emptySearch = () => Promise.resolve([]);
+  const extraction = {
+    merchantName: null,
+    receiptDate: null,
+    totalAmount: null,
+    taxAmount: null,
+    currency: null,
+    items: [
+      {
+        rawName: 'Secret item description',
+        rawMaterialName: 'material',
+        rawSku: null,
+        quantity: null,
+        rawSrcUnit: null,
+        srcUnit: null,
+        srcUnitAmount: null,
+        baseUnit: null,
+        baseUnitAmount: null,
+        unitPrice: null,
+        totalPrice: null,
+        confidence: null,
+        isSkuEnriched: false,
+      },
+    ],
+  };
+
+  const result = await enrichReciptItems(extraction, emptySearch);
+  const [first] = result;
+  assert.ok(first);
+  assert.equal(first.itemEnrichment.length, 0);
+  assert.equal(first.item.isSkuEnriched, false);
+
+  const depEvents = recordedEvents.filter(
+    (entry) => entry.event === 'dependency_call_completed',
+  );
+  assert.ok(
+    depEvents.some(
+      (entry) => entry.outcome === 'degraded' && entry.reason === 'none',
+    ),
+    'missing degraded event',
+  );
+
+  const serialized = JSON.stringify(recordedEvents);
+  assert.ok(!serialized.includes('Secret item description'));
 });
