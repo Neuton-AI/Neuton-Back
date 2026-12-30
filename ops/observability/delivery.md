@@ -19,7 +19,7 @@ Add an owned service by giving it a unique identity and registering it once:
    - API: `node --import ./dist/telemetry/bootstrap.js dist/index.js` (`npm start`)
    - Worker: `node --import ./dist/telemetry/bootstrap.js dist/worker.js` (`npm run start:worker`)
    - Dev: `tsx watch --import ./src/telemetry/bootstrap.ts src/index.ts` / `src/worker.ts`
-3. Provide environment values (see Environment and resource mapping below). The SDK is a no-op until OTLP log export is explicitly configured for the target.
+3. Provide environment values (see Environment and resource mapping below). Enable and configure each remote signal independently. Local logging is available with remote export disabled.
 4. Confirm bootstrap initializes exactly once and both compiled commands emit one `process_started` and one shutdown record per boot.
 
 ## Environment and resource mapping
@@ -29,9 +29,9 @@ Resource attributes use stable OpenTelemetry keys: `service.name`, `service.vers
 | Attribute | Source | Notes |
 |---|---|---|
 | `service.name` | `NEUTON_SERVICE_NAME`, else derived from entry point (`neuton-api` / `neuton-worker`) | Must be an approved service name |
-| `service.version` | `RENDER_GIT_COMMIT`, then `GIT_SHA`, then `APP_VERSION` | Production without a commit SHA reports `unknown`; never hand-edited per release |
+| `service.version` | `RENDER_GIT_COMMIT`, then `GIT_SHA`, then `APP_VERSION` | Production with no valid version value reports `unknown`. Use the hosting-provided revision for production releases. |
 | `deployment.environment.name` | `NEUTON_DEPLOYMENT_ENVIRONMENT`, then `LOG_ENV`, then `NODE_ENV` | One of `development`, `test`, `preview`, `staging`, `production` |
-| `service.instance.id` | `${RENDER_INSTANCE_ID}.${processId}` | Instance from `RENDER_INSTANCE_ID`, process identity from a UUID generated once per boot |
+| `service.instance.id` | `${RENDER_INSTANCE_ID}.${processId}` | Instance from `RENDER_INSTANCE_ID`, process identity from a UUID generated once per boot. When the instance is unavailable, use that process UUID alone. |
 
 Approved environments: `development`, `test`, `preview`, `staging`, `production`.
 
@@ -40,7 +40,7 @@ OTLP export is driven by `TELEMETRY_*` environment variables (resolved in `src/t
 | Signal | Enable flag | Endpoint | Default state |
 |---|---|---|---|
 | logs | `TELEMETRY_LOGS_ENABLED` | `TELEMETRY_OTLP_LOGS_ENDPOINT` or `TELEMETRY_OTLP_ENDPOINT` + `/v1/logs` | opt-in |
-| traces | `TELEMETRY_TRACES_ENABLED` | `TELEMETRY_OTLP_TRACES_ENDPOINT` or base + `/v1/traces` | opt-in; local loopback fallback |
+| traces | `TELEMETRY_TRACES_ENABLED` | `TELEMETRY_OTLP_TRACES_ENDPOINT` or base + `/v1/traces` | opt-in; `NEUTON_TELEMETRY_LOCAL_TRACE_ENDPOINT` enables the explicit loopback fallback |
 | metrics | `TELEMETRY_METRICS_ENABLED` | `TELEMETRY_OTLP_METRICS_ENDPOINT` or base + `/v1/metrics` | opt-in |
 
 Auth uses `TELEMETRY_OTLP_USER` / `TELEMETRY_OTLP_TOKEN` (Basic or Bearer). Endpoints must not embed credentials. In production endpoints must be HTTPS; non-production allows `http://localhost` loopback. A missing or invalid endpoint disables only that signal and is recorded as a config warning — it never blocks a request, worker, or bounded shutdown.
