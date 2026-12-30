@@ -1,5 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { type Env, env } from '../../env.js';
+import { trace } from '@opentelemetry/api';
+import { env } from '../../env.js';
+import { getTelemetryState } from '../../telemetry/active.js';
+import { resolveTelemetryIdentity } from '../../telemetry/resources.js';
 import type {
   TelemetryEventInput,
   TrustedContext,
@@ -11,11 +13,8 @@ import {
   redactLegacy,
   withinLogByteLimit,
 } from './redaction.js';
-import {
-  createTransports,
-  type Transport,
-  type TransportKind,
-} from './transports/index.js';
+import type { Transport } from './transports/index.js';
+import { createApplicationTransport } from './transports/otlp.js';
 import type {
   LogContext,
   Logger,
@@ -40,25 +39,32 @@ const LEVEL_ORDER: Record<LogLevel, number> = {
   fatal: 50,
 };
 
-const environment = env.LOG_ENV ?? env.NODE_ENV;
-const configuredVersion = env.APP_VERSION ?? env.GIT_SHA;
-const version =
-  configuredVersion &&
-  /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/.test(configuredVersion)
-    ? configuredVersion
-    : env.NODE_ENV === 'production'
-      ? 'unknown'
-      : 'dev';
-const processId = randomUUID();
+const fallbackIdentity = resolveTelemetryIdentity();
 
 function baseContext(service: LoggerService): TrustedEventContext {
-  const api = service === 'api';
+  const activeIdentity = getTelemetryState()?.identity;
+  const identity = activeIdentity ?? fallbackIdentity;
+  const serviceName =
+    activeIdentity?.serviceName ??
+    (service === 'gemini'
+      ? identity.serviceName
+      : service === 'worker'
+        ? 'neuton-worker'
+        : 'neuton-api');
+  const span = trace.getActiveSpan()?.spanContext();
   return {
-    service: api ? 'neuton-api' : 'neuton-worker',
-    entryPoint: api ? 'http' : 'worker',
-    environment,
-    version,
-    processId,
+    service: serviceName,
+    entryPoint: serviceName === 'neuton-api' ? 'http' : 'worker',
+    environment: identity.environment,
+    version: identity.version,
+    processId: identity.processId,
+    ...(identity.instanceId && { instanceId: identity.instanceId }),
+    ...(span &&
+      trace.isSpanContextValid(span) && {
+        trace_id: span.traceId,
+        span_id: span.spanId,
+        trace_flags: (span.traceFlags & 1) === 1 ? '01' : '00',
+      }),
   };
 }
 
@@ -116,7 +122,7 @@ export class LoggerImpl implements Logger {
       if (!record) return;
       this.#deliver(result.event.level, record);
     } catch {
-      reportDeliveryFailure();
+      return;
     }
   }
 
@@ -129,7 +135,7 @@ export class LoggerImpl implements Logger {
         ...redactLegacy(first, second),
       });
     } catch {
-      reportDeliveryFailure();
+      return;
     }
   }
 
@@ -178,14 +184,6 @@ export class LoggerImpl implements Logger {
   }
 }
 
-function reportDeliveryFailure(): void {
-  try {
-    console.error('[logger] Log delivery failed');
-  } catch {
-    return;
-  }
-}
-
 class LazyTransport implements Transport {
   #target?: Transport;
   private readonly create: () => Transport;
@@ -206,14 +204,6 @@ class LazyTransport implements Transport {
   async flush(): Promise<void> {
     await this.#target?.flush?.();
   }
-}
-
-export function resolveTransportKinds(
-  config: Pick<Env, 'NODE_ENV' | 'SEND_LOCAL_LOGS'>,
-): TransportKind[] {
-  const shipsToLoki =
-    config.NODE_ENV === 'production' || config.SEND_LOCAL_LOGS;
-  return shipsToLoki ? ['pretty', 'loki'] : ['pretty'];
 }
 
 class LoggerFactoryImpl implements LoggerFactory {
@@ -260,10 +250,7 @@ class LoggerFactoryImpl implements LoggerFactory {
     const existing = this.#transports.get(service);
     if (existing) return existing;
     const transport = new LazyTransport(() =>
-      createTransports(resolveTransportKinds(env), {
-        service,
-        environment,
-      }),
+      createApplicationTransport(env.NODE_ENV === 'production'),
     );
     this.#transports.set(service, transport);
     return transport;

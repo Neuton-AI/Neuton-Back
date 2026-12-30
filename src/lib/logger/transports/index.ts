@@ -1,12 +1,4 @@
-import type { LoggerService, LogLevel } from '../types.js';
-import { LokiTransport } from './loki.js';
-import { MultiTransport } from './multi.js';
-import { PrettyTransport } from './pretty.js';
-
-export interface TransportContext {
-  service: LoggerService;
-  environment: string;
-}
+import type { LogLevel } from '../types.js';
 
 export interface Transport {
   write(
@@ -15,29 +7,4 @@ export interface Transport {
     meta: Record<string, unknown>,
   ): void;
   flush?(): Promise<void>;
-}
-
-export type TransportKind = 'loki' | 'pretty';
-
-function createTransport(
-  kind: TransportKind,
-  context: TransportContext,
-): Transport {
-  switch (kind) {
-    case 'loki':
-      return new LokiTransport(context);
-    case 'pretty':
-      return new PrettyTransport();
-  }
-}
-
-export function createTransports(
-  kinds: readonly TransportKind[],
-  context: TransportContext,
-): Transport {
-  const transports = kinds.map((kind) => createTransport(kind, context));
-  const [first] = transports;
-  return transports.length === 1 && first
-    ? first
-    : new MultiTransport(transports);
 }

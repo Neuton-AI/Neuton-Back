@@ -231,22 +231,11 @@ function ensureEsmInstrumentationHook(): boolean {
   return true;
 }
 
-export function getTelemetryState(): TelemetryHandle | undefined {
-  return globalThis.__neutonTelemetryState?.handle;
-}
-
-export function getTelemetryDeliveryState():
-  | TelemetryDeliveryRegistry
-  | undefined {
-  return globalThis.__neutonTelemetryState?.handle.delivery;
-}
-
-export function isApplicationLoggingSilenced(): boolean {
-  return (
-    globalThis.__neutonTelemetryState?.handle.delivery.isApplicationLoggingSilenced() ??
-    false
-  );
-}
+export {
+  getTelemetryDeliveryState,
+  getTelemetryState,
+  isApplicationLoggingSilenced,
+} from './active.js';
 
 export async function shutdownTelemetry(): Promise<void> {
   const state = globalThis.__neutonTelemetryState;

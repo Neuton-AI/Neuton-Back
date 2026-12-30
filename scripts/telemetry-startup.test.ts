@@ -1,6 +1,7 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdtempSync,
@@ -12,6 +13,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { SpanStatusCode } from '@opentelemetry/api';
 import {
@@ -227,7 +229,6 @@ function buildIsolatedChildEnv(
     NEUTON_SKIP_ENV_FILES: '1',
     NODE_ENV: 'production',
     APP_ORIGIN: 'https://app.example.test',
-    GRAFANA_LOKI_TOKEN: 'synthetic-token',
     DATABASE_URL: 'postgresql://unused@127.0.0.1:1/unused',
     DIRECT_DATABASE_URL: 'postgresql://unused@127.0.0.1:1/unused',
     UPSTASH_REDIS_URL: 'redis://127.0.0.1:1',
@@ -861,5 +862,149 @@ test('dev tsx preload initializes API and worker once before application imports
     }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('compiled API and worker each send exactly one startup record to stdout and OTLP', {
+  timeout: 45_000,
+}, async () => {
+  ensureCompiledDist();
+  const capture = await startCaptureServer();
+  const listener = await startCaptureServer();
+  const apiPort = new URL(listener.url).port;
+  await listener.close();
+
+  const startupRecord = z.object({
+    event: z.string(),
+    service: z.string(),
+    environment: z.string(),
+    version: z.string(),
+    instanceId: z.string(),
+    processId: z.string(),
+  });
+  const records = z.object({
+    resourceLogs: z.array(
+      z.object({
+        resource: z.object({ attributes: z.array(otlpKeyValueSchema) }),
+        scopeLogs: z.array(
+          z.object({
+            logRecords: z.array(
+              z.object({ body: z.object({ stringValue: z.string() }) }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  });
+  try {
+    for (const { entry, service, event } of [
+      { entry: 'dist/index.js', service: 'neuton-api', event: 'api_started' },
+      {
+        entry: 'dist/worker.js',
+        service: 'neuton-worker',
+        event: 'worker_ready',
+      },
+    ]) {
+      capture.requests.length = 0;
+      let stdout = '';
+      let stderr = '';
+      const child = spawn(
+        process.execPath,
+        [
+          '--enable-source-maps',
+          '--import',
+          './dist/telemetry/bootstrap.js',
+          '--import',
+          'data:text/javascript,process.env.NODE_ENV%3D%22production%22',
+          entry,
+        ],
+        {
+          cwd: ROOT_DIR,
+          env: buildIsolatedChildEnv({
+            PORT: apiPort,
+            NODE_ENV: 'test',
+            NEUTON_DEPLOYMENT_ENVIRONMENT: 'production',
+            RENDER_GIT_COMMIT: FULL_RENDER_SHA,
+            RENDER_INSTANCE_ID: SHARED_INSTANCE_ID,
+            GRAFANA_LOG_URL: new URL('/legacy-loki', capture.url).href,
+            SEND_LOCAL_LOGS: 'true',
+            TELEMETRY_LOGS_ENABLED: 'true',
+            TELEMETRY_TRACES_ENABLED: 'false',
+            TELEMETRY_METRICS_ENABLED: 'false',
+            TELEMETRY_LOGS_SCHEDULED_DELAY_MS: '25',
+            TELEMETRY_OTLP_LOGS_ENDPOINT: new URL('/v1/logs', capture.url).href,
+          }),
+          windowsHide: true,
+        },
+      );
+      const closed = once(child, 'close');
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        stderr += chunk;
+      });
+      try {
+        const deadline = performance.now() + 15_000;
+        while (
+          !capture.requests.some(({ rawBody }) => rawBody.includes(event))
+        ) {
+          assert.equal(
+            child.exitCode,
+            null,
+            `${entry} stopped early: ${stderr}`,
+          );
+          assert.ok(
+            performance.now() < deadline,
+            `${entry} missed ${event}: ${stdout.slice(0, 1000)} ${stderr.slice(0, 1000)} (${capture.requests.length} requests)`,
+          );
+          await wait(20);
+        }
+      } finally {
+        child.kill();
+        await closed;
+      }
+
+      const consoleRecords = stdout
+        .split(/\r?\n/)
+        .flatMap((line) =>
+          line.startsWith('{') && line.endsWith('}')
+            ? [startupRecord.safeParse(JSON.parse(line))]
+            : [],
+        )
+        .flatMap((result) =>
+          result.success && result.data.event === event ? [result.data] : [],
+        );
+      const remoteRecords = capture.requests
+        .flatMap(({ url, rawBody }) => {
+          assert.equal(url, '/v1/logs');
+          return records
+            .parse(JSON.parse(rawBody))
+            .resourceLogs.flatMap(({ resource, scopeLogs }) => {
+              assert.equal(
+                resource.attributes.find(({ key }) => key === 'service.name')
+                  ?.value.stringValue,
+                service,
+              );
+              return scopeLogs.flatMap(({ logRecords }) =>
+                logRecords.map(({ body }) =>
+                  startupRecord.parse(JSON.parse(body.stringValue)),
+                ),
+              );
+            });
+        })
+        .filter((record) => record.event === event);
+      assert.equal(consoleRecords.length, 1);
+      assert.deepEqual(remoteRecords, consoleRecords);
+      const [record] = consoleRecords;
+      assert.ok(record);
+      assert.equal(record.service, service);
+      assert.equal(record.version, FULL_RENDER_SHA);
+      assert.equal(record.instanceId, SHARED_INSTANCE_ID);
+    }
+  } finally {
+    await capture.close();
   }
 });

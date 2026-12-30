@@ -1,15 +1,9 @@
-import { asyncTestResult } from './support/asyncTestResult.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TelemetryEventInput } from '../src/lib/logger/events.js';
-import {
-  createLoggerFactory,
-  LoggerImpl,
-  resolveTransportKinds,
-} from '../src/lib/logger/index.js';
+import { createLoggerFactory, LoggerImpl } from '../src/lib/logger/index.js';
 import type { Transport } from '../src/lib/logger/transports/index.js';
-import { MultiTransport } from '../src/lib/logger/transports/multi.js';
 import type { LogLevel } from '../src/lib/logger/types.js';
 
 interface Line {
@@ -200,7 +194,7 @@ test('typed events validate after context merge and redact diagnostic text again
   assert.doesNotMatch(JSON.stringify(line), /Private|10829a2f/i);
 });
 
-test('logging and fallback failures do not escape to the application', (t) => {
+test('logging failures do not escape or write to stderr', (t) => {
   const stderr = t.mock.method(console, 'error', () => {
     throw new Error(privateMarker);
   });
@@ -225,10 +219,7 @@ test('logging and fallback failures do not escape to the application', (t) => {
       reason: 'startup_failed',
     });
   });
-  assert.deepEqual(
-    stderr.mock.calls.map((call) => call.arguments),
-    [['[logger] Log delivery failed'], ['[logger] Log delivery failed']],
-  );
+  assert.equal(stderr.mock.callCount(), 0);
 });
 
 test('levels filter below the threshold; null silences; setLevel reopens', () => {
@@ -249,73 +240,6 @@ test('levels filter below the threshold; null silences; setLevel reopens', () =>
   log.level = 'debug';
   log.debug('kept after reopening');
   assert.equal(lines.length, 2);
-});
-
-test('resolveTransportKinds always keeps console and adds Loki by environment', () => {
-  const cases: Array<
-    [
-      {
-        NODE_ENV: 'development' | 'production' | 'test';
-        SEND_LOCAL_LOGS: boolean;
-      },
-      string[],
-    ]
-  > = [
-    [{ NODE_ENV: 'development', SEND_LOCAL_LOGS: false }, ['pretty']],
-    [{ NODE_ENV: 'development', SEND_LOCAL_LOGS: true }, ['pretty', 'loki']],
-    [{ NODE_ENV: 'test', SEND_LOCAL_LOGS: false }, ['pretty']],
-    [{ NODE_ENV: 'test', SEND_LOCAL_LOGS: true }, ['pretty', 'loki']],
-    [{ NODE_ENV: 'production', SEND_LOCAL_LOGS: false }, ['pretty', 'loki']],
-    [{ NODE_ENV: 'production', SEND_LOCAL_LOGS: true }, ['pretty', 'loki']],
-  ];
-  for (const [config, expected] of cases) {
-    assert.deepEqual(resolveTransportKinds(config), expected);
-  }
-});
-
-test('multi transport fans a line out to every sink and isolates failures', async () => {
-  const written: string[] = [];
-  const flushed: string[] = [];
-  const first: Transport = {
-    write(_level, message) {
-      written.push(`first:${message ?? ''}`);
-    },
-    flush() {
-      return asyncTestResult(() => {
-        flushed.push('first');
-      });
-    },
-  };
-  const broken: Transport = {
-    write() {
-      throw new Error('sink down');
-    },
-    flush() {
-      return asyncTestResult(() => {
-        flushed.push('broken');
-        throw new Error('flush down');
-      });
-    },
-  };
-  const last: Transport = {
-    write(_level, message) {
-      written.push(`last:${message ?? ''}`);
-    },
-    flush() {
-      return asyncTestResult(() => {
-        flushed.push('last');
-      });
-    },
-  };
-  const multi = new MultiTransport([first, broken, last]);
-
-  assert.throws(() => {
-    multi.write('info', 'hello', { a: 1 });
-  }, /sink down/);
-  assert.deepEqual(written, ['first:hello', 'last:hello']);
-
-  await multi.flush();
-  assert.deepEqual(flushed, ['first', 'broken', 'last']);
 });
 
 test('the factory caches roots per service and shuts down idempotently', async () => {

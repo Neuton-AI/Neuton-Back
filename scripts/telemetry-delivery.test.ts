@@ -160,6 +160,10 @@ test('rejecting, hanging, and recovering exporters leave requests and healthy si
       }
       assert.deepEqual(stdout, ['healthy-write']);
 
+      await eventually(
+        () => delivery.logs.snapshot().exportedItems === 1,
+        'healthy log export acknowledged',
+      );
       responses.set('/v1/logs', 'reject');
       for (let index = 0; index < 7; index += 1) {
         logger.emit({ body: `queued-log-${index}` });

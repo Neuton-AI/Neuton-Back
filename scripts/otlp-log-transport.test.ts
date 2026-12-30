@@ -4,25 +4,43 @@ import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { promisify, stripVTControlCharacters } from 'node:util';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 
 const runChild = promisify(execFile);
 const privateMarker = 'synthetic-private-t06';
-const pushPath = '/loki/api/v1/push';
+const pushPath = '/v1/logs';
 const approvedEvent = 'document_processing_completed';
 const requestId = '0410c8ac-0249-4dd1-9253-f079ad82f15c';
 
 const captureSchema = z.object({
-  streams: z.array(
+  resourceLogs: z.array(
     z.object({
-      stream: z.object({ service: z.string() }),
-      values: z.array(z.tuple([z.string(), z.string()])),
+      resource: z.object({
+        attributes: z.array(
+          z.object({
+            key: z.string(),
+            value: z.object({ stringValue: z.string() }),
+          }),
+        ),
+      }),
+      scopeLogs: z.array(
+        z.object({
+          logRecords: z.array(
+            z.object({
+              body: z.object({ stringValue: z.string() }),
+            }),
+          ),
+        }),
+      ),
     }),
   ),
 });
 
-async function captureDestinations(responseStatus: 204 | 400) {
+async function captureDestinations(
+  responseStatus: 204 | 400,
+  simulateOutage = false,
+) {
   const requests: { path?: string; auth?: string; body: string }[] = [];
   const server = createServer((request, response) => {
     request.setEncoding('utf8');
@@ -57,10 +75,23 @@ async function captureDestinations(responseStatus: 204 | 400) {
         './scripts/support/testEnv.ts',
         '--eval',
         `
-          process.env.GRAFANA_LOG_URL = ${JSON.stringify(`http://127.0.0.1:${address.port}${pushPath}`)};
-          process.env.GRAFANA_LOKI_USER = '123456';
-          process.env.GRAFANA_LOKI_TOKEN = 'test-write-token';
+          process.env.NODE_ENV = 'production';
+          process.env.APP_ORIGIN = 'https://app.example.test';
+          process.env.GRAFANA_LOG_URL = ${JSON.stringify(`http://127.0.0.1:${address.port}/loki/api/v1/push`)};
+          process.env.GRAFANA_LOKI_TOKEN = 'legacy-test-write-token';
           process.env.SEND_LOCAL_LOGS = 'true';
+          process.env.TELEMETRY_LOGS_ENABLED = 'true';
+          process.env.TELEMETRY_TRACES_ENABLED = 'false';
+          process.env.TELEMETRY_METRICS_ENABLED = 'false';
+          process.env.TELEMETRY_OTLP_LOGS_ENDPOINT = ${JSON.stringify(`http://127.0.0.1:${address.port}${pushPath}`)};
+          process.env.TELEMETRY_OTLP_USER = '123456';
+          process.env.TELEMETRY_OTLP_TOKEN = 'test-write-token';
+          process.env.NEUTON_TELEMETRY_DISABLE_AUTO_INIT = '1';
+          const { initTelemetry, shutdownTelemetry } = await import('./src/telemetry/bootstrap.ts');
+          const telemetry = initTelemetry({
+            environment: 'production',
+            env: { ...process.env, NODE_ENV: 'test', TELEMETRY_FAILURE_THRESHOLD: '1' },
+          });
           const { apiLogger, loggerFactory } = await import('./src/lib/logger/index.ts');
           const { getSafeErrorDiagnostics } = await import('./src/lib/logger/diagnostics.ts');
           const { badRequest } = await import('./src/lib/errors.ts');
@@ -86,6 +117,15 @@ async function captureDestinations(responseStatus: 204 | 400) {
             itemCount: 11,
             ...getSafeErrorDiagnostics(error, { operation }),
           };
+          if (${JSON.stringify(simulateOutage)}) {
+            telemetry.delivery.logs.recordFailure('rejected');
+            apiLogger.event({ ...event, itemCount: 97 });
+            const status = telemetry.delivery.logs.snapshot();
+            if (status.suppressedStdoutLogs !== 1 || status.droppedOutage !== 1)
+              throw new Error('Outage did not suppress both destinations');
+            if (!await telemetry.delivery.logs.probeNow())
+              throw new Error('Outage probe failed against a healthy receiver');
+          }
           apiLogger.event(event, { requestId: ${JSON.stringify(requestId)} });
           apiLogger.event({ ...event, itemCount: 99, rawPayload: marker + '-rejected' });
           let accesses = 0;
@@ -113,6 +153,7 @@ async function captureDestinations(responseStatus: 204 | 400) {
           }, 20_000);
           try {
             await loggerFactory.shutdown();
+            await shutdownTelemetry();
           } finally {
             clearTimeout(deadline);
           }
@@ -120,7 +161,7 @@ async function captureDestinations(responseStatus: 204 | 400) {
       ],
       { encoding: 'utf8', timeout: 30_000 },
     );
-    return { requests, stdout: stripVTControlCharacters(stdout), stderr };
+    return { requests, stdout, stderr };
   } finally {
     const closed = once(server, 'close');
     server.close();
@@ -129,7 +170,7 @@ async function captureDestinations(responseStatus: 204 | 400) {
   }
 }
 
-test('the real console and loopback Loki serializers emit the approved event and safe legacy projection', async () => {
+test('production stdout and loopback OTLP each emit one approved event and safe legacy projection', async () => {
   const { requests, stdout, stderr } = await captureDestinations(204);
 
   assert.equal(requests.length, 1);
@@ -142,13 +183,19 @@ test('the real console and loopback Loki serializers emit the approved event and
   );
 
   const payload = captureSchema.parse(JSON.parse(request.body));
-  for (const stream of payload.streams)
-    assert.equal(stream.stream.service, 'api');
-  const entries = payload.streams.flatMap(({ values }) =>
-    values.map(([, entry]) =>
-      z.record(z.string(), z.unknown()).parse(JSON.parse(entry)),
-    ),
-  );
+  const entries = payload.resourceLogs.flatMap(({ resource, scopeLogs }) => {
+    assert.ok(
+      resource.attributes.some(
+        ({ key, value }) =>
+          key === 'service.name' && value.stringValue === 'neuton-api',
+      ),
+    );
+    return scopeLogs.flatMap(({ logRecords }) =>
+      logRecords.map(({ body }) =>
+        z.record(z.string(), z.unknown()).parse(JSON.parse(body.stringValue)),
+      ),
+    );
+  });
   assert.equal(entries.length, 2);
   const approved = entries.find((entry) => entry.event === approvedEvent);
   assert.ok(approved);
@@ -180,13 +227,17 @@ test('the real console and loopback Loki serializers emit the approved event and
   assert.equal(legacy.rootCauseKnown, false);
   assert.equal(legacy.causeTruncationReason, 'unreadable');
 
-  assert.match(stdout, /document_processing_completed/);
-  assert.match(stdout, /itemCount: 11/);
-  assert.match(stdout, /omittedCauseCount: 2/);
-  assert.match(stdout, /42007/);
-  assert.match(stdout, /src\/lib\/errors\.ts/);
-  assert.match(stdout, /storage_cleanup_retry/);
-  assert.doesNotMatch(stdout, /itemCount: (98|99)/);
+  const stdoutEntries = stdout
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => z.record(z.string(), z.unknown()).parse(JSON.parse(line)));
+  assert.equal(stdoutEntries.length, 2);
+  for (const [index, entry] of stdoutEntries.entries()) {
+    const { time, msg, ...body } = entry;
+    assert.equal(typeof time, 'number');
+    assert.equal(msg, body.event);
+    assert.deepEqual(body, entries[index]);
+  }
   for (const output of [
     stdout,
     stderr,
@@ -201,10 +252,22 @@ test('the real console and loopback Loki serializers emit the approved event and
   }
 });
 
-test('Loki error responses cannot echo collector content to stderr', async () => {
+test('OTLP error responses cannot echo collector content to stderr', async () => {
   const { requests, stdout, stderr } = await captureDestinations(400);
   assert.equal(requests.length, 1);
   assert.match(stdout, /document_processing_completed/);
   assert.ok(!stderr.includes(privateMarker));
   assert.ok(!stderr.includes('test-write-token'));
+});
+
+test('the production logger suppresses both sinks during an outage and resumes without replay', async () => {
+  const { requests, stdout, stderr } = await captureDestinations(204, true);
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(({ path }) => path === pushPath));
+  const exported = requests.map(({ body }) => body).join('');
+  assert.equal(stdout.trim().split(/\r?\n/).length, 2);
+  assert.match(exported, /document_processing_completed/);
+  assert.doesNotMatch(exported, /itemCount\\":97/);
+  assert.doesNotMatch(stdout, /"itemCount":97/);
+  assert.equal(stderr, '');
 });

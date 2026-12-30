@@ -113,10 +113,6 @@ const envSchema = z.object({
   R2_SECRET_ACCESS_KEY: z.string().min(1, 'R2_SECRET_ACCESS_KEY is required'),
   R2_BUCKET_NAME: z.string().min(1, 'R2_BUCKET_NAME is required'),
 
-  GRAFANA_LOG_URL: urlSchema.default('http://localhost:9999/loki/api/v1/push'),
-  GRAFANA_LOKI_USER: emptyToUndefined(z.string().trim()),
-  GRAFANA_LOKI_TOKEN: emptyToUndefined(z.string()),
-  SEND_LOCAL_LOGS: boolish.default(false),
   LOG_ENV: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.enum(['development', 'staging', 'production']).optional(),
@@ -266,17 +262,6 @@ const parsed = envSchema
     }
   })
   .superRefine((settings, context) => {
-    if (
-      (settings.NODE_ENV === 'production' || settings.SEND_LOCAL_LOGS) &&
-      !settings.GRAFANA_LOKI_TOKEN
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['GRAFANA_LOKI_TOKEN'],
-        message:
-          'GRAFANA_LOKI_TOKEN is required in production and whenever SEND_LOCAL_LOGS is true',
-      });
-    }
     const origin = settings.APP_ORIGIN;
     if (!origin && settings.NODE_ENV !== 'production') return;
     const url = origin && URL.canParse(origin) ? new URL(origin) : null;
