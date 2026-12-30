@@ -1,7 +1,6 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
 import {
   existsSync,
   mkdtempSync,
@@ -181,7 +180,9 @@ function ensureCompiledDist(): void {
   assert.equal(build.status, 0, build.stderr || build.stdout);
 }
 
-async function startCaptureServer(): Promise<CaptureServer> {
+async function startCaptureServer(
+  shouldHoldResponse: (body: string) => boolean = () => false,
+): Promise<CaptureServer> {
   const requests: CapturedRequest[] = [];
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -189,10 +190,9 @@ async function startCaptureServer(): Promise<CaptureServer> {
       chunks.push(chunk);
     });
     req.on('end', () => {
-      requests.push({
-        url: req.url ?? '/',
-        rawBody: Buffer.concat(chunks).toString('utf8'),
-      });
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      requests.push({ url: req.url ?? '/', rawBody });
+      if (shouldHoldResponse(rawBody)) return;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end('{}');
     });
@@ -217,6 +217,7 @@ async function startCaptureServer(): Promise<CaptureServer> {
           if (error) rejectClose(error);
           else resolveClose();
         });
+        server.closeAllConnections();
       }),
   };
 }
@@ -867,11 +868,13 @@ test('dev tsx preload initializes API and worker once before application imports
   }
 });
 
-test('compiled API and worker each send exactly one startup record to stdout and OTLP', {
+test('compiled API and worker each emit one startup and shutdown with a slow collector', {
   timeout: 45_000,
 }, async () => {
   ensureCompiledDist();
-  const capture = await startCaptureServer();
+  const capture = await startCaptureServer((body) =>
+    body.includes('process_shutdown'),
+  );
   const listener = await startCaptureServer();
   const apiPort = new URL(listener.url).port;
   await listener.close();
@@ -899,17 +902,19 @@ test('compiled API and worker each send exactly one startup record to stdout and
     ),
   });
   try {
-    for (const { entry, service, event } of [
-      { entry: 'dist/index.js', service: 'neuton-api', event: 'api_started' },
-      {
-        entry: 'dist/worker.js',
-        service: 'neuton-worker',
-        event: 'worker_ready',
-      },
+    for (const { entry, service } of [
+      { entry: 'dist/index.js', service: 'neuton-api' },
+      { entry: 'dist/worker.js', service: 'neuton-worker' },
     ]) {
+      const event = 'process_started';
       capture.requests.length = 0;
       let stdout = '';
       let stderr = '';
+      const signalPreload =
+        'data:text/javascript,' +
+        encodeURIComponent(
+          "process.on('message', () => { process.emit('SIGTERM'); process.emit('SIGINT'); });",
+        );
       const child = spawn(
         process.execPath,
         [
@@ -918,6 +923,8 @@ test('compiled API and worker each send exactly one startup record to stdout and
           './dist/telemetry/bootstrap.js',
           '--import',
           'data:text/javascript,process.env.NODE_ENV%3D%22production%22',
+          '--import',
+          signalPreload,
           entry,
         ],
         {
@@ -934,12 +941,23 @@ test('compiled API and worker each send exactly one startup record to stdout and
             TELEMETRY_TRACES_ENABLED: 'false',
             TELEMETRY_METRICS_ENABLED: 'false',
             TELEMETRY_LOGS_SCHEDULED_DELAY_MS: '25',
+            TELEMETRY_EXPORT_TIMEOUT_MS: '2000',
+            TELEMETRY_SHUTDOWN_TIMEOUT_MS: '300',
             TELEMETRY_OTLP_LOGS_ENDPOINT: new URL('/v1/logs', capture.url).href,
           }),
           windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         },
       );
-      const closed = once(child, 'close');
+      const closed = new Promise<{
+        code: number | null;
+        signal: NodeJS.Signals | null;
+      }>((resolveClose) =>
+        child.once('close', (code, signal) => {
+          resolveClose({ code, signal });
+        }),
+      );
+      assert.ok(child.stdout && child.stderr);
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
         stdout += chunk;
@@ -964,8 +982,34 @@ test('compiled API and worker each send exactly one startup record to stdout and
           );
           await wait(20);
         }
+        const stopping = performance.now();
+        if (process.platform === 'win32') {
+          child.send('shutdown');
+        } else {
+          child.kill('SIGTERM');
+          child.kill('SIGINT');
+        }
+        const { code, signal } = await closed;
+        assert.equal(
+          code,
+          0,
+          `${entry}: ${String(signal)} ${stdout.slice(-1500)} ${stderr}`,
+        );
+        assert.ok(performance.now() - stopping < 5_000);
+        const shutdownRecords = stdout
+          .split(/\r?\n/)
+          .filter((line) => line.includes('"event":"process_shutdown"'));
+        assert.equal(shutdownRecords.length, 1);
+        assert.match(shutdownRecords[0] ?? '', /"outcome":"success"/);
+        assert.equal(
+          capture.requests.filter(({ rawBody }) =>
+            rawBody.includes('process_shutdown'),
+          ).length,
+          1,
+        );
       } finally {
-        child.kill();
+        if (child.exitCode === null && child.signalCode === null)
+          child.kill('SIGKILL');
         await closed;
       }
 

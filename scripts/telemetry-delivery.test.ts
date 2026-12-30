@@ -119,7 +119,7 @@ test('rejecting, hanging, and recovering exporters leave requests and healthy si
         TELEMETRY_TRACE_UNKNOWN_PERCENT: '100',
         TELEMETRY_METRICS_ENABLED: 'true',
         TELEMETRY_OTLP_ENDPOINT: origin,
-        TELEMETRY_EXPORT_TIMEOUT_MS: '120',
+        TELEMETRY_EXPORT_TIMEOUT_MS: '1200',
         TELEMETRY_SHUTDOWN_TIMEOUT_MS: '300',
         TELEMETRY_LOGS_MAX_QUEUE_SIZE: '4',
         TELEMETRY_LOGS_MAX_BATCH_SIZE: '1',
@@ -127,7 +127,7 @@ test('rejecting, hanging, and recovering exporters leave requests and healthy si
         TELEMETRY_METRICS_EXPORT_INTERVAL_MS: '150',
         TELEMETRY_FAILURE_THRESHOLD: '1',
         TELEMETRY_RECOVERY_PROBE_INTERVAL_MS: '35',
-        TELEMETRY_RECOVERY_PROBE_TIMEOUT_MS: '60',
+        TELEMETRY_RECOVERY_PROBE_TIMEOUT_MS: '500',
       },
     });
 

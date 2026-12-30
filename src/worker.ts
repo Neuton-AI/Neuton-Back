@@ -12,7 +12,7 @@ import {
 import { AppError } from './lib/errors.js';
 import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
 import { getSafeErrorDiagnostics } from './lib/logger/diagnostics.js';
-import { loggerFactory, workerLogger } from './lib/logger/index.js';
+import { workerLogger } from './lib/logger/index.js';
 import {
   createRedisConnection,
   type MediaJobData,
@@ -39,6 +39,7 @@ import {
   recordTerminalFailure,
   type WorkerDeps,
 } from './modules/processing/processing.service.js';
+import { installProcessShutdown } from './telemetry/process-shutdown.js';
 
 export {
   defaultWorkerDeps,
@@ -215,6 +216,7 @@ function startWorker(): void {
       'job done',
     );
   });
+  const pendingFailureWrites = new Set<Promise<void>>();
   worker.on('failed', (job, error) => {
     const uploadId = groupId.safeParse(job?.data.uploadId).data;
     workerLogger.error(
@@ -227,8 +229,8 @@ function startWorker(): void {
       'job failed',
     );
     if (!job) return;
-    void recordFinalJobFailure(defaultWorkerDeps, job, error).catch(
-      (stateError: unknown) => {
+    const failureWrite = recordFinalJobFailure(defaultWorkerDeps, job, error)
+      .catch((stateError: unknown) => {
         workerLogger.error(
           {
             uploadId,
@@ -238,8 +240,11 @@ function startWorker(): void {
           },
           'could not check failed job state',
         );
-      },
-    );
+      })
+      .finally(() => {
+        pendingFailureWrites.delete(failureWrite);
+      });
+    pendingFailureWrites.add(failureWrite);
   });
   worker.on('error', (error) => {
     workerLogger.error(
@@ -247,11 +252,6 @@ function startWorker(): void {
       'worker error',
     );
   });
-
-  workerLogger.info(
-    { queue: QUEUE_NAME, concurrency: env.RECEIPT_WORKER_CONCURRENCY },
-    'neuton vision worker ready',
-  );
 
   let sweep: Promise<void> | undefined;
   const expireHolds = () => {
@@ -335,32 +335,22 @@ function startWorker(): void {
     : undefined;
   billingTimer?.unref();
   if (billingTimer) syncBilling();
-  const shutdown = async (signal: string) => {
-    if (stopping) return;
-    stopping = true;
-    clearInterval(sweepTimer);
-    clearInterval(billingTimer);
-    workerLogger.info(`${signal} received, closing worker`);
-    const timer = setTimeout(() => process.exit(1), 15000);
-    timer.unref();
-    try {
-      await worker.close();
-      await sweep;
-      await billingRun;
-      await sqlClient.end({ timeout: 5 });
-      await loggerFactory.shutdown();
-      clearTimeout(timer);
-      process.exit(0);
-    } catch {
-      process.exit(1);
-    }
-  };
-
-  process.on('SIGTERM', () => {
-    shutdown('SIGTERM').catch(() => process.exit(1));
-  });
-  process.on('SIGINT', () => {
-    shutdown('SIGINT').catch(() => process.exit(1));
+  installProcessShutdown(workerLogger, [
+    () => {
+      stopping = true;
+      clearInterval(sweepTimer);
+      clearInterval(billingTimer);
+      return worker.close();
+    },
+    () => Promise.allSettled(pendingFailureWrites),
+    async () => sweep,
+    async () => billingRun,
+    () => sqlClient.end({ timeout: 5 }),
+  ]);
+  workerLogger.event({
+    event: 'process_started',
+    level: 'info',
+    timestamp: new Date().toISOString(),
   });
 }
 
