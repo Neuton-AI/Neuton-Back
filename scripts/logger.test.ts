@@ -39,11 +39,9 @@ test('legacy call shapes keep approved codes and counts and discard arbitrary te
     payload: privateMarker,
   };
 
-  log.info(privateMarker, meta);
   log.info(meta, privateMarker);
 
-  assert.equal(lines.length, 2);
-  assert.deepEqual(lines[1], lines[0]);
+  assert.equal(lines.length, 1);
   const line = lines[0];
   assert.ok(line);
   assert.equal(line.message, 'billing_event_failed');
@@ -68,12 +66,10 @@ test('legacy error arguments emit a bounded classification without running acces
   });
   const err = new Error(privateMarker, { cause });
 
-  log.error(err, { err: new Error('ignored'), count: 2 });
   log.error({ err, count: 2 }, privateMarker);
 
   assert.equal(reads, 0);
-  assert.equal(lines.length, 2);
-  assert.deepEqual(lines[0], lines[1]);
+  assert.equal(lines.length, 1);
   const line = lines[0];
   assert.ok(line);
   assert.equal(line.message, 'legacy_log');
@@ -93,20 +89,15 @@ test('legacy bindings cannot forge trusted identity or execute hostile accessors
     'debug',
   );
   let reads = 0;
-  const child = log
-    .child({
-      kind: 'receipt',
-      service: privateMarker,
-      requestId: syntheticRequestId,
-      get attempt() {
-        reads += 1;
-        throw new Error(privateMarker);
-      },
-    })
-    .withDynamic(() => {
+  const child = log.child({
+    kind: 'receipt',
+    service: privateMarker,
+    requestId: syntheticRequestId,
+    get attempt() {
       reads += 1;
       throw new Error(privateMarker);
-    });
+    },
+  });
   const revoked = Proxy.revocable({}, {});
   revoked.revoke();
 
@@ -209,7 +200,7 @@ test('logging failures do not escape or write to stderr', (t) => {
   );
 
   assert.doesNotThrow(() => {
-    log.error(new Error(privateMarker));
+    log.error({ err: new Error(privateMarker) });
   });
   assert.doesNotThrow(() => {
     log.event({
@@ -226,19 +217,19 @@ test('levels filter below the threshold; null silences; setLevel reopens', () =>
   const { transport, lines } = capture();
   const log = new LoggerImpl(transport, {}, 'info');
 
-  log.debug('dropped');
-  log.info('kept');
+  log.debug({ event: 'dropped' });
+  log.info({ event: 'kept' });
   assert.deepEqual(
     lines.map((l) => l.level),
     ['info'],
   );
 
   log.level = null;
-  log.error('dropped by silence');
+  log.error({ event: 'dropped_by_silence' });
   assert.equal(lines.length, 1);
 
   log.level = 'debug';
-  log.debug('kept after reopening');
+  log.debug({ event: 'kept_after_reopening' });
   assert.equal(lines.length, 2);
 });
 

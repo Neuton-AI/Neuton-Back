@@ -25,11 +25,7 @@ import type {
 } from './types.js';
 import { mergeTrustedContext, validateEvent } from './validate.js';
 
-const knownServices: ReadonlySet<LoggerService> = new Set([
-  'api',
-  'worker',
-  'gemini',
-]);
+const knownServices: ReadonlySet<LoggerService> = new Set(['api', 'worker']);
 
 const LEVEL_ORDER: Record<LogLevel, number> = {
   debug: 10,
@@ -46,11 +42,7 @@ function baseContext(service: LoggerService): TrustedEventContext {
   const identity = activeIdentity ?? fallbackIdentity;
   const serviceName =
     activeIdentity?.serviceName ??
-    (service === 'gemini'
-      ? identity.serviceName
-      : service === 'worker'
-        ? 'neuton-worker'
-        : 'neuton-api');
+    (service === 'worker' ? 'neuton-worker' : 'neuton-api');
   const span = trace.getActiveSpan()?.spanContext();
   return {
     service: serviceName,
@@ -139,34 +131,24 @@ export class LoggerImpl implements Logger {
     }
   }
 
-  debug(messageOrError: string | Error, meta?: LogMeta): void;
-  debug(meta: LogMeta, message?: string): void;
-  debug(first?: unknown, second?: unknown): void {
-    this.write('debug', first, second);
+  debug(meta: LogMeta, message?: string): void {
+    this.write('debug', meta, message);
   }
 
-  info(messageOrError: string | Error, meta?: LogMeta): void;
-  info(meta: LogMeta, message?: string): void;
-  info(first?: unknown, second?: unknown): void {
-    this.write('info', first, second);
+  info(meta: LogMeta, message?: string): void {
+    this.write('info', meta, message);
   }
 
-  warn(messageOrError: string | Error, meta?: LogMeta): void;
-  warn(meta: LogMeta, message?: string): void;
-  warn(first?: unknown, second?: unknown): void {
-    this.write('warn', first, second);
+  warn(meta: LogMeta, message?: string): void {
+    this.write('warn', meta, message);
   }
 
-  error(messageOrError: string | Error, meta?: LogMeta): void;
-  error(meta: LogMeta, message?: string): void;
-  error(first?: unknown, second?: unknown): void {
-    this.write('error', first, second);
+  error(meta: LogMeta, message?: string): void {
+    this.write('error', meta, message);
   }
 
-  fatal(messageOrError: string | Error, meta?: LogMeta): void;
-  fatal(meta: LogMeta, message?: string): void;
-  fatal(first?: unknown, second?: unknown): void {
-    this.write('fatal', first, second);
+  fatal(meta: LogMeta, message?: string): void {
+    this.write('fatal', meta, message);
   }
 
   child(context: LogContext): LoggerImpl {
@@ -176,11 +158,6 @@ export class LoggerImpl implements Logger {
       this.#minLevel,
       this.#service,
     );
-  }
-
-  withDynamic(dynamic: () => LogContext): LoggerImpl;
-  withDynamic(): LoggerImpl {
-    return this.child({});
   }
 }
 

@@ -48,12 +48,11 @@ import type { WorkerCommitDeps, WorkerDeps } from './processing.service.js';
 export function committedLog(
   deps: Pick<WorkerDeps, 'afterCommit'>,
   log: Logger,
-  meta: Record<string, unknown> | string,
+  meta: Record<string, unknown>,
   message?: string,
 ) {
   const effect = () => {
-    if (typeof meta === 'string') log.info(meta);
-    else log.info({ event: 'document_processing_committed', ...meta }, message);
+    log.info({ event: 'document_processing_committed', ...meta }, message);
   };
   if (deps.afterCommit) deps.afterCommit(effect);
   else effect();

@@ -2,16 +2,13 @@ import type { TelemetryEventInput, TrustedContext } from './events.js';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 
-export type LoggerService = 'api' | 'worker' | 'gemini';
+export type LoggerService = 'api' | 'worker';
 
 export type LogMeta = Record<string, unknown>;
 
 export type LogContext = Record<string, unknown>;
 
-type LogFn = {
-  (message: string | Error, meta?: LogMeta): void;
-  (meta: LogMeta, message?: string): void;
-};
+type LogFn = (meta: LogMeta, message?: string) => void;
 
 export interface Logger {
   event(payload: TelemetryEventInput, trusted?: TrustedContext): void;
