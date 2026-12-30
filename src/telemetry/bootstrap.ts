@@ -1,18 +1,38 @@
 import { register } from 'node:module';
-import type { Attributes, Context } from '@opentelemetry/api';
+import {
+  type Attributes,
+  type Context,
+  logs,
+  metrics,
+  trace,
+} from '@opentelemetry/api';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
-import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import type { Instrumentation } from '@opentelemetry/instrumentation';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import type { Resource } from '@opentelemetry/resources';
+import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
+import type { IMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeSDK } from '@opentelemetry/sdk-node';
-import {
-  type ReadableSpan,
-  type Sampler,
-  SimpleSpanProcessor,
-  type Span,
-  type SpanProcessor,
+import type {
+  ReadableSpan,
+  Sampler,
+  Span,
+  SpanProcessor,
 } from '@opentelemetry/sdk-trace';
+import {
+  installSilentOtelDiagnostics,
+  type RecoveryProbeFn,
+  TelemetryDeliveryRegistry,
+  type TelemetrySignal,
+} from './delivery-state.js';
+import {
+  buildTelemetryPipelines,
+  deliveryPoliciesFromConfig,
+  raceWithBoundedTimeout,
+  resolveTelemetryExportConfig,
+  type TelemetryCustomExporters,
+  type TelemetryExportConfigOverrides,
+} from './exporters.js';
 import {
   createTelemetryResource,
   resolveTelemetryIdentity,
@@ -21,12 +41,18 @@ import {
   type TelemetryServiceName,
 } from './resources.js';
 
-export type TelemetryMode = 'noop' | 'local-capture' | 'custom';
+export type TelemetryMode = 'noop' | 'local-capture' | 'otlp' | 'custom';
 
 export interface TelemetryBootstrapOptions extends TelemetryResourceOptions {
   readonly localTraceEndpoint?: string;
   readonly spanProcessors?: readonly SpanProcessor[];
+  readonly logRecordProcessors?: readonly LogRecordProcessor[];
+  readonly metricReaders?: readonly IMetricReader[];
   readonly sampler?: Sampler;
+  readonly delivery?: TelemetryDeliveryRegistry;
+  readonly exportConfig?: TelemetryExportConfigOverrides;
+  readonly exporters?: TelemetryCustomExporters;
+  readonly probeFns?: Partial<Record<TelemetrySignal, RecoveryProbeFn>>;
 }
 
 export interface TelemetryHandle {
@@ -39,12 +65,16 @@ export interface TelemetryHandle {
   readonly esmHookRegistered: boolean;
   readonly sourceMapsEnabled: boolean;
   readonly localTraceEndpoint?: string;
+  readonly delivery: TelemetryDeliveryRegistry;
+  readonly enabledSignals: readonly TelemetrySignal[];
+  readonly configWarnings: readonly string[];
   shutdown(): Promise<void>;
 }
 
 interface InternalTelemetryState {
   readonly handle: TelemetryHandle;
   readonly sdk: NodeSDK;
+  readonly shutdownTimeoutMs: number;
   shutdownPromise?: Promise<void>;
 }
 
@@ -205,15 +235,75 @@ export function getTelemetryState(): TelemetryHandle | undefined {
   return globalThis.__neutonTelemetryState?.handle;
 }
 
+export function getTelemetryDeliveryState():
+  | TelemetryDeliveryRegistry
+  | undefined {
+  return globalThis.__neutonTelemetryState?.handle.delivery;
+}
+
+export function isApplicationLoggingSilenced(): boolean {
+  return (
+    globalThis.__neutonTelemetryState?.handle.delivery.isApplicationLoggingSilenced() ??
+    false
+  );
+}
+
 export async function shutdownTelemetry(): Promise<void> {
   const state = globalThis.__neutonTelemetryState;
   if (!state) return;
-  state.shutdownPromise ??= state.sdk.shutdown().finally(() => {
+  state.shutdownPromise ??= (async () => {
+    state.handle.delivery.dispose();
+    const shutdownWork = state.sdk.shutdown().catch(() => {
+      return;
+    });
+    await raceWithBoundedTimeout(shutdownWork, state.shutdownTimeoutMs);
+  })().finally(() => {
     if (globalThis.__neutonTelemetryState === state) {
       globalThis.__neutonTelemetryState = undefined;
     }
+    trace.disable();
+    metrics.disable();
+    logs.disable();
   });
   await state.shutdownPromise;
+}
+
+function buildEffectiveExportOverrides(
+  options: TelemetryBootstrapOptions | undefined,
+  localTraceEndpoint: string | undefined,
+): TelemetryExportConfigOverrides {
+  const base = options?.exportConfig;
+  const logsOverride =
+    options?.exporters?.logs && base?.logs?.enabled === undefined
+      ? { ...base?.logs, enabled: true }
+      : base?.logs;
+  const tracesOverride =
+    options?.exporters?.traces && base?.traces?.enabled === undefined
+      ? { ...base?.traces, enabled: true }
+      : base?.traces;
+  const metricsOverride =
+    options?.exporters?.metrics && base?.metrics?.enabled === undefined
+      ? { ...base?.metrics, enabled: true }
+      : base?.metrics;
+
+  return {
+    ...base,
+    ...(logsOverride ? { logs: logsOverride } : {}),
+    ...(tracesOverride ? { traces: tracesOverride } : {}),
+    ...(metricsOverride ? { metrics: metricsOverride } : {}),
+    ...(localTraceEndpoint ? { localTraceEndpoint } : {}),
+  };
+}
+
+function resolveTelemetryMode(
+  hasCustomInputs: boolean,
+  hasRemoteExporter: boolean,
+  hasLocalLoopbackExporter: boolean,
+): TelemetryMode {
+  if (hasCustomInputs) return 'custom';
+  if (hasRemoteExporter) return 'otlp';
+  if (hasLocalLoopbackExporter) return 'local-capture';
+  return 'noop';
 }
 
 export function initTelemetry(
@@ -239,27 +329,60 @@ export function initTelemetry(
       sourceEnv.NEUTON_TELEMETRY_LOCAL_TRACE_ENDPOINT,
   );
 
-  let mode: TelemetryMode = 'noop';
-  let spanProcessors: SpanProcessor[] = [];
+  const exportConfig = resolveTelemetryExportConfig(
+    sourceEnv,
+    buildEffectiveExportOverrides(options, localTraceEndpoint),
+  );
+  const delivery =
+    options?.delivery ??
+    new TelemetryDeliveryRegistry(deliveryPoliciesFromConfig(exportConfig));
 
-  if (options?.spanProcessors && options.spanProcessors.length > 0) {
-    mode = 'custom';
-    spanProcessors = options.spanProcessors.map(
-      (processor) => new SanitizingSpanProcessor(processor),
-    );
-  } else if (localTraceEndpoint) {
-    mode = 'local-capture';
-    spanProcessors = [
-      new SanitizingSpanProcessor(
-        new SimpleSpanProcessor({
-          exporter: new OTLPTraceExporter({
-            url: localTraceEndpoint,
-            timeoutMillis: 2_000,
-          }),
-        }),
-      ),
-    ];
-  }
+  const pipelines = buildTelemetryPipelines(exportConfig, delivery, {
+    ...(options?.exporters ? { exporters: options.exporters } : {}),
+    ...(options?.probeFns ? { probeFns: options.probeFns } : {}),
+  });
+
+  const hasCustomSpanProcessors = Boolean(
+    options?.spanProcessors && options.spanProcessors.length > 0,
+  );
+  const hasCustomLogProcessors = Boolean(
+    options?.logRecordProcessors && options.logRecordProcessors.length > 0,
+  );
+  const hasCustomMetricReaders = Boolean(
+    options?.metricReaders && options.metricReaders.length > 0,
+  );
+  const hasCustomExporters = Boolean(
+    options?.exporters?.logs ||
+      options?.exporters?.traces ||
+      options?.exporters?.metrics,
+  );
+
+  const rawSpanProcessors = hasCustomSpanProcessors
+    ? [...(options?.spanProcessors ?? [])]
+    : pipelines.spanProcessors;
+  const spanProcessors = rawSpanProcessors.map(
+    (processor) => new SanitizingSpanProcessor(processor),
+  );
+  const logRecordProcessors = hasCustomLogProcessors
+    ? [...(options?.logRecordProcessors ?? [])]
+    : pipelines.logRecordProcessors;
+  const metricReaders = hasCustomMetricReaders
+    ? [...(options?.metricReaders ?? [])]
+    : pipelines.metricReaders;
+
+  const mode = resolveTelemetryMode(
+    hasCustomSpanProcessors ||
+      hasCustomLogProcessors ||
+      hasCustomMetricReaders ||
+      hasCustomExporters,
+    pipelines.hasRemoteExporter,
+    pipelines.hasLocalLoopbackExporter,
+  );
+
+  const enabledSignals: TelemetrySignal[] = [];
+  if (logRecordProcessors.length > 0) enabledSignals.push('logs');
+  if (spanProcessors.length > 0) enabledSignals.push('traces');
+  if (metricReaders.length > 0) enabledSignals.push('metrics');
 
   const sdk = new NodeSDK({
     resource,
@@ -267,11 +390,12 @@ export function initTelemetry(
     textMapPropagator: new W3CTraceContextPropagator(),
     instrumentations,
     spanProcessors,
-    metricReaders: [],
-    logRecordProcessors: [],
+    metricReaders,
+    logRecordProcessors,
     ...(options?.sampler ? { sampler: options.sampler } : {}),
   });
 
+  installSilentOtelDiagnostics(delivery);
   sdk.start();
 
   const handle: TelemetryHandle = {
@@ -284,10 +408,17 @@ export function initTelemetry(
     esmHookRegistered,
     sourceMapsEnabled,
     ...(localTraceEndpoint ? { localTraceEndpoint } : {}),
+    delivery,
+    enabledSignals,
+    configWarnings: exportConfig.configWarnings,
     shutdown: () => shutdownTelemetry(),
   };
 
-  globalThis.__neutonTelemetryState = { handle, sdk };
+  globalThis.__neutonTelemetryState = {
+    handle,
+    sdk,
+    shutdownTimeoutMs: exportConfig.shutdownTimeoutMs,
+  };
   return handle;
 }
 
