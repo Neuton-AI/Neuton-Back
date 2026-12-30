@@ -110,6 +110,10 @@ const reviewedOperations = new Set([
   'http.request',
   'identity.check_origin',
   'media.enqueue',
+  'order.create',
+  'order.deliver',
+  'order.edit',
+  'order.sync_mutation',
   'processing.record_failure',
   'quota.release',
   'quota.settle',
@@ -125,6 +129,8 @@ const reviewedOperations = new Set([
   'recipe.failure',
   'recipe.process',
   'recipe.save',
+  'shop.create',
+  'shop.update',
   'storage.cleanup',
   'sync.changes',
   'sync.mutation',
@@ -163,6 +169,7 @@ const reviewedModels = new Set([
 ]);
 
 const applicationCodes = new Set([
+  'AUDIT_WRITE_FAILED',
   'BAD_REQUEST',
   'CONFLICT',
   'FORBIDDEN',
@@ -173,6 +180,7 @@ const applicationCodes = new Set([
   'UNAUTHORIZED',
   'UNSUPPORTED_MEDIA_TYPE',
   'ORDER_REVIEW_REQUIRED',
+  'POST_COMMIT_FAILED',
   'NO_AVAILABLE_ITEMS',
   'QUOTA_RELEASE_FAILED',
   'SERVICE_UNAVAILABLE',

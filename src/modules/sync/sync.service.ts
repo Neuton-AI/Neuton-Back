@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { parseRequest } from '../../http/parse-request.js';
 import { setSyncCompletion } from '../../http/request-context.js';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
+import { getSafeErrorDiagnostics } from '../../lib/logger/diagnostics.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import { requireShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
@@ -153,7 +154,7 @@ export class SyncService {
     const run = () => {
       effects.length = 0;
       attempts++;
-      if (attempts > 1) {
+      if (attempts > 1 && input.kind !== 'order') {
         actor.log.info(
           {
             event: 'sync_transaction_retry',
@@ -183,17 +184,44 @@ export class SyncService {
     for (const effect of effects) {
       try {
         await effect();
-      } catch {
-        actor.log.error(
-          { event: 'sync_commit_effect_failed' },
-          'post-commit effect failed',
-        );
+      } catch (error) {
+        if (input.kind === 'order') {
+          const operation = 'order.sync_mutation';
+          actor.log.event(
+            {
+              ...getSafeErrorDiagnostics(error, {
+                operation,
+                errorCode: 'POST_COMMIT_FAILED',
+              }),
+              event: 'independent_failure_recorded',
+              timestamp: new Date().toISOString(),
+              level: 'error',
+              operation,
+              outcome: 'failure',
+              failureKind: 'post_commit',
+              reason: 'post_commit_failed',
+            },
+            {
+              requestId: actor.requestId,
+              userId: actor.user.id,
+              shopId: actor.shop.id,
+              mutationId: id,
+            },
+          );
+        } else {
+          actor.log.error(
+            { event: 'sync_commit_effect_failed' },
+            'post-commit effect failed',
+          );
+        }
       }
     }
-    actor.log.info(
-      { event: 'sync_mutation_completed', kind: input.kind, mutationId: id },
-      'sync mutation completed',
-    );
+    if (input.kind !== 'order') {
+      actor.log.info(
+        { event: 'sync_mutation_completed', kind: input.kind, mutationId: id },
+        'sync mutation completed',
+      );
+    }
     return result;
   }
 }

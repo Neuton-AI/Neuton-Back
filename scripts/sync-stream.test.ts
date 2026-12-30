@@ -9,10 +9,12 @@ import { forbidden } from '../src/lib/errors.js';
 import { LoggerImpl } from '../src/lib/logger/index.js';
 import { DrizzleIdentityRepository } from '../src/modules/identity/identity.repository.js';
 import { IdentityService } from '../src/modules/identity/identity.service.js';
+import { SessionGuard } from '../src/modules/identity/session.guard.js';
 import { ShopGuard } from '../src/modules/identity/shop.guard.js';
 import { PostgresSyncEvents } from '../src/modules/sync/postgres-sync-events.js';
 import { SyncEventsController } from '../src/modules/sync/sync-events.controller.js';
 import {
+  invitationEventScope,
   membershipEventScope,
   SyncEventSource,
   SyncEvents,
@@ -31,6 +33,7 @@ import {
   controllers: [SyncEventsController],
   providers: [
     SyncEvents,
+    SessionGuard,
     ShopGuard,
     {
       provide: SyncEventSource,
@@ -51,6 +54,107 @@ async function readFrame(reader: ReadableStreamDefaultReader<Uint8Array>) {
   assert.ok(!frame.done, 'Expected the stream to send a frame');
   return new TextDecoder().decode(frame.value);
 }
+
+test('invitation streams distinguish listener loss and revoked access', {
+  timeout: 10_000,
+}, async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const userId = randomUUID();
+  const changedUserId = randomUUID();
+  const requestedShopId = randomUUID();
+  const contact = 'stream-user@example.test';
+  const records: Record<string, unknown>[] = [];
+  const logger = new LoggerImpl(
+    { write: (_level, _message, record) => records.push(record) },
+    {},
+    'debug',
+  );
+  let verifiedUserId = userId;
+  const identity = new IdentityService(
+    {
+      verify: (token) =>
+        Promise.resolve(
+          token === 'stream-fixture'
+            ? { id: verifiedUserId, email: contact }
+            : null,
+        ),
+    },
+    {
+      findMembership: () => Promise.resolve(null),
+      findShop: () => Promise.resolve(null),
+      findProfile: () => Promise.resolve(null),
+    },
+  );
+  const app = await testApplication(
+    StreamFixture,
+    [[IdentityService, identity]],
+    { logger },
+  );
+  await app.listen(0, '127.0.0.1');
+  const path = '/api/v1/shop-invitations/events';
+  const url = new URL(path, await app.getUrl());
+  const abort = new AbortController();
+  t.after(async () => {
+    abort.abort();
+    await app.close();
+  });
+  const events = app.get(SyncEvents);
+  for (const reason of ['listener_lost', 'access_revoked'] as const) {
+    const before = records.length;
+    const response = await fetch(url, {
+      signal: abort.signal,
+      headers: {
+        cookie: '__Host-neuton-session=stream-fixture',
+        'x-shop-id': requestedShopId,
+      },
+    });
+    assert.equal(response.status, 200);
+    const reader = requireTestValue(response.body).getReader();
+    assert.match(await readFrame(reader), /event: invitations-changed/);
+    if (reason === 'listener_lost') {
+      events.unavailable();
+    } else {
+      verifiedUserId = changedUserId;
+      events.changed(invitationEventScope(userId));
+    }
+    assert.equal((await reader.read()).done, true);
+
+    const streamRecords = records.slice(before);
+    assert.deepEqual(
+      streamRecords.map(({ event, outcome }) => [event, outcome]),
+      [
+        ['sync_stream_event', 'opened'],
+        [
+          'http_request_completed',
+          reason === 'listener_lost' ? 'degraded' : 'rejected',
+        ],
+        ['sync_stream_event', reason],
+      ],
+    );
+    const [opened, completion, closed] = streamRecords;
+    assert.ok(opened && closed && completion);
+    assert.equal(opened.operation, 'sync.stream');
+    assert.equal(opened.stage, 'sync.stream.setup');
+    assert.equal(closed.stage, 'sync.stream.lifetime');
+    assert.equal(closed.reason, reason);
+    assert.equal(completion.reason, reason);
+    assert.equal(completion.route, path);
+    for (const record of streamRecords) {
+      assert.equal(record.requestId, completion.diagnosticId);
+      assert.equal(record.userId, userId);
+      assert.equal(record.shopId, undefined);
+    }
+  }
+  const captured = JSON.stringify(records);
+  for (const privateValue of [
+    contact,
+    changedUserId,
+    requestedShopId,
+    'stream-fixture',
+  ]) {
+    assert.equal(captured.includes(privateValue), false);
+  }
+});
 
 test('SSE authorizes the shop, delivers hints, and stops on membership revocation or source loss', {
   timeout: 10000,

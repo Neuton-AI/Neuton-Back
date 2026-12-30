@@ -7,6 +7,7 @@ import {
   notFound,
   unauthorized,
 } from '../../lib/errors.js';
+import { getSafeErrorDiagnostics } from '../../lib/logger/diagnostics.js';
 import { uploadPolicy } from '../../lib/uploadPolicy.js';
 import { AuthService } from '../identity/auth.service.js';
 import {
@@ -78,7 +79,7 @@ export class ShopsService {
   private async audit(
     actor: SessionActor,
     shopId: string,
-    eventType: AuditEvent,
+    eventType: Extract<AuditEvent, 'SHOP_CREATED' | 'SHOP_UPDATED'>,
     metadata: Record<string, unknown>,
   ) {
     try {
@@ -90,16 +91,26 @@ export class ShopsService {
         ipAddress: actor.ipAddress,
         metadata,
       });
-    } catch {
-      actor.log.error(
-        { event: 'shop_audit_failed', eventType },
-        'audit write failed',
+    } catch (error) {
+      const operation =
+        eventType === 'SHOP_CREATED' ? 'shop.create' : 'shop.update';
+      actor.log.event(
+        {
+          ...getSafeErrorDiagnostics(error, {
+            operation,
+            errorCode: 'AUDIT_WRITE_FAILED',
+          }),
+          event: 'independent_failure_recorded',
+          timestamp: new Date().toISOString(),
+          level: 'error',
+          operation,
+          outcome: 'failure',
+          failureKind: 'audit',
+          reason: 'audit_write_failed',
+        },
+        { requestId: actor.requestId, userId: actor.user.id, shopId },
       );
     }
-    actor.log.info(
-      { event: eventType.toLowerCase(), shopId },
-      'shop operation committed',
-    );
   }
   async remove(
     actor: SessionActor,
@@ -119,10 +130,6 @@ export class ShopsService {
       throw forbidden('Only the shop owner can delete this shop');
     }
     if (!shopNameMatches(membership.shop.name, body.name)) {
-      actor.log.info(
-        { event: 'shop_delete_rejected', shopId, result: 'mismatch' },
-        'shop delete rejected',
-      );
       throw conflict('The shop name does not match.');
     }
     await deleteOwnedShop(this.persistence.database, {
@@ -132,10 +139,7 @@ export class ShopsService {
       traceId: actor.traceId,
     });
     this.events.removed(shopId);
-    actor.log.info(
-      { event: 'shop_deleted', shopId, userId: actor.user.id },
-      'shop deleted',
-    );
+    return membership.shop.id;
   }
   async create(actor: SessionActor, body: z.infer<typeof createShopSchema>) {
     const shop = await this.persistence.create(actor.user.id, body);

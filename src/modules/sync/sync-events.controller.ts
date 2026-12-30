@@ -1,6 +1,7 @@
 import { Controller, Get, Inject, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import {
+  bindRequestIdentity,
   markStreamOpened,
   type StreamEnd,
   setStreamEnd,
@@ -48,15 +49,20 @@ export class SyncEventsController {
   ) {
     if (!readableDocumentKinds(actor.role).length) throw forbidden();
     const authorize = async () => {
-      const current = await this.identity.resolve({
-        request,
-        shopId: actor.shop.id,
-      });
-      if (
-        current.shop.id !== actor.shop.id ||
-        !readableDocumentKinds(current.role).length
-      )
-        throw forbidden();
+      try {
+        const current = await this.identity.resolve({
+          request,
+          shopId: actor.shop.id,
+        });
+        if (
+          current.user.id !== actor.user.id ||
+          current.shop.id !== actor.shop.id ||
+          !readableDocumentKinds(current.role).length
+        )
+          throw forbidden();
+      } finally {
+        bindRequestIdentity(request, { userId: actor.user.id });
+      }
     };
     return this.openStream(
       request,
@@ -76,8 +82,12 @@ export class SyncEventsController {
     @Res() response: Response,
   ) {
     const authorize = async () => {
-      const current = await this.identity.authenticate(request);
-      if (current.user.id !== actor.user.id) throw forbidden();
+      try {
+        const current = await this.identity.authenticate(request);
+        if (current.user.id !== actor.user.id) throw forbidden();
+      } finally {
+        bindRequestIdentity(request, { userId: actor.user.id });
+      }
     };
     return this.openStream(
       request,

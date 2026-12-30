@@ -74,9 +74,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
   const securityEvents = () =>
     lines.filter(
       ({ event }) =>
-        event === 'session_replaced' ||
-        event === 'session_revoked' ||
-        event === 'sessions_revoked',
+        event === 'session_revoked' || event === 'sessions_revoked',
     );
   const errorDiagnosticId = (response: request.Response) => {
     assert.equal(response.headers['x-trace-id'], undefined);
@@ -673,9 +671,23 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     assert.equal(rejectedCompletion.userId, accountId);
     assert.equal(rejectedCompletion.shopId, undefined);
     assert.equal(securityEvents().length, 2);
+    const beforeChange = lines.length;
     const changed = await changePassword(password);
     assert.equal(changed.status, 200);
     assert.deepEqual(changed.body, { ok: true });
+    const passwordCompletions = lines
+      .slice(beforeChange)
+      .filter(
+        ({ event, route }) =>
+          event === 'http_request_completed' &&
+          route === '/api/v1/profile/password',
+      );
+    assert.equal(passwordCompletions.length, 1);
+    const [passwordCompletion] = passwordCompletions;
+    assert.ok(passwordCompletion);
+    assert.equal(passwordCompletion.outcome, 'success');
+    assert.equal(passwordCompletion.userId, accountId);
+    assert.equal(passwordCompletion.sessionId, undefined);
     const replacement = await authenticated(changed);
     assert.equal((await read(current)).status, 401);
     assert.equal((await read(peer)).status, 401);
@@ -701,14 +713,9 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const events = securityEvents();
     assert.deepEqual(
       events.map(({ event }) => event),
-      [
-        'session_revoked',
-        'session_revoked',
-        'session_replaced',
-        'sessions_revoked',
-      ],
+      ['session_revoked', 'session_revoked', 'sessions_revoked'],
     );
-    const expectedReasons = ['targeted', 'current', undefined, undefined];
+    const expectedReasons = ['targeted', 'current', undefined];
     for (const [
       index,
       {
@@ -776,6 +783,7 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       'session_created',
       'password_added',
       'session_renewed',
+      'session_replaced',
     ].filter((name) => lines.some(({ event }) => event === name));
     assert.deepEqual(removedHandlerEvents, []);
   } finally {
