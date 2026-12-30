@@ -11,13 +11,18 @@ type PaddleEvent = Pick<
 >;
 type ClaimedEvent = PaddleEvent & { attempts: number; leaseToken: string };
 
-export async function savePaddleEvent(db: Database, event: PaddleEvent) {
-  await db
+export async function savePaddleEvent(
+  db: Database,
+  event: PaddleEvent,
+): Promise<boolean> {
+  const [inserted] = await db
     .insert(paddleEventInbox)
     .values(event)
     .onConflictDoNothing({
       target: [paddleEventInbox.environment, paddleEventInbox.eventId],
-    });
+    })
+    .returning({ eventId: paddleEventInbox.eventId });
+  return Boolean(inserted);
 }
 
 export async function claimPaddleEvent(

@@ -1,6 +1,8 @@
 import { and, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
 import { paddleCheckoutIntents, shopBilling } from '../../db/schema/billing.js';
+import { getSafeErrorDiagnostics } from '../../lib/logger/diagnostics.js';
+import { workerLogger } from '../../lib/logger/index.js';
 import { recoverUnboundCheckout } from './checkout.js';
 import type { PaddleCheckoutApi } from './paddleCheckoutApi.js';
 import { claimPaddleEvent, settlePaddleEvent } from './paddleInbox.js';
@@ -57,7 +59,10 @@ export class PaddleBillingWorker {
     this.checkoutApi = checkoutApi;
   }
 
-  private async prepareEvent(event: Event): Promise<Projection | undefined> {
+  private async prepareEvent(
+    event: Event,
+    correlation: { checkoutId?: string; shopId?: string },
+  ): Promise<Projection | undefined> {
     const { eventType, payload, environment } = event;
     const transactionId = paddleTransactionId.safeParse(
       eventType === 'subscription.created'
@@ -82,7 +87,11 @@ export class PaddleBillingWorker {
             isNull(paddleCheckoutIntents.closedAt),
           ),
         );
-      if (intent) return prepareCheckout(this.db, this.reader, intent);
+      if (intent) {
+        correlation.checkoutId = intent.id;
+        correlation.shopId = intent.shopId;
+        return prepareCheckout(this.db, this.reader, intent);
+      }
     }
     if (
       eventType === 'adjustment.created' ||
@@ -91,7 +100,7 @@ export class PaddleBillingWorker {
       const adjustmentSubscription = paddleSubscriptionId.safeParse(
         payload.subscription_id,
       );
-      if (!adjustmentSubscription.success) return;
+      if (!adjustmentSubscription.success) return undefined;
       const [adjustmentBilling] = await this.db
         .select()
         .from(shopBilling)
@@ -101,7 +110,8 @@ export class PaddleBillingWorker {
             eq(shopBilling.subscriptionId, adjustmentSubscription.data),
           ),
         );
-      if (!adjustmentBilling) return;
+      if (!adjustmentBilling) return undefined;
+      correlation.shopId = adjustmentBilling.shopId;
       return prepareSubscription(
         this.db,
         this.reader,
@@ -119,7 +129,7 @@ export class PaddleBillingWorker {
       (!eventType.startsWith('subscription.') &&
         !subscriptionTransactionEvents.includes(eventType))
     )
-      return;
+      return undefined;
     const [billing] = await this.db
       .select()
       .from(shopBilling)
@@ -129,20 +139,43 @@ export class PaddleBillingWorker {
           eq(shopBilling.subscriptionId, subscriptionId.data),
         ),
       );
-    if (billing)
+    if (billing) {
+      correlation.shopId = billing.shopId;
       return prepareSubscription(this.db, this.reader, billing, this.clock());
+    }
     return undefined;
   }
 
   async processEvent() {
+    const claimStarted = performance.now();
     const event = await claimPaddleEvent(
       this.db,
       this.environment,
       this.clock(),
     );
     if (!event) return false;
+    workerLogger.event(
+      {
+        event: 'billing_event_processed',
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        operation: 'billing.webhook',
+        billingMode: this.environment,
+        stage: 'claim',
+        outcome: 'claimed',
+        reason: 'none',
+        durationMs: Math.max(0, performance.now() - claimStarted),
+      },
+      { billingEventId: event.eventId },
+    );
+    const applyStarted = performance.now();
+    const correlation: {
+      billingEventId: string;
+      checkoutId?: string;
+      shopId?: string;
+    } = { billingEventId: event.eventId };
     try {
-      const apply = await this.prepareEvent(event);
+      const apply = await this.prepareEvent(event, correlation);
       const outcomeState = { applied: false };
       await this.db.transaction(async (transaction) => {
         const now = this.clock();
@@ -154,6 +187,24 @@ export class PaddleBillingWorker {
       });
       if (outcomeState.applied && apply?.cancelPending)
         throw new Error('Paddle refund cancellation was not confirmed');
+      workerLogger.event(
+        {
+          event: 'billing_event_processed',
+          timestamp: new Date().toISOString(),
+          level: 'info',
+          operation: 'billing.webhook',
+          billingMode: this.environment,
+          stage: 'application',
+          outcome: outcomeState.applied && apply ? 'applied' : 'skipped',
+          reason: outcomeState.applied
+            ? apply
+              ? 'none'
+              : 'no_work'
+            : 'stale_attempt',
+          durationMs: Math.max(0, performance.now() - applyStarted),
+        },
+        correlation,
+      );
     } catch (error) {
       this.report(
         {
@@ -163,7 +214,27 @@ export class PaddleBillingWorker {
         },
         error,
       );
-      await settlePaddleEvent(this.db, event, this.clock(), 'retry');
+      const retried = await settlePaddleEvent(
+        this.db,
+        event,
+        this.clock(),
+        'retry',
+      );
+      workerLogger.event(
+        {
+          event: 'billing_event_processed',
+          timestamp: new Date().toISOString(),
+          level: retried ? 'warn' : 'error',
+          operation: 'billing.webhook',
+          billingMode: this.environment,
+          stage: 'application',
+          outcome: retried ? 'retry_scheduled' : 'failed',
+          reason: 'unexpected_error',
+          durationMs: Math.max(0, performance.now() - applyStarted),
+          ...getSafeErrorDiagnostics(error, { operation: 'billing.webhook' }),
+        },
+        correlation,
+      );
     }
     return true;
   }
@@ -210,23 +281,31 @@ export class PaddleBillingWorker {
         .where(and(dueCheckouts, eq(paddleCheckoutIntents.id, id)))
         .returning();
       if (claimed)
-        await this.reconcile('checkout', async () => {
-          if (claimed.transactionId)
-            return prepareCheckout(this.db, this.reader, claimed);
-          if (!this.checkoutApi) return undefined;
-          const purchase = await recoverUnboundCheckout(
-            this.db,
-            this.checkoutApi,
-            claimed,
-          );
-          if (purchase && purchase.status !== 'canceled') {
-            return prepareCheckout(this.db, this.reader, {
-              ...claimed,
-              transactionId: purchase.id,
-            });
-          }
-          return undefined;
-        });
+        await this.reconcile(
+          'checkout',
+          async () => {
+            if (claimed.transactionId)
+              return prepareCheckout(this.db, this.reader, claimed);
+            if (!this.checkoutApi) return undefined;
+            const purchase = await recoverUnboundCheckout(
+              this.db,
+              this.checkoutApi,
+              claimed,
+            );
+            if (purchase && purchase.status !== 'canceled') {
+              return prepareCheckout(this.db, this.reader, {
+                ...claimed,
+                transactionId: purchase.id,
+              });
+            }
+            return undefined;
+          },
+          {
+            checkoutId: claimed.id,
+            shopId: claimed.shopId,
+            recovery: !claimed.transactionId,
+          },
+        );
     }
     for (const { shopId } of subscriptions) {
       const [claimed] = await this.db
@@ -235,8 +314,11 @@ export class PaddleBillingWorker {
         .where(and(dueSubscriptions, eq(shopBilling.shopId, shopId)))
         .returning();
       if (claimed)
-        await this.reconcile('subscription', () =>
-          prepareSubscription(this.db, this.reader, claimed, this.clock()),
+        await this.reconcile(
+          'subscription',
+          () =>
+            prepareSubscription(this.db, this.reader, claimed, this.clock()),
+          { shopId: claimed.shopId },
         );
     }
   }
@@ -244,7 +326,14 @@ export class PaddleBillingWorker {
   private async reconcile(
     operation: string,
     prepare: () => Promise<Projection | undefined>,
+    meta: { checkoutId?: string; shopId?: string; recovery?: boolean },
   ) {
+    const startedAt = performance.now();
+    const stage = meta.recovery ? 'recovery' : 'reconciliation';
+    const correlation = {
+      checkoutId: meta.checkoutId,
+      shopId: meta.shopId,
+    };
     try {
       const apply = await prepare();
       if (apply)
@@ -253,8 +342,41 @@ export class PaddleBillingWorker {
         );
       if (apply?.cancelPending)
         throw new Error('Paddle refund cancellation was not confirmed');
+      workerLogger.event(
+        {
+          event: 'billing_event_processed',
+          timestamp: new Date().toISOString(),
+          level: 'info',
+          operation: 'billing.reconcile',
+          billingMode: this.environment,
+          stage,
+          outcome: apply
+            ? meta.recovery
+              ? 'recovered'
+              : 'reconciled'
+            : 'skipped',
+          reason: apply ? 'none' : 'no_work',
+          durationMs: Math.max(0, performance.now() - startedAt),
+        },
+        correlation,
+      );
     } catch (error) {
       this.report({ environment: this.environment, operation }, error);
+      workerLogger.event(
+        {
+          event: 'billing_event_processed',
+          timestamp: new Date().toISOString(),
+          level: 'error',
+          operation: 'billing.reconcile',
+          billingMode: this.environment,
+          stage,
+          outcome: 'failed',
+          reason: 'unexpected_error',
+          durationMs: Math.max(0, performance.now() - startedAt),
+          ...getSafeErrorDiagnostics(error, { operation: 'billing.reconcile' }),
+        },
+        correlation,
+      );
     }
   }
 }
