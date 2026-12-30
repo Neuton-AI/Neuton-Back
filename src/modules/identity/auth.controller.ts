@@ -17,7 +17,11 @@ import { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import { env } from '../../env.js';
 import { parseRequest } from '../../http/parse-request.js';
-import type { HttpRequest } from '../../http/request-context.js';
+import {
+  bindRequestIdentity,
+  type HttpRequest,
+  setRequestCompletionReason,
+} from '../../http/request-context.js';
 import { AppError, forbidden, unauthorized } from '../../lib/errors.js';
 import { AuthService } from './auth.service.js';
 import type { GoogleAttemptBinding } from './google-attempts.js';
@@ -85,6 +89,25 @@ function googleCallbackResult(
     return { outcome: 'ready', completionId: result.completionId };
   }
   return { outcome: result.error, completionId: undefined };
+}
+
+function signInFailureReason(
+  error: AppError,
+):
+  | 'credentials_rejected'
+  | 'rate_limited'
+  | 'dependency_unavailable'
+  | undefined {
+  switch (error.statusCode) {
+    case 401:
+      return 'credentials_rejected';
+    case 429:
+      return 'rate_limited';
+    case 503:
+      return 'dependency_unavailable';
+    default:
+      return undefined;
+  }
 }
 
 @Controller('api/v1/auth')
@@ -182,10 +205,6 @@ export class AuthController {
           ? 'retry'
           : 'unavailable';
     }
-    request.log.info(
-      { event: 'google_callback', outcome },
-      'Google callback processed',
-    );
     const destination = googleCallbackDestination(
       page,
       outcome,
@@ -241,10 +260,6 @@ export class AuthController {
         { purpose, session },
         completionId,
       );
-      request.log.info(
-        { event: 'google_link_completed', userId: session.userId },
-        'Google link completed',
-      );
       return { outcome, destination: env.GOOGLE_LINK_REDIRECT_PATH };
     }
     const { outcome, secret, session } = await this.google.completeSignIn(
@@ -254,15 +269,7 @@ export class AuthController {
     );
     setSessionCookie(response, secret, session);
     clearContextCookie(response);
-    request.log.info(
-      {
-        event: 'google_sign_in_completed',
-        outcome,
-        userId: session.userId,
-        sessionId: session.id,
-      },
-      'Google sign-in completed',
-    );
+    bindRequestIdentity(request, { userId: session.userId });
     return { outcome, destination: '/dashboard' };
   }
 
@@ -270,19 +277,7 @@ export class AuthController {
   @HttpCode(204)
   async unlinkGoogle(@Req() request: HttpRequest) {
     const { session } = await this.current(request);
-    const { linkRemoved, revokedSessions } =
-      await this.auth.unlinkGoogle(session);
-    if (linkRemoved || revokedSessions > 0) {
-      request.log.info(
-        {
-          event: 'google_unlink_completed',
-          userId: session.userId,
-          linkRemoved,
-          revokedSessions,
-        },
-        'Google unlink completed',
-      );
-    }
+    await this.auth.unlinkGoogle(session);
   }
 
   private async credentialProof(request: HttpRequest) {
@@ -306,6 +301,7 @@ export class AuthController {
     if (!secret || !session) throw unauthorized();
     requireMatchingSession(request, session.id);
     protectSessionMutation(request, secret);
+    bindRequestIdentity(request, { userId: session.userId });
     return { secret, session };
   }
 
@@ -324,10 +320,7 @@ export class AuthController {
     );
     setSessionCookie(response, secret, session);
     clearContextCookie(response);
-    request.log.info(
-      { event: 'session_created', userId: user.id, sessionId: session.id },
-      'Session created',
-    );
+    bindRequestIdentity(request, { userId: user.id });
     return { user };
   }
 
@@ -341,18 +334,25 @@ export class AuthController {
   ) {
     const context = await this.credentialProof(request);
     const sourceIp = request.ip ?? request.socket.remoteAddress;
-    const { user, secret, session } = await this.auth.signin(
-      parseRequest(signinSchema, body),
-      sourceIp && ipKeyGenerator(sourceIp, 128),
-      context,
-      platformFromUserAgent(request.headers['user-agent']),
-    );
+    let result: Awaited<ReturnType<AuthService['signin']>>;
+    try {
+      result = await this.auth.signin(
+        parseRequest(signinSchema, body),
+        sourceIp && ipKeyGenerator(sourceIp, 128),
+        context,
+        platformFromUserAgent(request.headers['user-agent']),
+      );
+    } catch (error) {
+      if (error instanceof AppError) {
+        const reason = signInFailureReason(error);
+        if (reason) setRequestCompletionReason(request, reason);
+      }
+      throw error;
+    }
+    const { user, secret, session } = result;
     setSessionCookie(response, secret, session);
     clearContextCookie(response);
-    request.log.info(
-      { event: 'session_created', userId: user.id, sessionId: session.id },
-      'Session created',
-    );
+    bindRequestIdentity(request, { userId: user.id });
     return { user };
   }
 
@@ -365,10 +365,6 @@ export class AuthController {
       body,
     );
     await this.auth.addPassword(session, newPassword);
-    request.log.info(
-      { event: 'password_added', userId: session.userId },
-      'First password added',
-    );
   }
 
   @Post('session/renew')
@@ -379,17 +375,7 @@ export class AuthController {
   ) {
     const { secret, session } = await this.current(request);
     const { session: renewed, extended } = await this.sessions.renew(session);
-    if (extended) {
-      setSessionCookie(response, secret, renewed);
-      request.log.info(
-        {
-          event: 'session_renewed',
-          userId: session.userId,
-          sessionId: session.id,
-        },
-        'Session renewed',
-      );
-    }
+    if (extended) setSessionCookie(response, secret, renewed);
     return sessionMetadata(renewed);
   }
 
