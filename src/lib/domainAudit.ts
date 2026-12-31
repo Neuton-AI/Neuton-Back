@@ -8,17 +8,14 @@ const uuidSchema = z.uuid();
 
 const auditOperationMap: Partial<Record<AuditInput['eventType'], string>> = {
   RECIPE_CREATED: 'recipe.create',
+  RECIPE_UPDATED: 'recipe.edit',
+  RECIPE_VERIFIED: 'recipe.verify',
   RECIPE_ARCHIVED: 'recipe.archive',
-  RECEIPT_PROCESSED: 'receipt.verify',
+  RECEIPT_VERIFIED: 'receipt.verify',
   RECEIPT_UPDATED: 'receipt.edit',
 };
 
 function resolveAuditOperation(input: AuditInput): string {
-  if (input.eventType === 'RECIPE_UPDATED') {
-    return input.metadata?.action === 'verify'
-      ? 'recipe.verify'
-      : 'recipe.edit';
-  }
   return auditOperationMap[input.eventType] ?? 'http.request';
 }
 

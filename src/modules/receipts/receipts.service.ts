@@ -62,7 +62,7 @@ export class ReceiptsService {
         });
       } catch (error) {
         const operation =
-          input.eventType === 'RECEIPT_PROCESSED'
+          input.eventType === 'RECEIPT_VERIFIED'
             ? 'receipt.verify'
             : 'receipt.edit';
         const receiptId = uuidSchema.safeParse(input.resourceId).data;
@@ -125,7 +125,7 @@ export class ReceiptsService {
       input,
     );
     await this.audit(actor, {
-      eventType: 'RECEIPT_PROCESSED',
+      eventType: 'RECEIPT_VERIFIED',
       resourceId: id,
       metadata: { accepted: outcome.accepted, rejected: outcome.rejected },
     });
