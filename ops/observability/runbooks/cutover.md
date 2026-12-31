@@ -4,7 +4,7 @@
 
 1. Confirm paired candidate revisions (`Neuton-Back` + `Neuton-Front` listed in `ops/observability/evidence/acceptance.md`) passed all local unit, PostgreSQL, Redis, and production build checks.
 2. Provision Grafana Cloud folder **Neuton Observability**, render and import all 4 dashboards via `ops/observability/dashboards/render.ts`, and import `alerts/p1.yaml`, `alerts/p2.yaml`, `alerts/routes.yaml`, and `alerts/email.tmpl` with `${ALERT_EMAIL_TO}`.
-3. Verify Render environment variables (`TELEMETRY_OTLP_*`, `TELEMETRY_*_ENABLED`, `NEUTON_SERVICE_NAME`, `NEUTON_DEPLOYMENT_ENVIRONMENT`) and Cloudflare Pages variables (`VITE_FARO_COLLECTOR_URL`, `CF_PAGES_COMMIT_SHA`) are set.
+3. Verify Render environment variables (`TELEMETRY_OTLP_*`, `TELEMETRY_*_ENABLED`, `NEUTON_SERVICE_NAME`, `NEUTON_DEPLOYMENT_ENVIRONMENT`) and Cloudflare Pages variables (`VITE_BROWSER_FARO_COLLECTOR_URL`, `VITE_BROWSER_FARO_APP_KEY`, `PAGES_PROXY_GRAFANA_OTLP_LOGS_ENDPOINT`, `PAGES_PROXY_GRAFANA_OTLP_LOGS_AUTHORIZATION`, `PAGES_PROXY_LOGS_DEPLOYMENT_ENVIRONMENT`, `CF_PAGES_COMMIT_SHA`) are set. Store `PAGES_PROXY_GRAFANA_OTLP_LOGS_AUTHORIZATION` as a Pages Secret.
 
 ## Coordinated Rollout Sequence
 
