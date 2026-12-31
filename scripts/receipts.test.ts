@@ -1,3 +1,9 @@
+import type { AuditInput } from '../src/lib/audit.js';
+import { apiLogger } from '../src/lib/logger/index.js';
+import type { ActorContext } from '../src/modules/identity/contracts.js';
+import { ReceiptsPersistence } from '../src/modules/receipts/receipts.persistence.js';
+import { ReceiptsService } from '../src/modules/receipts/receipts.service.js';
+import { TEST_SHOP } from './support/receiptsApp.js';
 import { readTestResponseField } from './support/testResponse.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
@@ -68,4 +74,48 @@ test('Member can read receipt status and queue count but cannot correct or verif
   } finally {
     await h.close();
   }
+});
+
+class StubReceiptsPersistence extends ReceiptsPersistence {
+  override verify() {
+    return Promise.resolve({
+      receiptId: id,
+      status: 'verified' as const,
+      accepted: 3,
+      rejected: 1,
+      items: [],
+    });
+  }
+}
+
+test('ReceiptsService.verify records RECEIPT_VERIFIED with accepted and rejected counts', async () => {
+  const audits: AuditInput[] = [];
+  const persistence = new StubReceiptsPersistence();
+  const service = new ReceiptsService(persistence, undefined, (input) => {
+    audits.push(input);
+    return Promise.resolve();
+  });
+  const actor: ActorContext = {
+    shop: TEST_SHOP,
+    user: {
+      id: '11111111-1111-4111-8111-111111111111',
+      email: null,
+      fullName: null,
+      avatarUrl: null,
+    },
+    role: 'admin',
+    requestId: 'req-1',
+    traceId: 'trace-1',
+    ipAddress: '127.0.0.1',
+    log: apiLogger,
+  };
+
+  await service.verify(actor, id, { items: [{ id, accepted: true }] });
+
+  assert.equal(audits.length, 1);
+  const [firstAudit] = audits;
+  assert.ok(firstAudit);
+  assert.equal(firstAudit.eventType, 'RECEIPT_VERIFIED');
+  assert.equal(firstAudit.resourceId, id);
+  assert.deepEqual(firstAudit.metadata, { accepted: 3, rejected: 1 });
 });

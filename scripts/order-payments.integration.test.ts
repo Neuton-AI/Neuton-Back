@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { asc, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { z } from 'zod';
@@ -225,6 +226,42 @@ test('records versioned deposits and payments once and rejects stale or ineligib
     assert.equal(paid.order.paymentSummary.totalReceived, '200.00');
     assert.equal(paid.order.paymentHistory.length, 2);
     assert.equal(paid.order.status, 'processing');
+
+    const auditRows = await database
+      .select()
+      .from(schema.auditLogs)
+      .where(eq(schema.auditLogs.shopId, shopId))
+      .orderBy(asc(schema.auditLogs.createdAt));
+    assert.deepEqual(
+      auditRows.map((row) => ({
+        eventType: row.eventType,
+        resourceId: row.resourceId,
+        userId: row.userId,
+        metadata: row.metadata,
+      })),
+      [
+        {
+          eventType: 'ORDER_DEPOSIT_RECEIVED',
+          resourceId: orderId,
+          userId,
+          metadata: {
+            kind: 'deposit',
+            amount: '50.00',
+            occurredAt: '2026-11-21T10:00:00.000Z',
+          },
+        },
+        {
+          eventType: 'ORDER_PAYMENT_RECEIVED',
+          resourceId: orderId,
+          userId,
+          metadata: {
+            kind: 'payment',
+            amount: '150.00',
+            occurredAt: '2026-11-21T10:00:00.000Z',
+          },
+        },
+      ],
+    );
 
     await connection`UPDATE orders SET total_amount = '240.00' WHERE id = ${orderId}`;
     const edited = await snapshot();

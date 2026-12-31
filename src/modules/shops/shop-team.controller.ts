@@ -74,6 +74,13 @@ export class ShopTeamController {
     );
   }
 
+  @Post('leave')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  leaveShop(@CurrentActor() actor: ActorContext) {
+    return this.team.leaveShop(actor);
+  }
+
   @Post('accounts/search')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')

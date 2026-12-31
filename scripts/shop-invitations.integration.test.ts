@@ -1190,3 +1190,82 @@ test('invitations resolve once across shop management and zero-shop recipient ro
     await connection.end();
   }
 });
+
+test('non-owner members can leave a shop with SHOP_MEMBER_LEFT audit while owners are blocked', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 30000,
+}, async () => {
+  const events: unknown[] = [];
+  const { app, api, account, shop } = await invitationFixture((event) =>
+    events.push(event),
+  );
+  const connection = postgres(requireTestValue(testDatabaseUrl));
+  try {
+    const owner = await account('Leave Owner');
+    const admin = await account('Leave Admin');
+    const member = await account('Leave Member');
+    const shopId = await shop(owner, 'Leave Test Shop');
+    const inserted = await connection<{ id: string; user_id: string }[]>`
+      INSERT INTO shop_members (shop_id, user_id, role) VALUES
+        (${shopId}, ${admin.id}, 'admin'),
+        (${shopId}, ${member.id}, 'member')
+      RETURNING id, user_id
+    `;
+    const adminMembership = inserted.find(
+      ({ user_id }) => user_id === admin.id,
+    );
+    const memberMembership = inserted.find(
+      ({ user_id }) => user_id === member.id,
+    );
+    assert.ok(adminMembership && memberMembership);
+
+    const leave = (actor: typeof owner) =>
+      api
+        .post('/api/v1/shop/team/leave')
+        .set({ ...actor.headers, 'X-Shop-Id': shopId });
+
+    await leave(owner).expect(403);
+    await leave(member).expect(204);
+    await leave(admin).expect(204);
+
+    const remaining = await connection<{ user_id: string; role: string }[]>`
+      SELECT user_id, role FROM shop_members WHERE shop_id = ${shopId}
+    `;
+    assert.deepEqual([...remaining], [{ user_id: owner.id, role: 'owner' }]);
+
+    const audits = await connection<
+      {
+        event_type: string;
+        user_id: string;
+        resource_id: string;
+        metadata: { memberUserId: string; previousRole: string };
+      }[]
+    >`
+      SELECT event_type, user_id, resource_id, metadata
+      FROM audit_logs
+      WHERE shop_id = ${shopId} AND event_type = 'SHOP_MEMBER_LEFT'
+      ORDER BY created_at ASC
+    `;
+    assert.deepEqual(
+      [...audits],
+      [
+        {
+          event_type: 'SHOP_MEMBER_LEFT',
+          user_id: member.id,
+          resource_id: memberMembership.id,
+          metadata: { memberUserId: member.id, previousRole: 'member' },
+        },
+        {
+          event_type: 'SHOP_MEMBER_LEFT',
+          user_id: admin.id,
+          resource_id: adminMembership.id,
+          metadata: { memberUserId: admin.id, previousRole: 'admin' },
+        },
+      ],
+    );
+    assert.ok(events.length >= 2);
+  } finally {
+    await app.close();
+    await connection.end();
+  }
+});

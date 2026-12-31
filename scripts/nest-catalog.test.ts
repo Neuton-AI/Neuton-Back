@@ -551,7 +551,10 @@ test('recipe verification saves user corrections atomically and rejects repeated
       database.calls.every((call) => call.inTransaction),
       true,
     );
-    assert.deepEqual(nest.audits[0]?.metadata, { action: 'verify' });
+    const [firstAudit] = nest.audits;
+    assert.ok(firstAudit);
+    assert.equal(firstAudit.eventType, 'RECIPE_VERIFIED');
+    assert.equal(firstAudit.resourceId, recipe.id);
     assert.equal(
       (
         await request(nest.app.getHttpServer())

@@ -281,6 +281,7 @@ export const httpRouteSchema = z.enum([
   '/api/v1/shop/team/accounts/search',
   '/api/v1/shop/team/invitations',
   '/api/v1/shop/team/invitations/:invitationId',
+  '/api/v1/shop/team/leave',
   '/api/v1/shop/team/members',
   '/api/v1/shop/team/members/:membershipId',
   '/api/v1/shops',

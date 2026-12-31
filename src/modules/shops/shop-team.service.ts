@@ -58,7 +58,7 @@ async function lockActingMembership(tx: Transaction, actor: ActorContext) {
   const [shop] = await lockShop(tx, actor.shop.id);
   if (!shop) throw notFound('Shop not found');
   const [membership] = await tx
-    .select({ role: shopMembers.role })
+    .select({ id: shopMembers.id, role: shopMembers.role })
     .from(shopMembers)
     .where(
       and(
@@ -230,6 +230,33 @@ export class ShopTeamService {
           resourceId: member.id,
           ipAddress: actor.ipAddress,
           metadata: { memberUserId: member.userId, previousRole: member.role },
+        },
+        tx,
+      );
+    });
+    this.events.changed(actor.shop.id);
+  }
+
+  async leaveShop(actor: ActorContext): Promise<void> {
+    await this.database.transaction(async (tx) => {
+      const actingMembership = await lockActingMembership(tx, actor);
+      if (actingMembership.role === 'owner') {
+        throw forbidden('Shop owners cannot leave their shop.');
+      }
+      await tx
+        .delete(shopMembers)
+        .where(eq(shopMembers.id, actingMembership.id));
+      await recordAudit(
+        {
+          shopId: actor.shop.id,
+          userId: actor.user.id,
+          eventType: 'SHOP_MEMBER_LEFT',
+          resourceId: actingMembership.id,
+          ipAddress: actor.ipAddress,
+          metadata: {
+            memberUserId: actor.user.id,
+            previousRole: actingMembership.role,
+          },
         },
         tx,
       );

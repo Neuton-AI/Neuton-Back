@@ -207,10 +207,9 @@ export class RecipeService {
       await this.audit.record(actor, {
         shopId: actor.shop.id,
         userId: actor.user.id,
-        eventType: 'RECIPE_UPDATED',
+        eventType: 'RECIPE_VERIFIED',
         resourceId: id,
         ipAddress: actor.ipAddress,
-        metadata: { action: 'verify' },
       });
     });
     return { recipe };
