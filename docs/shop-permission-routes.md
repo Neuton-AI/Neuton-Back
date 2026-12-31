@@ -77,6 +77,7 @@ Sync writes go through the individual document routes above. Queued mutations to
 | `GET /api/v1/shop/team/members` | `team.view` for the roster, including the Owner. | [Team integration](../scripts/shop-invitations.integration.test.ts) |
 | `PATCH /api/v1/shop/team/members/:membershipId` | `team.promote_member` or `team.demote_admin`, based on the locked target role. | [Team integration](../scripts/shop-invitations.integration.test.ts) |
 | `DELETE /api/v1/shop/team/members/:membershipId` | `team.remove_member` or `team.remove_admin`, based on the locked target role. | [Team integration](../scripts/shop-invitations.integration.test.ts) |
+| `POST /api/v1/shop/team/leave` | Active non-owner membership (`member` or `admin`). Deletes the caller's own membership and records `SHOP_MEMBER_LEFT`; owners are rejected with 403. | [Team integration](../scripts/shop-invitations.integration.test.ts) |
 | `POST /api/v1/shop/team/accounts/search` | Either `team.invite_member` or `team.invite_admin`. Account eligibility is scoped to this shop. | [Team integration](../scripts/shop-invitations.integration.test.ts) |
 | `GET /api/v1/shop/team/invitations` | `team.view_invitations` for both offered roles. | [Team integration](../scripts/shop-invitations.integration.test.ts) |
 | `POST /api/v1/shop/team/invitations` | `team.invite_member` or `team.invite_admin`, based on the validated offered role. | [Team integration](../scripts/shop-invitations.integration.test.ts) |
