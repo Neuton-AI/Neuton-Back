@@ -31,22 +31,22 @@ Task 1: Update AuditEvent union (add 6, remove 7)
 ## Task List
 
 ### Phase 1: Foundation
-- [ ] **Task 1:** Update `AuditEvent` union in `Neuton-Back/src/lib/audit.ts` (add 6 new events, remove 7 unused/replaced events)
+- [x] **Task 1:** Update `AuditEvent` union in `Neuton-Back/src/lib/audit.ts` (add 6 new events, remove 7 unused/replaced events)
 
 ### Phase 2: Backend Audit Events & Leave-Shop API
-- [ ] **Task 2:** Emit `RECIPE_VERIFIED` and `RECEIPT_VERIFIED` in verification services + tests
-- [ ] **Task 3:** Emit `ORDER_DEPOSIT_RECEIVED`, `ORDER_PAYMENT_RECEIVED`, and `ORDER_REFUNDED` in `orders.service.ts` + tests
-- [ ] **Task 4:** Implement `POST /api/v1/shop/team/leave` and `leaveShop()` emitting `SHOP_MEMBER_LEFT` + tests
+- [x] **Task 2:** Emit `RECIPE_VERIFIED` and `RECEIPT_VERIFIED` in verification services + tests
+- [x] **Task 3:** Emit `ORDER_DEPOSIT_RECEIVED`, `ORDER_PAYMENT_RECEIVED`, and `ORDER_REFUNDED` in `orders.service.ts` + tests
+- [x] **Task 4:** Implement `POST /api/v1/shop/team/leave` and `leaveShop()` emitting `SHOP_MEMBER_LEFT` + tests
 
 ### Checkpoint: Backend Complete
-- [ ] `Neuton-Back`: focused tests, `npm run check:all`, and `npm run verify` pass
+- [x] `Neuton-Back`: focused tests, `npm run check:all`, and `npm run verify` pass
 
 ### Phase 3: Frontend Leave-Shop UI
-- [ ] **Task 5:** Implement `useLeaveShop`, `LeaveShopDialog`, MSW handler, and `ShopSettingsPage` non-owner danger zone + component tests
+- [x] **Task 5:** Implement `useLeaveShop`, `LeaveShopDialog`, MSW handler, and `ShopSettingsPage` non-owner danger zone + component tests
 
 ### Checkpoint: Complete
-- [ ] `Neuton-Front`: `ShopSettingsPage.test.tsx`, `npm run check:all`, and `npm run verify` pass
-- [ ] `Neuton-Back` + `Neuton-Front` diffs reviewed against `SPEC-audit-log-events-and-leave-shop.md`
+- [x] `Neuton-Front`: `ShopSettingsPage.test.tsx`, `npm run check:all`, and `npm run verify` pass
+- [x] `Neuton-Back` + `Neuton-Front` diffs reviewed against `SPEC-audit-log-events-and-leave-shop.md`
 
 ## Risks and Mitigations
 
