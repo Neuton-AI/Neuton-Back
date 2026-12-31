@@ -1,0 +1,146 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: neuton-p1-critical
+    folder: Neuton Observability
+    interval: 1m
+    rules:
+      - uid: neuton_p1_api_5xx_ratio
+        title: "[P1] API sustained 5xx error ratio (>5%)"
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p1
+          failure_family: api_5xx
+          service_name: neuton-api
+        annotations:
+          summary: "Sustained HTTP 5xx ratio exceeded 5% over 5m (min 20 requests)."
+          first_action: "Open Production Overview, compare against latest Verified Releases annotation, and inspect top errorCode/fingerprint."
+          dashboard_url: "/d/neuton-overview?var-environment={{ $labels.deployment_environment_name }}&var-service=neuton-api"
+          runbook_url: "ops/observability/runbooks/p1.md#api-5xx"
+        data:
+          - refId: A
+            datasourceUid: ${DS_MIMIR}
+            model:
+              expr: "(sum(increase(neuton_http_requests_total{deployment_environment_name=\"production\", service_name=\"neuton-api\", neuton_operation_class!=\"probe\", neuton_outcome=\"server_error\"}[5m])) / clamp_min(sum(increase(neuton_http_requests_total{deployment_environment_name=\"production\", service_name=\"neuton-api\", neuton_operation_class!=\"probe\"}[5m])), 1)) and (sum(increase(neuton_http_requests_total{deployment_environment_name=\"production\", service_name=\"neuton-api\", neuton_operation_class!=\"probe\"}[5m])) >= 20)"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.05]
+
+      - uid: neuton_p1_database_failure
+        title: "[P1] PostgreSQL sustained query failures"
+        condition: C
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p1
+          failure_family: database_unavailable
+          service_name: neuton-api
+        annotations:
+          summary: "Observed PostgreSQL query failures exceeded threshold over 3m."
+          first_action: "Open Dependencies dashboard, inspect PostgreSQL latency/error spikes and sqlState distribution."
+          dashboard_url: "/d/neuton-dependencies?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p1.md#database-failure"
+        data:
+          - refId: A
+            datasourceUid: ${DS_MIMIR}
+            model:
+              expr: "sum(increase(neuton_database_query_operations_total{deployment_environment_name=\"production\", neuton_outcome=\"failure\"}[5m])) >= 10"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+
+      - uid: neuton_p1_quota_recovery_failed
+        title: "[P1] Failed quota compensation or recovery"
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p1
+          failure_family: quota_recovery_failed
+          service_name: neuton-worker
+        annotations:
+          summary: "Quota release or sweep compensation failed with unresolved holds."
+          first_action: "Open Document Processing dashboard and inspect quota_outcome_recorded where outcome=failed."
+          dashboard_url: "/d/neuton-documents?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p1.md#quota-recovery"
+        data:
+          - refId: A
+            datasourceUid: ${DS_LOKI}
+            model:
+              expr: "sum(count_over_time({service_name=~\"neuton-api|neuton-worker\", deployment_environment_name=\"production\"} | json | event=\"quota_outcome_recorded\" | outcome=\"failed\" [10m])) >= 3"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+
+      - uid: neuton_p1_live_billing_failure
+        title: "[P1] Persistent live Paddle billing failures"
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p1
+          failure_family: billing_live_failure
+          service_name: neuton-worker
+        annotations:
+          summary: "Persistent live-mode billing processing failures (sandbox excluded)."
+          first_action: "Inspect billing_event_processed with billingMode=live and stage in [application, reconciliation, recovery]."
+          dashboard_url: "/d/neuton-investigation?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p1.md#live-billing"
+        data:
+          - refId: A
+            datasourceUid: ${DS_LOKI}
+            model:
+              expr: "sum(count_over_time({service_name=~\"neuton-api|neuton-worker\", deployment_environment_name=\"production\"} | json | event=\"billing_event_processed\" | billingMode=\"live\" | outcome=\"failed\" [10m])) >= 2"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+
+      - uid: neuton_p1_extraction_credentials_or_credit
+        title: "[P1] Systemic document extraction credential or credit failure"
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p1
+          failure_family: extraction_systemic
+          service_name: neuton-worker
+        annotations:
+          summary: "Document extraction provider rejected credentials or exhausted credits."
+          first_action: "Verify provider API key and billing quota; check circuit_breaker_transition on document_extraction."
+          dashboard_url: "/d/neuton-dependencies?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p1.md#extraction-systemic"
+        data:
+          - refId: A
+            datasourceUid: ${DS_MIMIR}
+            model:
+              expr: "sum(increase(neuton_dependency_operations_total{deployment_environment_name=\"production\", neuton_dependency=\"document_extraction\", neuton_reason=~\"credentials_rejected|credit_exhausted\"}[5m])) >= 2"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]

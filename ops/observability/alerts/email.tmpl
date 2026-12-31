@@ -1,0 +1,22 @@
+{{ define "neuton.email.subject" -}}
+[{{ .Status | toUpper }}][{{ .CommonLabels.severity | toUpper }}] {{ .CommonLabels.service_name }} ({{ .CommonLabels.deployment_environment_name }}): {{ .CommonLabels.failure_family }}
+{{- end }}
+
+{{ define "neuton.email.body" -}}
+Status: {{ .Status | toUpper }}
+Severity: {{ .CommonLabels.severity | toUpper }}
+Service: {{ .CommonLabels.service_name }}
+Environment: {{ .CommonLabels.deployment_environment_name }}
+Failure Family: {{ .CommonLabels.failure_family }}
+Alert Count: {{ len .Alerts }}
+{{ range .Alerts -}}
+---
+Symptom: {{ .Annotations.summary }}
+Window: started {{ .StartsAt.Format "2006-01-02T15:04:05Z" }}{{ if not .EndsAt.IsZero }} ended {{ .EndsAt.Format "2006-01-02T15:04:05Z" }}{{ end }}
+{{ if .Labels.version }}Version: {{ .Labels.version }}{{ end }}
+First Action: {{ .Annotations.first_action }}
+Dashboard: {{ .Annotations.dashboard_url }}
+Runbook: {{ .Annotations.runbook_url }}
+{{ end -}}
+Note: Customer identifiers, financial totals, raw exception text, and secrets are intentionally excluded from email notifications. Open the authorized Investigation dashboard in Grafana for scoped lookup.
+{{- end }}

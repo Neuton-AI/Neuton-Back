@@ -1,0 +1,67 @@
+{
+  "uid": "neuton-investigation",
+  "title": "Neuton — Incident Investigation (Authorized)",
+  "schemaVersion": 39,
+  "tags": ["neuton", "observability", "investigation"],
+  "time": { "from": "now-24h", "to": "now" },
+  "templating": {
+    "list": [
+      { "name": "diagnostic_id", "type": "textbox", "label": "Diagnostic ID", "query": "" },
+      { "name": "trace_id", "type": "textbox", "label": "Trace ID", "query": "" },
+      { "name": "request_id", "type": "textbox", "label": "Request ID", "query": "" },
+      { "name": "shop_id", "type": "textbox", "label": "Shop ID", "query": "" },
+      { "name": "user_id", "type": "textbox", "label": "User ID", "query": "" },
+      { "name": "document_id", "type": "textbox", "label": "Receipt / Recipe / Order ID", "query": "" },
+      { "name": "upload_id", "type": "textbox", "label": "Upload ID", "query": "" },
+      { "name": "job_run_id", "type": "textbox", "label": "Job Run ID", "query": "" },
+      { "name": "sync_run_id", "type": "textbox", "label": "Sync Run ID", "query": "" },
+      { "name": "mutation_id", "type": "textbox", "label": "Mutation ID", "query": "" },
+      { "name": "billing_event_id", "type": "textbox", "label": "Billing Event / Checkout ID", "query": "" },
+      { "name": "error_code", "type": "textbox", "label": "Error Code", "query": "" },
+      { "name": "fingerprint", "type": "textbox", "label": "Fingerprint", "query": "" },
+      { "name": "version", "type": "textbox", "label": "Revision SHA", "query": "" }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Correlated Structured Events (Works Without Tempo)",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "fieldConfig": { "defaults": { "noValue": "No matching records in selected time range" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=~\"$service\", deployment_environment_name=\"$environment\"} | json | diagnosticId=~\"(?i).*$diagnostic_id.*\" | trace_id=~\"(?i).*$trace_id.*\" | requestId=~\"(?i).*$request_id.*\" | shopId=~\"(?i).*$shop_id.*\" | userId=~\"(?i).*$user_id.*\" | uploadId=~\"(?i).*$upload_id.*\" | jobRunId=~\"(?i).*$job_run_id.*\" | syncRunId=~\"(?i).*$sync_run_id.*\" | mutationId=~\"(?i).*$mutation_id.*\" | billingEventId=~\"(?i).*$billing_event_id.*\" | errorCode=~\"(?i).*$error_code.*\" | fingerprint=~\"(?i).*$fingerprint.*\" | version=~\"(?i).*$version.*\""
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Receipt / Recipe / Order Entity Timeline",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "fieldConfig": { "defaults": { "noValue": "No matching entity records in selected time range" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=~\"$service\", deployment_environment_name=\"$environment\"} | json | receiptId=\"$document_id\" or recipeId=\"$document_id\" or orderId=\"$document_id\""
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Sampled Trace Detail (Tempo — Optional)",
+      "type": "traces",
+      "datasource": { "type": "tempo", "uid": "${DS_TEMPO}" },
+      "fieldConfig": { "defaults": { "noValue": "Trace not retained (unsampled or outside retention)" } },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "traceql",
+          "query": "{ resource.deployment.environment.name=\"$environment\" && trace:id=\"$trace_id\" }"
+        }
+      ]
+    }
+  ]
+}

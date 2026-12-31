@@ -1,0 +1,72 @@
+{
+  "uid": "neuton-overview",
+  "title": "Neuton — Production Overview",
+  "schemaVersion": 39,
+  "tags": ["neuton", "observability", "overview"],
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP Throughput (Unsampled, Excludes Healthy Probes)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+      "fieldConfig": { "defaults": { "unit": "reqps", "noValue": "No observed traffic" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (neuton_outcome) (rate(neuton_http_requests_total{deployment_environment_name=\"$environment\", service_name=~\"$service\", neuton_operation_class!=\"probe\"}[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Server Error Ratio (5xx, Min 20 Requests / 5m)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "noValue": "Insufficient data (<20 req/5m)" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(increase(neuton_http_requests_total{deployment_environment_name=\"$environment\", service_name=~\"$service\", neuton_operation_class!=\"probe\", neuton_outcome=\"server_error\"}[5m])) / clamp_min(sum(increase(neuton_http_requests_total{deployment_environment_name=\"$environment\", service_name=~\"$service\", neuton_operation_class!=\"probe\"}[5m])), 1)) and (sum(increase(neuton_http_requests_total{deployment_environment_name=\"$environment\", service_name=~\"$service\", neuton_operation_class!=\"probe\"}[5m])) >= 20)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Interactive HTTP p95 Latency (Excludes Probes & SSE Streams)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+      "fieldConfig": { "defaults": { "unit": "s", "noValue": "No observed traffic" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, service_name) (rate(neuton_http_request_duration_seconds_bucket{deployment_environment_name=\"$environment\", service_name=~\"$service\", neuton_operation_class!=\"probe\", neuton_operation_class!=\"stream\"}[5m])))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Observed Incidents & Independent Failures",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=~\"$service\", deployment_environment_name=\"$environment\"} | json | level=~\"error|fatal\""
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Active Service Revisions & Verified Releases",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=~\"$service\", deployment_environment_name=\"$environment\"} | json | event=~\"deployment_succeeded|process_started\""
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "invariants": {
+    "sessionIdsSuppressed": true,
+    "noReplayOnOutage": true,
+    "operatorControlledOnly": true
+  },
+  "meters": {
+    "logsGb": {
+      "unit": "GB/month",
+      "allowance": 50,
+      "operatingBudget": 35
+    },
+    "tracesGb": {
+      "unit": "GB/month",
+      "allowance": 50,
+      "operatingBudget": 35
+    },
+    "activeSeries": {
+      "unit": "series",
+      "allowance": 10000,
+      "operatingBudget": 6000
+    },
+    "faroSessions": {
+      "unit": "sessions/month",
+      "allowance": 50000,
+      "operatingBudget": 35000
+    }
+  },
+  "bands": [
+    {
+      "id": "normal",
+      "minShare": 0,
+      "maxShare": 0.6,
+      "action": "Normal operation"
+    },
+    {
+      "id": "review",
+      "minShare": 0.6,
+      "maxShare": 0.75,
+      "action": "Review growth and top volume contributors"
+    },
+    {
+      "id": "warn_lower_routine",
+      "minShare": 0.75,
+      "maxShare": 0.85,
+      "action": "Send email warning and lower routine sampling volume"
+    },
+    {
+      "id": "aggressive_reduce",
+      "minShare": 0.85,
+      "maxShare": 0.95,
+      "action": "Aggressively reduce low-value trace sampling at eligible roots"
+    },
+    {
+      "id": "preserve_critical",
+      "minShare": 0.95,
+      "maxShare": null,
+      "action": "Preserve critical signals and cut discretionary ingestion immediately"
+    }
+  ],
+  "representativeLoad": {
+    "elapsedDays": 10,
+    "baseline": {
+      "serverLogsGb": 4.2,
+      "browserLogsGb": 1.1,
+      "serverTracesGb": 5.4,
+      "browserTracesGb": 0.9,
+      "peakActiveSeries": 2400,
+      "histogramBucketsPerMetric": 15,
+      "faroSessions": 6500
+    },
+    "reducedRoutineSampling": {
+      "serverLogsGb": 2.8,
+      "browserLogsGb": 0.6,
+      "serverTracesGb": 2.1,
+      "browserTracesGb": 0.3,
+      "peakActiveSeries": 2400,
+      "faroSessions": 6500,
+      "criticalSignalsPreserved": true
+    }
+  }
+}

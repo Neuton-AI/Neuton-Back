@@ -1,0 +1,39 @@
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: neuton-ops-email
+    receivers:
+      - uid: neuton-ops-email-receiver
+        type: email
+        disableResolveMessage: false
+        settings:
+          addresses: "${ALERT_EMAIL_TO}"
+          singleEmail: true
+          subject: "{{ template \"neuton.email.subject\" . }}"
+          message: "{{ template \"neuton.email.body\" . }}"
+
+policies:
+  - orgId: 1
+    receiver: neuton-ops-email
+    group_by:
+      - alertname
+      - severity
+      - failure_family
+      - service_name
+      - deployment_environment_name
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
+    routes:
+      - receiver: neuton-ops-email
+        matchers:
+          - severity = p1
+        group_wait: 15s
+        group_interval: 2m
+        repeat_interval: 1h
+      - receiver: neuton-ops-email
+        matchers:
+          - severity = p2
+        group_wait: 1m
+        group_interval: 10m
+        repeat_interval: 6h

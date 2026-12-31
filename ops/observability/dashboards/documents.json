@@ -1,0 +1,69 @@
+{
+  "uid": "neuton-documents",
+  "title": "Neuton — Document Processing & Quota",
+  "schemaVersion": 39,
+  "tags": ["neuton", "observability", "documents"],
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Upload Dispatch Outcomes (Queued, Reused, Retried, Unavailable)",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (dispatchOutcome) (count_over_time({service_name=\"neuton-api\", deployment_environment_name=\"$environment\"} | json | event=\"http_request_completed\" | dispatchOutcome!=\"\" [5m]))"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Document Processing Outcomes & Model Fallback (Receipts & Recipes)",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind, outcome, fallback) (count_over_time({service_name=\"neuton-worker\", deployment_environment_name=\"$environment\"} | json | event=\"document_processing_completed\" [5m]))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Worker Attempt Transitions (Completed, Retry, Terminal, Stalled, Recovered)",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind, outcome) (count_over_time({service_name=\"neuton-worker\", deployment_environment_name=\"$environment\"} | json | event=\"worker_attempt_completed\" [5m]))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Independent Quota Outcomes & Delayed Recovery",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (operation, outcome) (count_over_time({service_name=~\"neuton-api|neuton-worker\", deployment_environment_name=\"$environment\"} | json | event=\"quota_outcome_recorded\" [5m]))"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Transaction Settlement & Failure Persistence",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=\"neuton-worker\", deployment_environment_name=\"$environment\"} | json | event=~\"db_transaction_settled|document_processing_completed\" | outcome!=\"committed\" | outcome!=\"success\""
+        }
+      ]
+    }
+  ]
+}
