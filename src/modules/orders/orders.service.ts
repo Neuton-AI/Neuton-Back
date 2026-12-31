@@ -512,6 +512,25 @@ export class OrdersService {
       ...input,
       recordedByUserId: actor.user.id,
     });
+    const eventType =
+      input.kind === 'deposit'
+        ? 'ORDER_DEPOSIT_RECEIVED'
+        : 'ORDER_PAYMENT_RECEIVED';
+    await recordAudit(
+      {
+        shopId: actor.shop.id,
+        userId: actor.user.id,
+        eventType,
+        resourceId: order.id,
+        ipAddress: actor.ipAddress,
+        metadata: {
+          kind: input.kind,
+          amount: input.amount,
+          occurredAt: input.occurredAt.toISOString(),
+        },
+      },
+      this.transaction,
+    );
     return this.readDetail(actor, id);
   }
   async recordRefund(
@@ -539,6 +558,20 @@ export class OrdersService {
       occurredAt: input.occurredAt,
       recordedByUserId: actor.user.id,
     });
+    await recordAudit(
+      {
+        shopId: actor.shop.id,
+        userId: actor.user.id,
+        eventType: 'ORDER_REFUNDED',
+        resourceId: order.id,
+        ipAddress: actor.ipAddress,
+        metadata: {
+          amount: summary.refundDue,
+          occurredAt: input.occurredAt.toISOString(),
+        },
+      },
+      this.transaction,
+    );
     return this.readDetail(actor, id);
   }
   async cancel(

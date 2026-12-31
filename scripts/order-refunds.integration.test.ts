@@ -226,6 +226,29 @@ test('records the full refund once from received money and publishes the updated
       stored.filter((payment) => payment.kind === 'refund').length,
       1,
     );
+    const refundAudits = await database
+      .select()
+      .from(schema.auditLogs)
+      .where(eq(schema.auditLogs.shopId, shopId));
+    assert.deepEqual(
+      refundAudits.map((row) => ({
+        eventType: row.eventType,
+        resourceId: row.resourceId,
+        userId: row.userId,
+        metadata: row.metadata,
+      })),
+      [
+        {
+          eventType: 'ORDER_REFUNDED',
+          resourceId: orderId,
+          userId,
+          metadata: {
+            amount: '200.00',
+            occurredAt: '2026-11-21T10:00:00.000Z',
+          },
+        },
+      ],
+    );
   } finally {
     await Promise.all([owner.close(), admin.close(), member.close()]);
     await connection`DELETE FROM order_payments WHERE order_id = ${orderId}`;
