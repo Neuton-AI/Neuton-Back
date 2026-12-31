@@ -1,7 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { parseRequest } from '../../http/parse-request.js';
+import { setSyncCompletion } from '../../http/request-context.js';
 import { AppError, badRequest, forbidden, notFound } from '../../lib/errors.js';
+import { getSafeErrorDiagnostics } from '../../lib/logger/diagnostics.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import { requireShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
@@ -27,8 +29,34 @@ export class SyncService {
   constructor(@Inject(SyncPersistence) persistence: SyncPersistence) {
     this.persistence = persistence;
   }
-  changes(actor: ActorContext, request: ChangesRequest) {
-    return this.persistence.changes(actor.shop.id, actor.user.id, request);
+  async changes(actor: ActorContext, request: ChangesRequest) {
+    setSyncCompletion(actor, { operation: 'sync.changes' });
+    const response = await this.persistence.changes(
+      actor.shop.id,
+      actor.user.id,
+      request,
+    );
+    if (response.status === 'reset') {
+      const { resetReason, ...body } = response;
+      setSyncCompletion(actor, {
+        operation: 'sync.changes',
+        syncOutcome: 'reset',
+        reason: resetReason,
+        pageCount: 0,
+        documentCount: 0,
+        hasMore: false,
+      });
+      return body;
+    }
+    setSyncCompletion(actor, {
+      operation: 'sync.changes',
+      syncOutcome:
+        response.documents.length || response.page ? 'changes' : 'unchanged',
+      pageCount: 1,
+      documentCount: response.documents.length,
+      hasMore: response.page !== null,
+    });
+    return response;
   }
   async snapshot<T extends object>(
     actor: ActorContext,
@@ -36,6 +64,7 @@ export class SyncService {
     id: string,
     read: () => Promise<T>,
   ) {
+    setSyncCompletion(actor, { operation: 'sync.snapshot' });
     requireShopPermission(actor, documentReadPermissions[kind]);
     for (let attempt = 0; attempt < 3; attempt++) {
       const before = await this.persistence.version(actor.shop.id, kind, id);
@@ -55,6 +84,7 @@ export class SyncService {
     input: Omit<SyncMutation, 'action'> & Partial<Pick<SyncMutation, 'action'>>,
     operation: MutationOperation<T>,
   ): Promise<{ status: number; body: unknown }> {
+    setSyncCompletion(actor, { operation: 'sync.mutation' });
     const { action, projectResponse } = input;
     if (!action) throw forbidden();
     requireShopPermission(actor, action.permission);
@@ -80,8 +110,20 @@ export class SyncService {
       }
       throw error;
     }
-    if (!projectResponse) return result;
-    return { ...result, body: projectResponse(actor, result.body) };
+    const response = projectResponse
+      ? { ...result, body: projectResponse(actor, result.body) }
+      : result;
+    const body = result.body;
+    const conflict =
+      typeof body === 'object' &&
+      body !== null &&
+      'syncConflict' in body &&
+      body.syncConflict === true;
+    setSyncCompletion(actor, {
+      operation: 'sync.mutation',
+      syncOutcome: conflict ? 'conflict' : 'applied',
+    });
+    return response;
   }
 
   private async commitMutation<T>(
@@ -94,6 +136,7 @@ export class SyncService {
       throw badRequest('A create mutation has no base version');
     }
     const id = parseRequest(z.guid(), mutationId);
+    setSyncCompletion(actor, { operation: 'sync.mutation', mutationId: id });
     const parsedVersion = parseRequest(syncVersionSchema, version);
     const parsed: ParsedSyncMutation = {
       ...request,
@@ -111,7 +154,7 @@ export class SyncService {
     const run = () => {
       effects.length = 0;
       attempts++;
-      if (attempts > 1) {
+      if (attempts > 1 && input.kind !== 'order') {
         actor.log.info(
           {
             event: 'sync_transaction_retry',
@@ -141,17 +184,44 @@ export class SyncService {
     for (const effect of effects) {
       try {
         await effect();
-      } catch {
-        actor.log.error(
-          { event: 'sync_commit_effect_failed' },
-          'post-commit effect failed',
-        );
+      } catch (error) {
+        if (input.kind === 'order') {
+          const operation = 'order.sync_mutation';
+          actor.log.event(
+            {
+              ...getSafeErrorDiagnostics(error, {
+                operation,
+                errorCode: 'POST_COMMIT_FAILED',
+              }),
+              event: 'independent_failure_recorded',
+              timestamp: new Date().toISOString(),
+              level: 'error',
+              operation,
+              outcome: 'failure',
+              failureKind: 'post_commit',
+              reason: 'post_commit_failed',
+            },
+            {
+              requestId: actor.requestId,
+              userId: actor.user.id,
+              shopId: actor.shop.id,
+              mutationId: id,
+            },
+          );
+        } else {
+          actor.log.error(
+            { event: 'sync_commit_effect_failed' },
+            'post-commit effect failed',
+          );
+        }
       }
     }
-    actor.log.info(
-      { event: 'sync_mutation_completed', kind: input.kind, mutationId: id },
-      'sync mutation completed',
-    );
+    if (input.kind !== 'order') {
+      actor.log.info(
+        { event: 'sync_mutation_completed', kind: input.kind, mutationId: id },
+        'sync mutation completed',
+      );
+    }
     return result;
   }
 }

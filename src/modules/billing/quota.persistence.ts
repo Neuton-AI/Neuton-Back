@@ -181,13 +181,45 @@ export async function matchesUploadHold(
   );
 }
 
+export type UploadHoldReleaseOutcome =
+  'released' | 'already_released' | 'stale_attempt' | 'zero_rows_affected';
+
+export interface UploadHoldReleaseResult {
+  outcome: UploadHoldReleaseOutcome;
+  affectedRowCount: number;
+}
+
+export async function inspectUploadHoldState(
+  transaction: DatabaseTransaction,
+  upload: Upload,
+  token: string,
+  expiredBefore?: Date,
+): Promise<
+  'reserved' | 'committed' | 'already_released' | 'stale_attempt' | 'unknown'
+> {
+  const hold = await readUploadHold(transaction, upload);
+  if (!hold) return 'unknown';
+  if (hold.committedAt != null) return 'committed';
+  if (hold.leaseToken !== token) return 'stale_attempt';
+  if (hold.releasedAt != null && hold.leaseUntil == null) {
+    return 'already_released';
+  }
+  if (
+    hold.leaseUntil != null &&
+    (!expiredBefore || hold.leaseUntil <= expiredBefore)
+  ) {
+    return 'reserved';
+  }
+  return 'stale_attempt';
+}
+
 export async function releaseUploadHold(
   transaction: DatabaseTransaction,
   upload: Upload,
   token: string,
   now = new Date(),
-) {
-  await transaction
+): Promise<UploadHoldReleaseResult> {
+  const released = await transaction
     .update(documentUsage)
     .set({ releasedAt: now, leaseUntil: null })
     .where(
@@ -196,7 +228,23 @@ export async function releaseUploadHold(
         eq(documentUsage.leaseToken, token),
         isNotNull(documentUsage.leaseUntil),
       ),
-    );
+    )
+    .returning({ id: documentUsage.documentId });
+  if (released.length > 0) {
+    return { outcome: 'released', affectedRowCount: released.length };
+  }
+  const hold = await readUploadHold(transaction, upload);
+  if (
+    hold?.leaseToken === token &&
+    hold.releasedAt != null &&
+    !hold.leaseUntil
+  ) {
+    return { outcome: 'already_released', affectedRowCount: 0 };
+  }
+  if (hold && hold.leaseToken !== token) {
+    return { outcome: 'stale_attempt', affectedRowCount: 0 };
+  }
+  return { outcome: 'zero_rows_affected', affectedRowCount: 0 };
 }
 
 export async function releaseAbandonedUploads(database: Database) {

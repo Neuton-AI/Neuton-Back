@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Job, UnrecoverableError, Worker } from 'bullmq';
 import { z } from 'zod';
@@ -9,14 +8,15 @@ import {
   CircuitOpenError,
   geminiCircuitBreaker,
 } from './lib/circuitBreaker.js';
-import { getSafeErrorDiagnostics } from './lib/dbErrors.js';
 import { AppError } from './lib/errors.js';
 import { isPermanentError, publicFailureMessage } from './lib/jobErrors.js';
-import { loggerFactory, workerLogger } from './lib/logger/index.js';
+import { getSafeErrorDiagnostics } from './lib/logger/diagnostics.js';
+import { workerLogger } from './lib/logger/index.js';
 import {
   createRedisConnection,
   type MediaJobData,
   mediaJobId,
+  observeMediaJob,
   QUEUE_NAME,
   type ReceivedMediaJob,
 } from './lib/queue.js';
@@ -39,6 +39,13 @@ import {
   recordTerminalFailure,
   type WorkerDeps,
 } from './modules/processing/processing.service.js';
+import { WorkerAttempts } from './telemetry/attempt.js';
+import { installProcessShutdown } from './telemetry/process-shutdown.js';
+import {
+  type RecoverySweepCounts,
+  runBillingSweep,
+  runWorkerSweep,
+} from './telemetry/scheduled.js';
 
 export {
   defaultWorkerDeps,
@@ -49,18 +56,6 @@ export {
   recordTerminalFailure,
   type WorkerDeps,
 } from './modules/processing/processing.service.js';
-
-function jobLogContext(data: ReceivedMediaJob, job: ProcessingJob) {
-  return {
-    entryPoint: 'worker',
-    requestId: job.id,
-    jobId: job.id,
-    kind: data.kind,
-    shopId: data.shopId,
-    userId: data.uploadedBy ?? undefined,
-    traceId: data.traceId,
-  };
-}
 
 const groupId = z.guid();
 const jobIdentitySchema = z.object({
@@ -75,10 +70,38 @@ export async function runJob(
   job: ProcessingJob,
   deps: WorkerDeps = defaultWorkerDeps,
 ): Promise<void> {
+  await observeMediaJob(data.traceparent, () => processJob(data, job, deps));
+}
+
+export function runTrackedJob(
+  job: Job<ReceivedMediaJob>,
+  attempts: WorkerAttempts,
+  deps: WorkerDeps = defaultWorkerDeps,
+): Promise<void> {
+  return observeMediaJob(job.data.traceparent, () =>
+    attempts.run(job, (jobRunId, evidence) =>
+      processJob(
+        job.data,
+        {
+          jobRunId,
+          attemptsStarted: job.attemptsStarted,
+          evidence,
+          updateProgress: (value) => job.updateProgress(value),
+        },
+        deps,
+      ),
+    ),
+  );
+}
+
+async function processJob(
+  data: ReceivedMediaJob,
+  job: ProcessingJob,
+  deps: WorkerDeps,
+): Promise<'completed' | 'skipped'> {
   if (data.kind === 'order') {
     throw new UnrecoverableError('Order document processing has been retired');
   }
-  const jobLogger = workerLogger.child(jobLogContext(data, job));
   const kind = mediaKindSchema.safeParse(data.kind);
   if (!kind.success) {
     throw new UnrecoverableError(`Unsupported job kind: ${data.kind}`);
@@ -90,14 +113,8 @@ export async function runJob(
     );
   }
   const validJob = { ...data, ...identity.data, kind: kind.data };
-  jobLogger.info('job started');
 
   if (!geminiCircuitBreaker.canExecute()) {
-    const status = geminiCircuitBreaker.getStatus();
-    jobLogger.warn(
-      { circuitState: status.state, failureCount: status.failureCount },
-      'circuit breaker open, failing fast',
-    );
     throw new CircuitOpenError(env.CIRCUIT_BREAKER_RESET_MS);
   }
 
@@ -112,8 +129,9 @@ export async function runJob(
 
   try {
     checkDeadline();
-    await new DocumentProcessingService(deps).run(validJob, job);
+    const result = await new DocumentProcessingService(deps).run(validJob, job);
     geminiCircuitBreaker.recordSuccess();
+    return result;
   } catch (error) {
     const reason = error instanceof ReceiptAttemptFailure ? error.cause : error;
     const permanent =
@@ -126,7 +144,17 @@ export async function runJob(
     const deadlineExceeded =
       reason instanceof Error && reason.message.includes('deadline exceeded');
     if (permanent || deadlineExceeded) {
-      await recordTerminalFailure(deps, validJob, error);
+      const failureRecord = await recordTerminalFailure(
+        deps,
+        validJob,
+        error,
+        undefined,
+        { jobRunId: job.jobRunId },
+      );
+      if (job.evidence) {
+        job.evidence.failurePersisted = failureRecord.failurePersisted;
+        job.evidence.quotaOutcome = failureRecord.quotaOutcome;
+      }
       throw Object.assign(
         new UnrecoverableError(publicFailureMessage(reason)),
         { cause: error },
@@ -134,8 +162,6 @@ export async function runJob(
     }
     throw error;
   }
-
-  jobLogger.info('job completed');
 }
 
 export async function recordFinalJobFailure(
@@ -163,29 +189,41 @@ export async function recoverExpiredQueuedUploads(
   deps: WorkerDeps,
   getState: (jobId: string) => ReturnType<Job<MediaJobData>['getState']>,
   now = new Date(),
-) {
+): Promise<RecoverySweepCounts> {
   const expired = await findExpiredQueuedUploads(deps.db, now);
+  let recoveredCount = 0;
+  let deferredCount = 0;
+  let failedCount = 0;
   for (const data of expired) {
-    const state = await getState(
-      mediaJobId(data.uploadId, data.quotaLeaseToken),
-    );
-    if (state === 'unknown' || state === 'failed' || state === 'completed') {
-      await recordTerminalFailure(
-        deps,
-        { ...data, uploadedBy: null },
-        new Error('Processing stopped. Submit the document to try again.'),
-        now,
+    try {
+      const state = await getState(
+        mediaJobId(data.uploadId, data.quotaLeaseToken),
       );
-    } else {
-      await deferQueuedUploadExpiry(
-        deps.db,
-        data.shopId,
-        data.uploadId,
-        data.quotaLeaseToken,
-        now,
-      );
+      if (state === 'unknown' || state === 'failed' || state === 'completed') {
+        const result = await recordTerminalFailure(
+          deps,
+          { ...data, uploadedBy: null },
+          new Error('Processing stopped. Submit the document to try again.'),
+          now,
+          { recovery: true },
+        );
+        if (result.quotaOutcome === 'released') recoveredCount += 1;
+        else if (!result.failurePersisted && !result.written) failedCount += 1;
+      } else {
+        await deferQueuedUploadExpiry(
+          deps.db,
+          data.shopId,
+          data.uploadId,
+          data.quotaLeaseToken,
+          now,
+        );
+        deferredCount += 1;
+      }
+    } catch {
+      failedCount += 1;
     }
   }
+  return { recoveredCount, deferredCount, failedCount };
 }
 
 function isEntrypoint(): boolean {
@@ -199,9 +237,10 @@ function isEntrypoint(): boolean {
 }
 
 function startWorker(): void {
+  const attempts = new WorkerAttempts(env.JOB_LOCK_DURATION_MS);
   const worker = new Worker<ReceivedMediaJob>(
     QUEUE_NAME,
-    (job) => runJob(job.data, job),
+    (job) => runTrackedJob(job, attempts),
     {
       connection: createRedisConnection(),
       concurrency: env.RECEIPT_WORKER_CONCURRENCY,
@@ -209,71 +248,67 @@ function startWorker(): void {
     },
   );
 
+  const pendingFailureWrites = new Set<Promise<void>>();
   worker.on('completed', (job) => {
-    workerLogger.info(
-      { jobId: job.id, traceId: job.data.traceId, shopId: job.data.shopId },
-      'job done',
-    );
+    attempts.completed(job);
+  });
+  worker.on('stalled', (id) => {
+    void attempts
+      .stalled(id, () => Job.fromId<ReceivedMediaJob>(worker, id))
+      .catch((error: unknown) => {
+        workerLogger.error(
+          getSafeErrorDiagnostics(error, { operation: 'worker.stall_state' }),
+          'could not check stalled job state',
+        );
+      });
   });
   worker.on('failed', (job, error) => {
-    workerLogger.error(
-      {
-        jobId: job?.id,
-        ...getSafeErrorDiagnostics(error),
-        traceId: job?.data.traceId,
-        shopId: job?.data.shopId,
-      },
-      'job failed',
-    );
     if (!job) return;
-    void recordFinalJobFailure(defaultWorkerDeps, job, error).catch(
-      (stateError: unknown) => {
+    attempts.failed(job, error);
+    const uploadId = groupId.safeParse(job.data.uploadId).data;
+    const failureWrite = recordFinalJobFailure(defaultWorkerDeps, job, error)
+      .catch((stateError: unknown) => {
         workerLogger.error(
           {
-            jobId: job.id,
-            ...getSafeErrorDiagnostics(stateError),
+            uploadId,
+            ...getSafeErrorDiagnostics(stateError, {
+              operation: 'worker.job_state',
+            }),
           },
           'could not check failed job state',
         );
-      },
-    );
+      })
+      .finally(() => {
+        pendingFailureWrites.delete(failureWrite);
+      });
+    pendingFailureWrites.add(failureWrite);
   });
   worker.on('error', (error) => {
-    workerLogger.error(getSafeErrorDiagnostics(error), 'worker error');
+    workerLogger.error(
+      getSafeErrorDiagnostics(error, { operation: 'worker.run' }),
+      'worker error',
+    );
   });
-
-  workerLogger.info(
-    { queue: QUEUE_NAME, concurrency: env.RECEIPT_WORKER_CONCURRENCY },
-    'neuton vision worker ready',
-  );
 
   let sweep: Promise<void> | undefined;
   const expireHolds = () => {
-    sweep ??= releaseAbandonedUploads(db)
-      .then(async (released) => {
-        if (released.length)
-          workerLogger.info(
-            { count: released.length },
-            'abandoned upload holds released',
-          );
-        await reportBillingSignals(
+    sweep ??= runWorkerSweep({
+      releaseAbandoned: () => releaseAbandonedUploads(db),
+      reportSignals: (runId) =>
+        reportBillingSignals(
           db,
           workerLogger.child({
             entryPoint: 'scheduler',
-            requestId: randomUUID(),
+            runId,
           }),
-        );
-        await recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
+        ),
+      recoverExpired: () =>
+        recoverExpiredQueuedUploads(defaultWorkerDeps, async (id) => {
           const job = await Job.fromId<ReceivedMediaJob>(worker, id);
           return job ? job.getState() : 'unknown';
-        });
-      })
-      .catch((error: unknown) => {
-        workerLogger.error(
-          getSafeErrorDiagnostics(error),
-          'upload hold cleanup failed',
-        );
-      })
+        }),
+    })
+      .then(() => undefined)
       .finally(() => {
         sweep = undefined;
       });
@@ -303,22 +338,8 @@ function startWorker(): void {
   );
   let billingRun: Promise<void> | undefined;
   const syncBilling = () => {
-    billingRun ??= Promise.allSettled(
-      billingWorkers.map(async (billing) => {
-        for (
-          let count = 0;
-          count < 10 && (await billing.processEvent());
-          count++
-        ) {
-          if (stopping) return;
-        }
-        if (!stopping) await billing.reconcileDue();
-      }),
-    )
-      .then((results) => {
-        if (results.some(({ status }) => status === 'rejected'))
-          workerLogger.error('Paddle billing sweep failed');
-      })
+    billingRun ??= runBillingSweep(billingWorkers, () => stopping)
+      .then(() => undefined)
       .finally(() => {
         billingRun = undefined;
       });
@@ -329,32 +350,26 @@ function startWorker(): void {
     : undefined;
   billingTimer?.unref();
   if (billingTimer) syncBilling();
-  const shutdown = async (signal: string) => {
-    if (stopping) return;
-    stopping = true;
-    clearInterval(sweepTimer);
-    clearInterval(billingTimer);
-    workerLogger.info(`${signal} received, closing worker`);
-    const timer = setTimeout(() => process.exit(1), 15000);
-    timer.unref();
-    try {
-      await worker.close();
-      await sweep;
-      await billingRun;
-      await sqlClient.end({ timeout: 5 });
-      await loggerFactory.shutdown();
-      clearTimeout(timer);
-      process.exit(0);
-    } catch {
-      process.exit(1);
-    }
-  };
-
-  process.on('SIGTERM', () => {
-    shutdown('SIGTERM').catch(() => process.exit(1));
-  });
-  process.on('SIGINT', () => {
-    shutdown('SIGINT').catch(() => process.exit(1));
+  installProcessShutdown(workerLogger, [
+    () => {
+      stopping = true;
+      clearInterval(sweepTimer);
+      clearInterval(billingTimer);
+      return worker.close();
+    },
+    () => {
+      attempts.flush();
+      return Promise.resolve();
+    },
+    () => Promise.allSettled(pendingFailureWrites),
+    async () => sweep,
+    async () => billingRun,
+    () => sqlClient.end({ timeout: 5 }),
+  ]);
+  workerLogger.event({
+    event: 'process_started',
+    level: 'info',
+    timestamp: new Date().toISOString(),
   });
 }
 

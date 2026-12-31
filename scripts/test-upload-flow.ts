@@ -13,8 +13,8 @@ const signedUploadBody = z.object({
   sources: z.array(z.object({ uploadUrl: z.string() })),
 });
 const completionBody = z.object({
+  uploadId: z.string(),
   queued: z.boolean(),
-  jobId: z.string(),
   receiptId: z.string(),
 });
 async function main() {
@@ -94,7 +94,7 @@ async function main() {
   );
   if (
     !completed.queued ||
-    replayed.jobId !== completed.jobId ||
+    replayed.uploadId !== completed.uploadId ||
     replayed.receiptId !== clientRequestId
   )
     throw new Error('Completion retry did not retain its identity');

@@ -1,0 +1,73 @@
+{
+  "uid": "neuton-dependencies",
+  "title": "Neuton — Dependencies & Infrastructure",
+  "schemaVersion": 39,
+  "tags": ["neuton", "observability", "dependencies"],
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "provider",
+        "type": "custom",
+        "label": "Provider (Optional)",
+        "query": "postgres,redis,google,openai,scrapy,paddle,cloudflare_r2,libheif",
+        "current": { "text": "All", "value": "$__all" },
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Dependency Operations by Stable Capability",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (neuton_dependency, neuton_outcome) (rate(neuton_dependency_operations_total{deployment_environment_name=\"$environment\", service_name=~\"$service\", neuton_provider=~\"$provider\"}[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Dependency p95 Latency by Stable Capability",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+      "fieldConfig": { "defaults": { "unit": "s", "noValue": "No observed calls" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, neuton_dependency) (rate(neuton_dependency_duration_seconds_bucket{deployment_environment_name=\"$environment\", service_name=~\"$service\", neuton_provider=~\"$provider\"}[5m])))"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "PostgreSQL Query Operations & p95 Duration",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_MIMIR}" },
+      "fieldConfig": { "defaults": { "unit": "s", "noValue": "No observed queries" } },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, db_operation_name) (rate(neuton_database_query_duration_seconds_bucket{deployment_environment_name=\"$environment\", service_name=~\"$service\"}[5m])))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Circuit Breaker & Listener Transitions",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service_name=~\"$service\", deployment_environment_name=\"$environment\"} | json | event=~\"circuit_breaker_transition|sync_stream_event\""
+        }
+      ]
+    }
+  ]
+}

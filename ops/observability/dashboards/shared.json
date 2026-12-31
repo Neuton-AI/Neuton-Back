@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 39,
+  "dataSourceInputs": [
+    { "name": "DS_LOKI", "type": "datasource", "pluginId": "loki" },
+    { "name": "DS_TEMPO", "type": "datasource", "pluginId": "tempo" },
+    { "name": "DS_MIMIR", "type": "datasource", "pluginId": "prometheus" },
+    { "name": "DS_FARO", "type": "datasource", "pluginId": "loki" }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "type": "custom",
+        "label": "Environment",
+        "query": "production,staging,preview,test",
+        "current": { "text": "production", "value": "production" },
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "service",
+        "type": "custom",
+        "label": "Service",
+        "query": "neuton-api,neuton-worker,neuton-front",
+        "current": { "text": "All", "value": "$__all" },
+        "multi": true,
+        "includeAll": true,
+        "allValue": "neuton-api|neuton-worker|neuton-front"
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Verified Releases & Rollbacks",
+        "datasource": { "type": "loki", "uid": "${DS_LOKI}" },
+        "enable": true,
+        "expr": "{service_name=~\"$service\", deployment_environment_name=\"$environment\"} | json | event=\"deployment_succeeded\"",
+        "titleFormat": "{{action}}: {{service}} ({{version}})",
+        "textFormat": "env={{environment}} platform={{platform}} deploymentId={{deploymentId}} version={{version}}",
+        "tagKeys": "service,environment,action,platform"
+      }
+    ]
+  },
+  "safeDataLinks": {
+    "logToTrace": {
+      "title": "Inspect sampled trace in Tempo",
+      "condition": "trace_flags == \"01\" && trace_id != \"\"",
+      "url": "/explore?left=%5B%22now-1h%22,%22now%22,%22${DS_TEMPO}%22,%7B%22query%22:%22${__value.raw:percentencode}%22,%22queryType%22:%22traceql%22%7D%5D"
+    },
+    "traceToLogs": {
+      "title": "Pivot to correlated logs in Loki",
+      "url": "/d/neuton-investigation?var-environment=${environment:percentencode}&var-trace_id=${__value.raw:percentencode}"
+    }
+  },
+  "accessControl": {
+    "authorizedRoles": ["Admin", "Editor", "SupportInvestigator"],
+    "requiresAuth": true
+  }
+}

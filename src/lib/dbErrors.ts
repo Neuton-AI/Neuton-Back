@@ -41,10 +41,12 @@ const TRANSIENT_MESSAGE =
   /database system is (starting up|shutting down)|connection (refused|terminated|closed)|connect (e| )?timed\s?out|(econnrefused|econnreset|etimedout|ehostunreach|enetunreach|enotfound|econnaborted)|timeout exceeded when trying to connect|could not connect|too many clients/i;
 
 function readProp(value: unknown, key: string): unknown {
-  if (typeof value !== 'object' || value === null || !(key in value)) {
+  if (typeof value !== 'object' || value === null) return undefined;
+  try {
+    return key in value ? Reflect.get(value, key) : undefined;
+  } catch {
     return undefined;
   }
-  return Reflect.get(value, key);
 }
 
 function codeOf(value: unknown): string | undefined {
@@ -66,103 +68,24 @@ export function isSqlState(code: string | undefined): boolean {
   return code !== undefined && /^(?=.*[0-9])[A-Z0-9]{5}$/.test(code);
 }
 
-const SAFE_PG_IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/;
-
-function safeIdentifier(value: unknown): string | undefined {
-  return typeof value === 'string' && SAFE_PG_IDENTIFIER.test(value)
-    ? value
-    : undefined;
-}
-
-export type SafeErrorDiagnostics = {
-  errorType: string;
-  sqlState?: string;
-  databaseErrorCode?: string;
-  pgTable?: string;
-  pgColumn?: string;
-  pgConstraint?: string;
-  pgRoutine?: string;
-  stackFrames?: string[];
-};
-
-function mergePgDiagnostics(
-  target: {
-    sqlState?: string;
-    databaseErrorCode?: string;
-    pgTable?: string;
-    pgColumn?: string;
-    pgConstraint?: string;
-    pgRoutine?: string;
-  },
-  candidate: object,
-): void {
-  const code = codeOf(candidate);
-  if (code) {
-    if (!target.sqlState && isSqlState(code)) {
-      target.sqlState = code;
-    }
-    if (
-      !target.databaseErrorCode &&
-      (SOCKET_ERROR_CODES.has(code) ||
-        POSTGRES_CONNECTION_CODES.has(code) ||
-        isSqlState(code))
-    ) {
-      target.databaseErrorCode = code;
-    }
+export function getSafeDatabaseErrorCode(code: unknown): string | undefined {
+  if (typeof code !== 'string') return undefined;
+  if (SOCKET_ERROR_CODES.has(code) || POSTGRES_CONNECTION_CODES.has(code)) {
+    return code;
   }
-  target.pgTable ??= safeIdentifier(readProp(candidate, 'table_name'));
-  target.pgColumn ??= safeIdentifier(readProp(candidate, 'column_name'));
-  target.pgConstraint ??= safeIdentifier(
-    readProp(candidate, 'constraint_name'),
-  );
-  target.pgRoutine ??= safeIdentifier(readProp(candidate, 'routine'));
-}
-
-export function getSafeErrorDiagnostics(error: unknown): SafeErrorDiagnostics {
-  const fields: {
-    sqlState?: string;
-    databaseErrorCode?: string;
-    pgTable?: string;
-    pgColumn?: string;
-    pgConstraint?: string;
-    pgRoutine?: string;
-  } = {};
-
-  let candidate: unknown = error;
-  for (let depth = 0; candidate && depth < 5; depth += 1) {
-    if (typeof candidate !== 'object') {
-      break;
-    }
-    mergePgDiagnostics(fields, candidate);
-    candidate = readProp(candidate, 'cause');
-  }
-
-  const stackFrames =
-    error instanceof Error
-      ? error.stack
-          ?.split('\n')
-          .filter((line) => /^\s+at /.test(line))
-          .slice(0, 20)
-      : undefined;
-
-  return {
-    errorType: error instanceof Error ? error.constructor.name : typeof error,
-    ...(fields.sqlState && { sqlState: fields.sqlState }),
-    ...(fields.databaseErrorCode && {
-      databaseErrorCode: fields.databaseErrorCode,
-    }),
-    ...(fields.pgTable && { pgTable: fields.pgTable }),
-    ...(fields.pgColumn && { pgColumn: fields.pgColumn }),
-    ...(fields.pgConstraint && { pgConstraint: fields.pgConstraint }),
-    ...(fields.pgRoutine && { pgRoutine: fields.pgRoutine }),
-    ...(stackFrames?.length ? { stackFrames } : {}),
-  };
+  return isSqlState(code) ? code : undefined;
 }
 
 function messageOf(value: unknown): string | undefined {
-  if (value instanceof Error) return value.message;
-  if (typeof value === 'string') return value;
-  return undefined;
+  try {
+    if (value instanceof Error) {
+      const message = readProp(value, 'message');
+      return typeof message === 'string' ? message : undefined;
+    }
+    return typeof value === 'string' ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function isTransientDatabaseError(error: unknown): boolean {
@@ -200,15 +123,18 @@ export class SessionStoreUnavailableError extends AppError {
   readonly sessionStoreDurationMs: number;
 
   constructor(error: unknown, sessionStoreDurationMs: number) {
-    super(503, SERVICE_UNAVAILABLE_CODE, 'Session store unavailable');
+    super(
+      503,
+      SERVICE_UNAVAILABLE_CODE,
+      'Session store unavailable',
+      undefined,
+      {
+        cause: error,
+      },
+    );
     this.sessionStoreDurationMs = sessionStoreDurationMs;
-    const code = getDatabaseErrorCode(error);
-    this.databaseErrorCode =
-      code &&
-      (SOCKET_ERROR_CODES.has(code) ||
-        POSTGRES_CONNECTION_CODES.has(code) ||
-        isSqlState(code))
-        ? code
-        : undefined;
+    this.databaseErrorCode = getSafeDatabaseErrorCode(
+      getDatabaseErrorCode(error),
+    );
   }
 }

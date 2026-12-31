@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   isPermanentError,
   isUnknownModelError,
+  PROCESSING_FAILURE_MESSAGE,
   publicFailureMessage,
 } from '../src/lib/jobErrors.js';
 
@@ -52,16 +53,15 @@ test('billing message is actionable and leaks no project identifiers', () => {
   assert.doesNotMatch(message, /projects|depleted|prepay/i);
 });
 
-test('unknown errors fall back to the original message, truncated', () => {
+test('unknown errors fall back to a reviewed message', () => {
   assert.equal(
     publicFailureMessage(new Error('R2 object missing')),
-    'R2 object missing',
+    PROCESSING_FAILURE_MESSAGE,
   );
-
-  const long = 'x'.repeat(900);
-  const truncated = publicFailureMessage(new Error(long));
-  assert.equal(truncated.length, 503);
-  assert.ok(truncated.endsWith('...'));
+  assert.equal(
+    publicFailureMessage('private-value'),
+    PROCESSING_FAILURE_MESSAGE,
+  );
 });
 
 test('recognises missing R2 object', () => {

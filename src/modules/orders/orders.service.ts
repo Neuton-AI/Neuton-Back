@@ -209,16 +209,8 @@ export class OrdersService {
     requireShopPermission(actor, 'orders.create');
     if (!this.transaction) {
       const effects: Array<() => Promise<void>> = [];
-      let attempts = 0;
       const result = await this.persistence.runSerializable((tx) => {
         effects.length = 0;
-        attempts++;
-        if (attempts > 1) {
-          actor.log.info(
-            { event: 'order_create_retry', attempt: attempts },
-            'retrying rolled-back order creation',
-          );
-        }
         return this.inTransaction(tx, (effect) => effects.push(effect)).create(
           actor,
           body,
@@ -233,7 +225,6 @@ export class OrdersService {
       throw badRequest('Delivery date must be on or after the order date.');
     }
     const priced = await this.priceNewLines(
-      actor,
       shop,
       body.items,
       body.confirmedUnavailableRecipeIds,
@@ -265,15 +256,10 @@ export class OrdersService {
         ipAddress: actor.ipAddress,
         metadata: { totalAmount: totals.totalAmount, items: priced.length },
       });
-      actor.log.info(
-        { event: 'order_created', orderId: created.id },
-        'order created',
-      );
     });
     return { order: mapOrder(created), totals };
   }
   private async priceNewLines(
-    actor: ActorContext,
     shop: Awaited<ReturnType<OrdersPersistence['currentShop']>>,
     items: CreateOrderInput['items'],
     confirmedUnavailableRecipeIds?: string[],
@@ -344,21 +330,11 @@ export class OrdersService {
         ),
       });
     }
-    try {
-      reviewOrder(
-        { items, confirmedUnavailableRecipeIds },
-        states,
-        retainedCount,
-      );
-    } catch (error) {
-      if (error instanceof AppError) {
-        actor.log.info(
-          { event: 'order_review_rejected', code: error.code },
-          'order requires updated review',
-        );
-      }
-      throw error;
-    }
+    reviewOrder(
+      { items, confirmedUnavailableRecipeIds },
+      states,
+      retainedCount,
+    );
     return priced;
   }
 
@@ -398,7 +374,6 @@ export class OrdersService {
       });
     const newLines = body.items.filter((line) => 'recipeId' in line);
     const added = await this.priceNewLines(
-      actor,
       shop,
       newLines,
       body.confirmedUnavailableRecipeIds,
@@ -489,10 +464,6 @@ export class OrdersService {
         ipAddress: actor.ipAddress,
         metadata: { from: 'processing', to: 'delivered' },
       });
-      actor.log.info(
-        { event: 'order_delivered', orderId: id },
-        'order delivered',
-      );
     });
     return { order: mapOrder(next) };
   }

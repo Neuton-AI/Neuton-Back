@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import test, { type TestContext } from 'node:test';
 import { Module } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import express, { type Request } from 'express';
 import { forbidden } from '../src/lib/errors.js';
+import { LoggerImpl } from '../src/lib/logger/index.js';
 import { DrizzleIdentityRepository } from '../src/modules/identity/identity.repository.js';
 import { IdentityService } from '../src/modules/identity/identity.service.js';
+import { SessionGuard } from '../src/modules/identity/session.guard.js';
 import { ShopGuard } from '../src/modules/identity/shop.guard.js';
 import { PostgresSyncEvents } from '../src/modules/sync/postgres-sync-events.js';
 import { SyncEventsController } from '../src/modules/sync/sync-events.controller.js';
 import {
+  invitationEventScope,
   membershipEventScope,
   SyncEventSource,
   SyncEvents,
@@ -29,6 +33,7 @@ import {
   controllers: [SyncEventsController],
   providers: [
     SyncEvents,
+    SessionGuard,
     ShopGuard,
     {
       provide: SyncEventSource,
@@ -50,42 +55,158 @@ async function readFrame(reader: ReadableStreamDefaultReader<Uint8Array>) {
   return new TextDecoder().decode(frame.value);
 }
 
+test('invitation streams distinguish listener loss and revoked access', {
+  timeout: 10_000,
+}, async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const userId = randomUUID();
+  const changedUserId = randomUUID();
+  const requestedShopId = randomUUID();
+  const contact = 'stream-user@example.test';
+  const records: Record<string, unknown>[] = [];
+  const logger = new LoggerImpl(
+    { write: (_level, _message, record) => records.push(record) },
+    {},
+    'debug',
+  );
+  let verifiedUserId = userId;
+  const identity = new IdentityService(
+    {
+      verify: (token) =>
+        Promise.resolve(
+          token === 'stream-fixture'
+            ? { id: verifiedUserId, email: contact }
+            : null,
+        ),
+    },
+    {
+      findMembership: () => Promise.resolve(null),
+      findShop: () => Promise.resolve(null),
+      findProfile: () => Promise.resolve(null),
+    },
+  );
+  const app = await testApplication(
+    StreamFixture,
+    [[IdentityService, identity]],
+    { logger },
+  );
+  await app.listen(0, '127.0.0.1');
+  const path = '/api/v1/shop-invitations/events';
+  const url = new URL(path, await app.getUrl());
+  const abort = new AbortController();
+  t.after(async () => {
+    abort.abort();
+    await app.close();
+  });
+  const events = app.get(SyncEvents);
+  for (const reason of ['listener_lost', 'access_revoked'] as const) {
+    const before = records.length;
+    const response = await fetch(url, {
+      signal: abort.signal,
+      headers: {
+        cookie: '__Host-neuton-session=stream-fixture',
+        'x-shop-id': requestedShopId,
+      },
+    });
+    assert.equal(response.status, 200);
+    const reader = requireTestValue(response.body).getReader();
+    assert.match(await readFrame(reader), /event: invitations-changed/);
+    if (reason === 'listener_lost') {
+      events.unavailable();
+    } else {
+      verifiedUserId = changedUserId;
+      events.changed(invitationEventScope(userId));
+    }
+    assert.equal((await reader.read()).done, true);
+
+    const streamRecords = records.slice(before);
+    assert.deepEqual(
+      streamRecords.map(({ event, outcome }) => [event, outcome]),
+      [
+        ['sync_stream_event', 'opened'],
+        [
+          'http_request_completed',
+          reason === 'listener_lost' ? 'degraded' : 'rejected',
+        ],
+        ['sync_stream_event', reason],
+      ],
+    );
+    const [opened, completion, closed] = streamRecords;
+    assert.ok(opened && closed && completion);
+    assert.equal(opened.operation, 'sync.stream');
+    assert.equal(opened.stage, 'sync.stream.setup');
+    assert.equal(closed.stage, 'sync.stream.lifetime');
+    assert.equal(closed.reason, reason);
+    assert.equal(completion.reason, reason);
+    assert.equal(completion.route, path);
+    for (const record of streamRecords) {
+      assert.equal(record.requestId, completion.diagnosticId);
+      assert.equal(record.userId, userId);
+      assert.equal(record.shopId, undefined);
+    }
+  }
+  const captured = JSON.stringify(records);
+  for (const privateValue of [
+    contact,
+    changedUserId,
+    requestedShopId,
+    'stream-fixture',
+  ]) {
+    assert.equal(captured.includes(privateValue), false);
+  }
+});
+
 test('SSE authorizes the shop, delivers hints, and stops on membership revocation or source loss', {
   timeout: 10000,
 }, async (t) => {
   t.mock.method(Math, 'random', () => 0);
   let allowed = true;
-  const app = await testApplication(StreamFixture, [
+  const logs: Record<string, unknown>[] = [];
+  const logger = new LoggerImpl(
+    { write: (_level, _message, record) => logs.push(record) },
+    {},
+    'info',
+  );
+  const app = await testApplication(
+    StreamFixture,
     [
-      IdentityService,
-      {
-        resolve: ({
-          request,
-          shopId,
-        }: {
-          request: Request;
-          shopId?: string;
-        }) => {
-          if (
-            !allowed ||
-            request.headers.cookie !== '__Host-neuton-session=fixture' ||
-            shopId !== 'shop-a'
-          )
-            throw forbidden('Access denied');
-          return Promise.resolve({
-            user: { id: 'user-a' },
-            shop: { id: 'shop-a' },
-            role: 'owner',
-          });
+      [
+        IdentityService,
+        {
+          resolve: ({
+            request,
+            shopId,
+          }: {
+            request: Request;
+            shopId?: string;
+          }) => {
+            if (
+              !allowed ||
+              request.headers.cookie !== '__Host-neuton-session=fixture' ||
+              shopId !== 'shop-a'
+            )
+              throw forbidden('Access denied');
+            return Promise.resolve({
+              user: { id: 'user-a' },
+              shop: { id: 'shop-a' },
+              role: 'owner',
+            });
+          },
         },
-      },
+      ],
     ],
-  ]);
+    { logger },
+  );
   await app.listen(0, '127.0.0.1');
-  const url = new URL(app.get(StreamFixture).path, await app.getUrl());
+  const url = new URL(
+    `${app.get(StreamFixture).path}?cursor=synthetic-stream-cursor`,
+    await app.getUrl(),
+  );
+  const syncRunId = randomUUID();
   const headers = {
     cookie: '__Host-neuton-session=fixture',
     'x-shop-id': 'shop-a',
+    'x-sync-run-id': syncRunId,
   };
   const abort = new AbortController();
   try {
@@ -118,8 +239,110 @@ test('SSE authorizes the shop, delivers hints, and stops on membership revocatio
     await other.read();
     events.unavailable();
     assert.equal((await other.read()).done, true);
+    const lifecycle = logs.filter(({ event }) => event === 'sync_stream_event');
+    assert.deepEqual(
+      lifecycle.map(({ outcome, stage, reason }) => [outcome, stage, reason]),
+      [
+        ['open_failed', 'sync.stream.setup', 'permission_denied'],
+        ['opened', 'sync.stream.setup', 'none'],
+        ['access_revoked', 'sync.stream.lifetime', 'access_revoked'],
+        ['open_failed', 'sync.stream.setup', 'permission_denied'],
+        ['opened', 'sync.stream.setup', 'none'],
+        ['listener_lost', 'sync.stream.lifetime', 'listener_lost'],
+      ],
+    );
+    assert.ok(
+      lifecycle.every(
+        ({ route, syncRunId: runId }) =>
+          route === '/api/v1/sync/events' && runId === syncRunId,
+      ),
+    );
+    assert.equal(lifecycle[1]?.requestId, lifecycle[2]?.requestId);
+    assert.equal(lifecycle[4]?.requestId, lifecycle[5]?.requestId);
+    assert.notEqual(lifecycle[1]?.requestId, lifecycle[4]?.requestId);
+    assert.doesNotMatch(
+      JSON.stringify(logs),
+      /synthetic-stream-cursor|__Host-neuton-session/,
+    );
   } finally {
     abort.abort();
+    await app.close();
+  }
+});
+
+test('invitation telemetry distinguishes listener setup failure from an opened client disconnect', {
+  timeout: 10_000,
+}, async () => {
+  const user = actorFor().user;
+  let ready = false;
+  const logs: Record<string, unknown>[] = [];
+  const disconnect = new AbortController();
+  const lifecycleEvents = new EventEmitter();
+  const logger = new LoggerImpl(
+    {
+      write: (_level, _message, record) => {
+        logs.push(record);
+        if (record.outcome === 'client_disconnected')
+          lifecycleEvents.emit('disconnect');
+      },
+    },
+    {},
+    'info',
+  );
+  const app = await testApplication(
+    StreamFixture,
+    [
+      [IdentityService, { authenticate: () => Promise.resolve({ user }) }],
+      [
+        SyncEventSource,
+        {
+          ready: () =>
+            ready
+              ? Promise.resolve()
+              : Promise.reject(new Error('private-listener-error')),
+          close: () => Promise.resolve(),
+        },
+      ],
+    ],
+    { logger },
+  );
+  try {
+    await app.listen(0, '127.0.0.1');
+    const url = new URL('/api/v1/shop-invitations/events', await app.getUrl());
+    const headers = { 'x-sync-run-id': randomUUID() };
+    const failed = await fetch(url, { headers });
+    assert.equal(failed.status, 503);
+    assert.equal(await failed.text(), '');
+    ready = true;
+    const opened = await fetch(url, { headers, signal: disconnect.signal });
+    assert.equal(opened.status, 200);
+    const reader = requireTestValue(opened.body).getReader();
+    assert.equal(
+      await readFrame(reader),
+      'event: invitations-changed\ndata: {}\n\n',
+    );
+    const disconnected = once(lifecycleEvents, 'disconnect');
+    disconnect.abort();
+    await disconnected;
+    const lifecycle = logs.filter(({ event }) => event === 'sync_stream_event');
+    assert.deepEqual(
+      lifecycle.map(({ outcome, stage, reason }) => [outcome, stage, reason]),
+      [
+        ['open_failed', 'sync.stream.setup', 'dependency_unavailable'],
+        ['opened', 'sync.stream.setup', 'none'],
+        ['client_disconnected', 'sync.stream.lifetime', 'client_disconnected'],
+      ],
+    );
+    assert.ok(
+      lifecycle.every(
+        ({ route, syncRunId }) =>
+          route === '/api/v1/shop-invitations/events' &&
+          syncRunId === undefined,
+      ),
+    );
+    assert.doesNotMatch(JSON.stringify(logs), /private-listener-error/);
+  } finally {
+    disconnect.abort();
     await app.close();
   }
 });

@@ -1,0 +1,107 @@
+name: Observability Release Markers
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Runner mode (reconcile, render, cloudflare_pages)
+        required: true
+        default: reconcile
+        type: choice
+        options:
+          - reconcile
+          - render
+          - cloudflare_pages
+      service_id:
+        description: Render service ID (render mode)
+        required: false
+        type: string
+      account_id:
+        description: Cloudflare account ID (cloudflare_pages mode)
+        required: false
+        type: string
+      project_name:
+        description: Cloudflare Pages project name (cloudflare_pages mode)
+        required: false
+        type: string
+      deployment_id:
+        description: Host deployment ID (render or cloudflare_pages mode)
+        required: false
+        type: string
+      expected_version:
+        description: Expected full 40-character Git commit SHA
+        required: false
+        type: string
+      action:
+        description: Release action (deploy or rollback)
+        required: false
+        default: deploy
+        type: choice
+        options:
+          - deploy
+          - rollback
+      rollback_operation_id:
+        description: Pages production rollback activation operation ID
+        required: false
+        type: string
+      rollback_activated_at:
+        description: Pages production rollback activation UTC timestamp
+        required: false
+        type: string
+  schedule:
+    # Bounded reconciliation for host-initiated auto-deploys, dashboard actions and rollbacks.
+    - cron: '*/15 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: observability-release-markers
+  cancel-in-progress: false
+
+jobs:
+  publish-release-markers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore bounded cross-run dedupe state
+        uses: actions/cache@v4
+        with:
+          path: .cache/observability-release-dedupe.json
+          key: observability-release-dedupe-${{ github.run_id }}
+          restore-keys: |
+            observability-release-dedupe-
+
+      # Best-effort marker publication: telemetry or host polling failures must never block deployments.
+      - name: Verify host deployments and publish OTLP release markers
+        continue-on-error: true
+        env:
+          RELEASE_RUNNER_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'reconcile' }}
+          RELEASE_SERVICE_ID: ${{ inputs.service_id }}
+          RELEASE_ACCOUNT_ID: ${{ inputs.account_id }}
+          RELEASE_PROJECT_NAME: ${{ inputs.project_name }}
+          RELEASE_DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          RELEASE_EXPECTED_VERSION: ${{ inputs.expected_version }}
+          RELEASE_ACTION: ${{ inputs.action }}
+          RELEASE_ROLLBACK_OPERATION_ID: ${{ inputs.rollback_operation_id }}
+          RELEASE_ROLLBACK_ACTIVATED_AT: ${{ inputs.rollback_activated_at }}
+          RELEASE_DEDUPE_STATE_PATH: .cache/observability-release-dedupe.json
+          # Host read-only configuration and credentials (separate from OTLP write credential).
+          RENDER_RELEASE_TARGETS_JSON: ${{ vars.RENDER_RELEASE_TARGETS_JSON }}
+          PAGES_RELEASE_TARGETS_JSON: ${{ vars.PAGES_RELEASE_TARGETS_JSON }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          CLOUDFLARE_PAGES_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          # Scoped OTLP logs:write destination (separate from host API tokens).
+          GRAFANA_OTLP_LOGS_ENDPOINT: ${{ vars.GRAFANA_OTLP_LOGS_ENDPOINT }}
+          GRAFANA_OTLP_AUTH_HEADER: ${{ secrets.GRAFANA_OTLP_AUTH_HEADER }}
+        run: npx --no-install tsx ops/observability/releases/run.ts

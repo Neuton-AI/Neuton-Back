@@ -119,7 +119,7 @@ const dispatchedJobSchema = z.object({
   shopId: z.string(),
   uploadedBy: z.string().nullable(),
   kind: z.enum(MEDIA_KINDS),
-  traceId: z.string().optional(),
+  traceparent: z.string().optional(),
 }) satisfies z.ZodType<MediaJobData>;
 
 function inactiveWorker(db: WorkerDeps['db']): WorkerDeps {
@@ -625,7 +625,6 @@ test('completion verifies every source then enqueues one ordered document', asyn
     kind: 'receipt',
     uploadedBy: USER,
     quotaLeaseToken: LEASE,
-    traceId: undefined,
   });
   assert.equal(h.db.onlyCallTo('update', 'mediaUploads').inTransaction, true);
 });
@@ -677,15 +676,67 @@ test('completion rejects actual metadata tampering before enqueue', async () => 
   assert.equal(h.enqueued.length, 0);
 });
 
-test('repeated completion safely redispatches the same durable job identity', async () => {
+test('repeated completion safely redispatches the same durable job identity without exposing jobId', async () => {
   const h = harness(upload({ queuedAt: new Date() }));
   const result = await completeDocument(h.deps, {
     body: { uploadId: UPLOAD },
     shopId: SHOP,
     role: 'owner',
   });
-  assert.equal(result.jobId, mediaJobId(UPLOAD, LEASE));
+  assert.equal(result.queued, true);
+  assert.equal(result.dispatchOutcome, 'reused');
+  assert.equal('jobId' in result, false);
   assert.equal(h.enqueued.length, 1);
+  assert.equal(
+    mediaJobId(
+      requireTestValue(h.enqueued[0]).uploadId,
+      requireTestValue(h.enqueued[0]).quotaLeaseToken,
+    ),
+    mediaJobId(UPLOAD, LEASE),
+  );
+});
+
+test('already processed and optional unavailable completions omit jobId and expose accurate dispatch outcomes', async () => {
+  const processed = harness(
+    upload({ queuedAt: new Date(), processedAt: new Date() }),
+  );
+  const alreadyProcessed = await completeDocument(processed.deps, {
+    body: { uploadId: UPLOAD },
+    shopId: SHOP,
+    role: 'owner',
+  });
+  assert.deepEqual(alreadyProcessed, {
+    uploadId: UPLOAD,
+    receiptId: 'receipt-id',
+    recipeId: null,
+    queued: true,
+    dispatchOutcome: 'already_processed',
+  });
+  assert.equal('jobId' in alreadyProcessed, false);
+  assert.equal(processed.enqueued.length, 0);
+
+  const unavailable = harness();
+  unavailable.deps.enqueueMediaJob = () =>
+    Promise.resolve({
+      queued: false,
+      jobId: null,
+      dispatchOutcome: 'unavailable',
+      reason: 'queue unavailable',
+    });
+  const degraded = await completeDocument(unavailable.deps, {
+    body: { uploadId: UPLOAD },
+    shopId: SHOP,
+    role: 'owner',
+  });
+  assert.deepEqual(degraded, {
+    uploadId: UPLOAD,
+    receiptId: 'receipt-id',
+    recipeId: null,
+    queued: false,
+    dispatchOutcome: 'unavailable',
+    reason: 'queue unavailable',
+  });
+  assert.equal('jobId' in degraded, false);
 });
 
 test('renewing a failed source preserves document, source IDs and successful keys', async () => {
@@ -881,7 +932,6 @@ test('durably processed group skips all worker effects after queue redelivery', 
   await runJob(
     receiptJob,
     {
-      id: 'duplicate',
       updateProgress: () =>
         assert.fail('Processed job must not report progress'),
     },
@@ -959,7 +1009,7 @@ test('jobs missing a group ID or reservation are rejected before queue or databa
     await assert.rejects(
       runJob(
         data,
-        { id: 'malformed', updateProgress: () => Promise.resolve(undefined) },
+        { updateProgress: () => Promise.resolve(undefined) },
         inactiveWorker(testDatabase(db)),
       ),
       { name: 'UnrecoverableError', message: /quota reservation/ },

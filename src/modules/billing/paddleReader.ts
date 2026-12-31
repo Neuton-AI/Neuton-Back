@@ -6,7 +6,11 @@ import type {
   PaddleAdjustment,
   PaddleSubscription,
 } from './paddleEntitlement.js';
-import { type PaddleEnvironment, paddleRequest } from './paddleHttp.js';
+import {
+  type PaddleEnvironment,
+  paddleBillingMode,
+  paddleRequest,
+} from './paddleHttp.js';
 import { planForPaddlePrice } from './paddlePrices.js';
 
 export type { PaddleEnvironment } from './paddleHttp.js';
@@ -125,14 +129,21 @@ export function createPaddleReader(
   environment: PaddleEnvironment,
   key: string,
 ) {
-  const get = paddleRequest(environment, key);
+  const mode = paddleBillingMode(environment);
+  const get = paddleRequest(mode, key);
+  const request = (
+    path: string,
+    method = 'GET',
+    body?: unknown,
+  ): Promise<unknown> =>
+    get(path, method, body, { operation: 'billing.reconcile' });
 
   return {
     async getTransaction(id: string) {
       const result = z
         .object({ data: transaction })
         .parse(
-          await get(`/transactions/${paddleTransactionId.parse(id)}`),
+          await request(`/transactions/${paddleTransactionId.parse(id)}`),
         ).data;
       if (result.id !== id)
         throw new Error('Paddle returned a different transaction');
@@ -142,11 +153,11 @@ export function createPaddleReader(
       const result = z
         .object({ data: subscription })
         .parse(
-          await get(`/subscriptions/${paddleSubscriptionId.parse(id)}`),
+          await request(`/subscriptions/${paddleSubscriptionId.parse(id)}`),
         ).data;
       if (result.id !== id)
         throw new Error('Paddle returned a different subscription');
-      return readSubscription(environment, result);
+      return readSubscription(mode, result);
     },
     async cancelSubscription(
       id: string,
@@ -154,13 +165,13 @@ export function createPaddleReader(
     ) {
       const subscriptionId = paddleSubscriptionId.parse(id);
       const result = z.object({ data: subscription }).parse(
-        await get(`/subscriptions/${subscriptionId}/cancel`, 'POST', {
+        await request(`/subscriptions/${subscriptionId}/cancel`, 'POST', {
           effective_from: effectiveFrom,
         }),
       ).data;
       if (result.id !== subscriptionId)
         throw new Error('Paddle returned a different subscription');
-      return readSubscription(environment, result);
+      return readSubscription(mode, result);
     },
     async listAdjustments(
       subscriptionId: string,
@@ -181,7 +192,7 @@ export function createPaddleReader(
             .partial()
             .optional(),
         })
-        .parse(await get(`/adjustments?${filter.toString()}`));
+        .parse(await request(`/adjustments?${filter.toString()}`));
       if (page.meta?.pagination?.has_more)
         throw new Error('Paddle adjustment page is incomplete');
       return page.data.flatMap((row) => {
@@ -223,9 +234,9 @@ export function createPaddleReader(
       });
       const { data } = z
         .object({ data: z.array(transaction) })
-        .parse(await get(`/transactions?${filter.toString()}`));
+        .parse(await request(`/transactions?${filter.toString()}`));
       return data.flatMap((row) => {
-        const plan = planForPaddlePrice(environment, singlePrice(row.items));
+        const plan = planForPaddlePrice(mode, singlePrice(row.items));
         return row.subscription_id === subscriptionId &&
           row.customer_id === customer &&
           row.status === 'completed' &&
@@ -249,12 +260,12 @@ export function createPaddleReader(
       });
       const { data } = z
         .object({ data: z.array(z.unknown()) })
-        .parse(await get(`/transactions?${filter.toString()}`));
+        .parse(await request(`/transactions?${filter.toString()}`));
       return data.flatMap((row) => {
         const parsed = failedTransaction.safeParse(row);
         if (!parsed.success) return [];
         const value = parsed.data;
-        const plan = planForPaddlePrice(environment, singlePrice(value.items));
+        const plan = planForPaddlePrice(mode, singlePrice(value.items));
         if (
           value.subscription_id !== subscriptionId ||
           value.customer_id !== customer ||

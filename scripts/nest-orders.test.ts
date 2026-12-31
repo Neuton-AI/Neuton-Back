@@ -4,6 +4,8 @@ import { readTestResponseField } from './support/testResponse.js';
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { db } from '../src/db/client.js';
+import { LoggerImpl } from '../src/lib/logger/index.js';
 import { createOrderSchema } from '../src/modules/orders/contracts.js';
 import { OrdersAudit } from '../src/modules/orders/orders.audit.js';
 import { OrdersPersistence } from '../src/modules/orders/orders.persistence.js';
@@ -71,6 +73,17 @@ const reviewedInput = {
   deliveryFee: 0,
   items: [{ recipeId: RECIPE_ID, quantity: 1, expectedUnitPrice: '2.60' }],
 };
+
+function captureOrderLogs() {
+  const records: Record<string, unknown>[] = [];
+  const logger = new LoggerImpl(
+    { write: (_level, _message, record) => records.push(record) },
+    {},
+    'debug',
+  );
+  return { logger, records };
+}
+
 function pricingResponses() {
   return {
     'select:shops': [[actorFor().shop]],
@@ -260,6 +273,86 @@ test('Nest rejects a retired order document field before writing a manual order'
   }
 });
 
+test('a committed order has one completion and one independent audit failure', async (t) => {
+  const fake = new FakeDb({
+    ...pricingResponses(),
+    'update:shops': [[{ lastOrderNumber: 1 }]],
+    'insert:orders': [[storedOrder]],
+    'insert:orderItems': [[]],
+  });
+  const { logger, records } = captureOrderLogs();
+  const h = await buildNestOrdersApp('admin', fake, logger);
+  t.after(() => h.close());
+  const privateFailure = 'customer@example.test Market Street';
+  const auditWrite = t.mock.method(db, 'insert', () => {
+    throw Object.assign(new Error(privateFailure), { code: '23503' });
+  });
+  const audit = new OrdersAudit();
+  t.mock.method(h.app.get(OrdersAudit), 'record', audit.record.bind(audit));
+
+  const created = await request(h.app.getHttpServer())
+    .post('/api/v1/orders')
+    .set(auth)
+    .send(reviewedInput);
+  assert.equal(created.status, 201, created.text);
+  assert.equal(fake.callsTo('insert', 'orders').length, 1);
+  assert.equal(auditWrite.mock.callCount(), 1);
+  assert.deepEqual(
+    records.map(({ event }) => event),
+    ['independent_failure_recorded', 'http_request_completed'],
+  );
+  const [failure, completion] = records;
+  assert.ok(failure && completion);
+  assert.equal(failure.requestId, completion.diagnosticId);
+  assert.equal(failure.operation, 'order.create');
+  assert.equal(failure.failureKind, 'audit');
+  assert.equal(failure.reason, 'audit_write_failed');
+  assert.equal(failure.errorCode, 'AUDIT_WRITE_FAILED');
+  assert.equal(failure.sqlState, '23503');
+  assert.equal(failure.shopId, SHOP_ID);
+  assert.equal(failure.userId, USER_ID);
+  assert.equal(completion.outcome, 'success');
+  assert.equal(completion.shopId, SHOP_ID);
+  assert.doesNotMatch(
+    JSON.stringify(records),
+    /customer@example\.test|Market Street|Dana/,
+  );
+});
+
+test('a failed committed order effect has one record alongside the successful request', async (t) => {
+  const fake = new FakeDb({
+    'select:orders': [[storedOrder]],
+    'update:orders': [[{ ...storedOrder, status: 'delivered' }]],
+  });
+  const { logger, records } = captureOrderLogs();
+  const h = await buildNestOrdersApp('owner', fake, logger);
+  t.after(() => h.close());
+  const audit = t.mock.method(h.app.get(OrdersAudit), 'record', () =>
+    Promise.reject(new Error('private order effect payload')),
+  );
+  const headers = queueVersionedMutation(fake, ORDER_ID);
+  const response = await request(h.app.getHttpServer())
+    .post(`/api/v1/orders/${ORDER_ID}/verify`)
+    .set(auth)
+    .set(headers);
+
+  assert.equal(response.status, 200, response.text);
+  assert.equal(audit.mock.callCount(), 1);
+  assert.equal(fake.callsTo('update', 'orders').length, 1);
+  assert.deepEqual(
+    records.map(({ event }) => event),
+    ['independent_failure_recorded', 'http_request_completed'],
+  );
+  const [failure, completion] = records;
+  assert.ok(failure && completion);
+  assert.equal(failure.requestId, completion.diagnosticId);
+  assert.equal(failure.mutationId, headers['x-sync-id']);
+  assert.equal(failure.failureKind, 'post_commit');
+  assert.equal(failure.reason, 'post_commit_failed');
+  assert.equal(completion.outcome, 'success');
+  assert.doesNotMatch(JSON.stringify(records), /private order effect payload/);
+});
+
 test('Nest verify enforces terminal and compare-and-set errors', async () => {
   const fake = new FakeDb({
     'select:orders': [
@@ -319,18 +412,28 @@ test('Nest verify enforces terminal and compare-and-set errors', async () => {
 });
 test('Nest order authorization, missing resources and input validation have stable statuses', async () => {
   const fake = new FakeDb({ 'select:orders': [[]] });
-  const h = await buildNestOrdersApp('member', fake);
+  const { logger, records } = captureOrderLogs();
+  const h = await buildNestOrdersApp('member', fake, logger);
   try {
     const server = h.app.getHttpServer();
     assert.equal((await request(server).get('/api/v1/orders')).status, 401);
-    assert.equal(
-      (
-        await request(server)
-          .get('/api/v1/orders')
-          .set({ ...auth, 'x-shop-id': USER_ID })
-      ).status,
-      403,
+    const denied = await request(server)
+      .get('/api/v1/orders')
+      .set({ ...auth, 'x-shop-id': USER_ID });
+    assert.equal(denied.status, 403);
+    const diagnosticId = readTestResponseField(
+      denied.body,
+      'error',
+      'diagnosticId',
     );
+    const owned = records.filter((record) => record.requestId === diagnosticId);
+    assert.equal(owned.length, 1);
+    const [completion] = owned;
+    assert.ok(completion);
+    assert.equal(completion.event, 'http_request_completed');
+    assert.equal(completion.reason, 'permission_denied');
+    assert.equal(completion.userId, USER_ID);
+    assert.equal(completion.shopId, undefined);
     assert.equal(
       (await request(server).get('/api/v1/orders/not-id').set(auth)).status,
       400,

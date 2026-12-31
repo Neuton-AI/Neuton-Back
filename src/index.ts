@@ -5,49 +5,39 @@ import { apiLogger, loggerFactory } from './lib/logger/index.js';
 import { deleteObject } from './lib/storage.js';
 import { StorageCleanupDispatcher } from './lib/storageCleanup.js';
 import { expireStagedRecipePhotos } from './modules/recipes/recipe-photos.persistence.js';
+import { shutdownTelemetry } from './telemetry/bootstrap.js';
+import { installProcessShutdown } from './telemetry/process-shutdown.js';
 
 const app = await buildApp();
 const cleanup = new StorageCleanupDispatcher({
   db,
   deleteObject,
   log: apiLogger,
-  beforeDrain: async () => {
-    await expireStagedRecipePhotos(db);
-  },
+  beforeDrain: () => expireStagedRecipePhotos(db),
 });
 try {
   await app.listen(env.PORT, '0.0.0.0');
-  apiLogger.info(
-    { event: 'api_started', port: env.PORT },
-    'Neuton API listening',
-  );
+  apiLogger.event({
+    event: 'process_started',
+    level: 'info',
+    timestamp: new Date().toISOString(),
+  });
   cleanup.start();
 } catch {
-  apiLogger.error({ event: 'api_start_failed' }, 'API startup failed');
+  apiLogger.event({
+    event: 'process_start_failed',
+    timestamp: new Date().toISOString(),
+    level: 'error',
+    reason: 'startup_failed',
+  });
   await app.close().catch(() => undefined);
+  await connection.end({ timeout: 5 }).catch(() => undefined);
+  await Promise.allSettled([loggerFactory.shutdown(), shutdownTelemetry()]);
   process.exit(1);
 }
-let stopping = false;
-const shutdown = async (signal: string) => {
-  if (stopping) return;
-  stopping = true;
-  apiLogger.info({ event: 'api_shutdown', signal }, 'API shutting down');
-  const timer = setTimeout(() => process.exit(1), 15000);
-  timer.unref();
-  try {
-    await app.close();
-    await cleanup.stop();
-    await connection.end({ timeout: 5 });
-    await loggerFactory.shutdown();
-    clearTimeout(timer);
-    process.exit(0);
-  } catch {
-    process.exit(1);
-  }
-};
-function onShutdownSignal(signal: NodeJS.Signals) {
-  shutdown(signal).catch(() => process.exit(1));
-}
 
-process.on('SIGTERM', onShutdownSignal);
-process.on('SIGINT', onShutdownSignal);
+installProcessShutdown(apiLogger, [
+  () => app.close(),
+  () => cleanup.stop(),
+  () => connection.end({ timeout: 5 }),
+]);

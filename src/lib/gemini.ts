@@ -1,13 +1,19 @@
 import { GoogleGenAI, type Part } from '@google/genai';
 import type { MediaKind } from '../db/schema/enums.js';
 import { env } from '../env.js';
+import {
+  activeServiceLogger,
+  type DependencyResultMetadata,
+  extractMeasuredTokens,
+  observeDependencyCall,
+} from '../telemetry/dependency.js';
+import { recordProcessingFallback } from '../telemetry/processing.js';
 import { asNumber } from './extractionNumbers.js';
 import {
   ExtractionTimeoutError,
   isPermanentError,
   isUnknownModelError,
 } from './jobErrors.js';
-import { geminiLogger } from './logger/index.js';
 import type { LogContext } from './logger/types.js';
 import { stripHtml } from './safeText.js';
 import { type BaseUnits, VOLUME_UNIT_ML } from './supermarket/conversion.js';
@@ -202,7 +208,7 @@ function extractionNumberReader(
   kind: 'receipt' | 'recipe',
   context?: LogContext,
 ) {
-  const logger = geminiLogger.child({ ...context, kind });
+  const logger = activeServiceLogger().child({ ...context, kind });
   return (value: unknown, field: string): number | null => {
     const number = asNumber(value);
     if (
@@ -290,9 +296,13 @@ class UnusableResponseError extends Error {
 
 export async function walkModels<T>(
   models: readonly string[],
-  call: (model: string) => Promise<T>,
+  call: (
+    model: string,
+    recordMetadata: (meta: DependencyResultMetadata) => void,
+  ) => Promise<T>,
   context: LogContext = {},
   signal?: AbortSignal,
+  operation: 'receipt.extract' | 'recipe.extract' = 'receipt.extract',
 ): Promise<T> {
   let lastError: unknown;
   let everyFailureWasUnknownModel = true;
@@ -300,15 +310,25 @@ export async function walkModels<T>(
   for (const [index, model] of models.entries()) {
     signal?.throwIfAborted();
     const attempt = index + 1;
-    const attemptContext = geminiLogger.child({ ...context, model, attempt });
-    const startedAt = Date.now();
     try {
-      const result = await call(model);
-      signal?.throwIfAborted();
-      attemptContext.info(
-        { durationMs: Date.now() - startedAt },
-        'gemini model call succeeded',
+      const result = await observeDependencyCall(
+        {
+          dependency: 'document_extraction',
+          provider: 'google',
+          operation,
+          attempt,
+          technology: 'generative_ai',
+          model,
+          fallback: attempt > 1,
+          context,
+        },
+        async (recordMetadata) => {
+          const value = await call(model, recordMetadata);
+          signal?.throwIfAborted();
+          return value;
+        },
       );
+      if (attempt > 1) recordProcessingFallback();
       return result;
     } catch (error) {
       signal?.throwIfAborted();
@@ -317,11 +337,6 @@ export async function walkModels<T>(
 
       lastError = error;
       if (!isUnknownModelError(error)) everyFailureWasUnknownModel = false;
-
-      attemptContext.warn(
-        { err: error },
-        'gemini model failed, trying the next model',
-      );
     }
   }
 
@@ -349,7 +364,7 @@ async function runStructured<T>(
   try {
     return await walkModels(
       MODELS,
-      async (model) => {
+      async (model, recordMetadata) => {
         const response = await client.models.generateContent({
           model,
           contents: [
@@ -362,6 +377,7 @@ async function runStructured<T>(
             temperature: 0.1,
           },
         });
+        recordMetadata(extractMeasuredTokens('google', response));
 
         const text = response.text;
         if (!text) throw new UnusableResponseError(model, 'returned no text');
@@ -377,6 +393,7 @@ async function runStructured<T>(
       },
       context,
       signal,
+      kind === 'receipt' ? 'receipt.extract' : 'recipe.extract',
     );
   } finally {
     clearTimeout(timer);

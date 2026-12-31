@@ -135,7 +135,6 @@ test('grouped worker stops when its receipt is removed by a database cascade', {
     const working = runJob(
       data,
       {
-        id: 'worker-delete',
         updateProgress: () => Promise.resolve(undefined),
       },
       {

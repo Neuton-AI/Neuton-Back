@@ -37,11 +37,15 @@ function cookieFrom(response: request.Response, name: string) {
 
 test('cookie auth preserves account/shop access and enforces session ownership and revocation', {
   skip: skipWithoutDisposableDatabase,
-}, async () => {
+}, async (t) => {
+  const { apiLogger, LoggerImpl } = await import('../src/lib/logger/index.js');
+  const warnings: unknown[] = [];
+  t.mock.method(apiLogger, 'warn', (first: unknown) => {
+    warnings.push(first);
+  });
   const { AppModule } = await import('../src/app.js');
   const { testApplication } = await import('./support/httpClient.js');
   const { sql } = await import('../src/db/client.js');
-  const { LoggerImpl } = await import('../src/lib/logger/index.js');
   const connection = postgres(requireTestValue(testDatabaseUrl));
   const lines: { [field: string]: unknown }[] = [];
   const sink = pino(
@@ -70,10 +74,29 @@ test('cookie auth preserves account/shop access and enforces session ownership a
   const securityEvents = () =>
     lines.filter(
       ({ event }) =>
-        event === 'session_replaced' ||
-        event === 'session_revoked' ||
-        event === 'sessions_revoked',
+        event === 'session_revoked' || event === 'sessions_revoked',
     );
+  const errorDiagnosticId = (response: request.Response) => {
+    assert.equal(response.headers['x-trace-id'], undefined);
+    assert.equal(
+      readTestResponseField(response.body, 'error', 'traceId'),
+      undefined,
+    );
+    return z
+      .uuid()
+      .parse(readTestResponseField(response.body, 'error', 'diagnosticId'));
+  };
+  const completionFor = (diagnosticId: string) => {
+    const owned = lines.filter(
+      (line) =>
+        line.event === 'http_request_completed' &&
+        line.diagnosticId === diagnosticId,
+    );
+    assert.equal(owned.length, 1);
+    const [completion] = owned;
+    assert.ok(completion);
+    return completion;
+  };
   const app = await testApplication(
     AppModule,
     [
@@ -90,6 +113,17 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     { origins: [origin], logger },
   );
   await app.listen(0, '127.0.0.1');
+  const disabledWarnings = warnings.flatMap((warning) => {
+    const parsed = z
+      .object({
+        event: z.literal('google_auth_disabled'),
+        reasons: z.array(z.string()),
+      })
+      .safeParse(warning);
+    return parsed.success ? [parsed.data] : [];
+  });
+  assert.equal(disabledWarnings.length, 1);
+  assert.ok(disabledWarnings[0]?.reasons.includes('missing_client_id'));
   const api = request(app.getHttpServer());
   const email = `auth-${randomUUID()}@example.test`;
   const otherEmail = `other-${randomUUID()}@example.test`;
@@ -149,6 +183,12 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const unknownAccount = await signin(await anonymous());
     assert.equal(missingPassword.status, 401);
     assert.equal(unknownAccount.status, 401);
+    const missingPasswordId = errorDiagnosticId(missingPassword);
+    const unknownAccountId = errorDiagnosticId(unknownAccount);
+    assert.equal(
+      readTestResponseField(missingPassword.body, 'error', 'code'),
+      'UNAUTHORIZED',
+    );
     assert.equal(
       readTestResponseField(missingPassword.body, 'error', 'code'),
       readTestResponseField(unknownAccount.body, 'error', 'code'),
@@ -157,9 +197,36 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       readTestResponseField(missingPassword.body, 'error', 'message'),
       readTestResponseField(unknownAccount.body, 'error', 'message'),
     );
+    for (const diagnosticId of [missingPasswordId, unknownAccountId]) {
+      const completion = completionFor(diagnosticId);
+      assert.equal(completion.method, 'POST');
+      assert.equal(completion.route, '/api/v1/auth/signin');
+      assert.equal(completion.statusCode, 401);
+      assert.equal(completion.outcome, 'rejected');
+      assert.equal(completion.reason, 'credentials_rejected');
+      assert.equal(completion.errorCode, 'UNAUTHORIZED');
+      assert.equal(completion.errorType, undefined);
+      assert.equal(completion.fingerprint, undefined);
+      assert.equal(completion.userId, undefined);
+    }
     assert.equal(missingPassword.headers['set-cookie'], undefined);
 
-    assert.equal((await api.post('/api/v1/auth/csrf')).status, 403);
+    const missingOrigin = await api.post('/api/v1/auth/csrf').expect(403);
+    const missingOriginId = errorDiagnosticId(missingOrigin);
+    assert.deepEqual(missingOrigin.body, {
+      error: {
+        code: 'FORBIDDEN',
+        message: 'Origin not allowed',
+        diagnosticId: missingOriginId,
+      },
+    });
+    const missingOriginCompletion = completionFor(missingOriginId);
+    assert.equal(missingOriginCompletion.route, '/api/v1/auth/csrf');
+    assert.equal(missingOriginCompletion.statusCode, 403);
+    assert.equal(missingOriginCompletion.outcome, 'rejected');
+    assert.equal(missingOriginCompletion.reason, 'origin_denied');
+    assert.equal(missingOriginCompletion.errorCode, 'FORBIDDEN');
+    assert.equal(missingOriginCompletion.userId, undefined);
     assert.equal(
       (await api.post('/api/v1/auth/csrf').set('Origin', 'null')).status,
       403,
@@ -169,18 +236,41 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       .update(requireTestValue(expiredContext.cookie.split('=')[1]))
       .digest('hex');
     await connection`UPDATE pre_auth_contexts SET expires_at = now() WHERE secret_digest = ${contextDigest}`;
-    assert.equal((await signin(expiredContext)).status, 403);
+    const expired = await signin(expiredContext);
+    assert.equal(expired.status, 403);
+    const expiredId = errorDiagnosticId(expired);
+    const expiredCompletion = completionFor(expiredId);
+    assert.equal(expiredCompletion.route, '/api/v1/auth/signin');
+    assert.equal(expiredCompletion.statusCode, 403);
+    assert.equal(expiredCompletion.outcome, 'rejected');
+    assert.equal(expiredCompletion.errorCode, 'FORBIDDEN');
+    assert.equal(expiredCompletion.userId, undefined);
 
     const preAuth = await anonymous();
     assert.deepEqual(
       (await api.get('/api/v1/auth/google/status').expect(200)).body,
       { enabled: false },
     );
-    await api
+    const googleStart = await api
       .post('/api/v1/auth/google/start')
       .set(headers(preAuth))
       .send({ purpose: 'sign_in' })
       .expect(503);
+    const googleStartId = errorDiagnosticId(googleStart);
+    assert.deepEqual(googleStart.body, {
+      error: {
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Google sign-in is temporarily unavailable',
+        diagnosticId: googleStartId,
+      },
+    });
+    const googleStartCompletion = completionFor(googleStartId);
+    assert.equal(googleStartCompletion.route, '/api/v1/auth/google/start');
+    assert.equal(googleStartCompletion.statusCode, 503);
+    assert.equal(googleStartCompletion.outcome, 'failure');
+    assert.equal(googleStartCompletion.reason, 'dependency_unavailable');
+    assert.equal(googleStartCompletion.errorCode, 'SERVICE_UNAVAILABLE');
+    assert.equal(googleStartCompletion.userId, undefined);
     await api
       .get('/api/v1/auth/google/callback')
       .expect(303)
@@ -228,6 +318,20 @@ test('cookie auth preserves account/shop access and enforces session ownership a
         avatarUrl: null,
       },
     });
+    const signupCompletions = lines.filter(
+      (line) =>
+        line.event === 'http_request_completed' &&
+        line.route === '/api/v1/auth/signup' &&
+        line.statusCode === 201,
+    );
+    assert.equal(signupCompletions.length, 1);
+    const [signupCompletion] = signupCompletions;
+    assert.ok(signupCompletion);
+    assert.equal(signupCompletion.method, 'POST');
+    assert.equal(signupCompletion.userId, accountId);
+    assert.equal(signupCompletion.outcome, 'success');
+    assert.equal(signupCompletion.reason, 'none');
+    assert.equal(signupCompletion.errorCode, undefined);
     const current = await authenticated(created);
     assert.deepEqual(
       readTestResponseField(
@@ -359,13 +463,46 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       await connection`SELECT password_hash, security_version, xmin::text AS row_version
       FROM users WHERE id = ${accountId}`;
     assert.equal(before?.password_hash, stored.password_hash);
-    assert.equal(
-      (await signin(await anonymous(), 'wrong password')).status,
-      401,
-    );
+    const wrongPassword = await signin(await anonymous(), 'wrong password');
+    assert.equal(wrongPassword.status, 401);
+    const wrongPasswordId = errorDiagnosticId(wrongPassword);
+    assert.deepEqual(wrongPassword.body, {
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Invalid email or password',
+        diagnosticId: wrongPasswordId,
+      },
+    });
+    const wrongPasswordCompletion = completionFor(wrongPasswordId);
+    assert.equal(wrongPasswordCompletion.route, '/api/v1/auth/signin');
+    assert.equal(wrongPasswordCompletion.statusCode, 401);
+    assert.equal(wrongPasswordCompletion.outcome, 'rejected');
+    assert.equal(wrongPasswordCompletion.reason, 'credentials_rejected');
+    assert.equal(wrongPasswordCompletion.errorCode, 'UNAUTHORIZED');
+    assert.equal(wrongPasswordCompletion.errorType, undefined);
+    assert.equal(wrongPasswordCompletion.fingerprint, undefined);
+    assert.equal(wrongPasswordCompletion.userId, undefined);
     const login = await signin(await anonymous());
     assert.equal(login.status, 200);
     assert.equal(readTestResponseField(login.body, 'user', 'id'), accountId);
+    const signInCompletions = lines.filter(
+      (line) =>
+        line.event === 'http_request_completed' &&
+        line.route === '/api/v1/auth/signin' &&
+        line.statusCode === 200,
+    );
+    assert.equal(signInCompletions.length, 1);
+    const [signInCompletion] = signInCompletions;
+    assert.ok(signInCompletion);
+    assert.equal(signInCompletion.method, 'POST');
+    assert.equal(signInCompletion.userId, accountId);
+    assert.equal(signInCompletion.outcome, 'success');
+    assert.equal(signInCompletion.reason, 'none');
+    assert.equal(signInCompletion.errorCode, undefined);
+    assert.equal(
+      signInCompletion.requestId,
+      z.uuid().parse(signInCompletion.diagnosticId),
+    );
     const second = await authenticated(login);
     const [after] =
       await connection`SELECT password_hash, security_version, xmin::text AS row_version
@@ -480,19 +617,31 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       { password_hash: string }[]
     >`SELECT password_hash FROM users WHERE id = ${accountId}`;
     assert.equal(afterRepeat?.password_hash, stored.password_hash);
-    assert.equal(
-      (await api.post('/api/v1/auth/logout').set(headers(signOutOnly))).status,
-      204,
+    const logout = await api
+      .post('/api/v1/auth/logout')
+      .set(headers(signOutOnly))
+      .expect(204);
+    assert.equal(logout.headers['x-trace-id'], undefined);
+    const logoutCompletions = lines.filter(
+      (line) =>
+        line.event === 'http_request_completed' &&
+        line.route === '/api/v1/auth/logout' &&
+        line.statusCode === 204,
     );
+    assert.equal(logoutCompletions.length, 1);
+    const [logoutCompletion] = logoutCompletions;
+    assert.ok(logoutCompletion);
+    assert.equal(logoutCompletion.method, 'POST');
+    assert.equal(logoutCompletion.userId, accountId);
+    assert.equal(logoutCompletion.outcome, 'success');
+    assert.equal(logoutCompletion.reason, 'none');
+    assert.equal(logoutCompletion.errorCode, undefined);
     assert.equal((await read(signOutOnly)).status, 401);
     assert.equal((await read(current)).status, 200);
     const changePassword = (currentPassword: string, candidate = newPassword) =>
       api
         .post('/api/v1/profile/password')
-        .set({
-          ...headers(current),
-          'x-trace-id': 'd4a56d3002264485a58cf67368cdcaa7',
-        })
+        .set(headers(current))
         .send({ currentPassword, newPassword: candidate });
     assert.equal((await changePassword(password, 'testpass9')).status, 400);
     assert.equal(
@@ -501,15 +650,44 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     );
     const rejected = await changePassword('incorrect-password');
     assert.equal(rejected.status, 400);
-    assert.equal(
-      readTestResponseField(rejected.body, 'error', 'message'),
-      'Current password is incorrect',
-    );
+    const rejectedId = errorDiagnosticId(rejected);
+    assert.deepEqual(rejected.body, {
+      error: {
+        code: 'BAD_REQUEST',
+        message: 'Current password is incorrect',
+        diagnosticId: rejectedId,
+      },
+    });
     assert.equal(rejected.headers['set-cookie'], undefined);
+    const rejectedCompletion = completionFor(rejectedId);
+    assert.equal(rejectedCompletion.method, 'POST');
+    assert.equal(rejectedCompletion.route, '/api/v1/profile/password');
+    assert.equal(rejectedCompletion.statusCode, 400);
+    assert.equal(rejectedCompletion.outcome, 'rejected');
+    assert.equal(rejectedCompletion.reason, 'invalid_input');
+    assert.equal(rejectedCompletion.errorCode, 'BAD_REQUEST');
+    assert.equal(rejectedCompletion.errorType, undefined);
+    assert.equal(rejectedCompletion.fingerprint, undefined);
+    assert.equal(rejectedCompletion.userId, accountId);
+    assert.equal(rejectedCompletion.shopId, undefined);
     assert.equal(securityEvents().length, 2);
+    const beforeChange = lines.length;
     const changed = await changePassword(password);
     assert.equal(changed.status, 200);
     assert.deepEqual(changed.body, { ok: true });
+    const passwordCompletions = lines
+      .slice(beforeChange)
+      .filter(
+        ({ event, route }) =>
+          event === 'http_request_completed' &&
+          route === '/api/v1/profile/password',
+      );
+    assert.equal(passwordCompletions.length, 1);
+    const [passwordCompletion] = passwordCompletions;
+    assert.ok(passwordCompletion);
+    assert.equal(passwordCompletion.outcome, 'success');
+    assert.equal(passwordCompletion.userId, accountId);
+    assert.equal(passwordCompletion.sessionId, undefined);
     const replacement = await authenticated(changed);
     assert.equal((await read(current)).status, 401);
     assert.equal((await read(peer)).status, 401);
@@ -535,14 +713,9 @@ test('cookie auth preserves account/shop access and enforces session ownership a
     const events = securityEvents();
     assert.deepEqual(
       events.map(({ event }) => event),
-      [
-        'session_revoked',
-        'session_revoked',
-        'session_replaced',
-        'sessions_revoked',
-      ],
+      ['session_revoked', 'session_revoked', 'sessions_revoked'],
     );
-    const expectedReasons = ['targeted', 'current', undefined, undefined];
+    const expectedReasons = ['targeted', 'current', undefined];
     for (const [
       index,
       {
@@ -559,16 +732,16 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       },
     ] of events.entries()) {
       assert.ok(typeof time === 'number');
-      assert.equal(userId, accountId);
-      assert.match(String(traceId), /^[\da-f-]+$/i);
-      assert.match(String(requestId), /^[\da-f-]+$/i);
-      assert.equal(typeof sessionId, 'string');
+      assert.equal(userId, undefined);
+      assert.equal(traceId, undefined);
+      assert.equal(requestId, undefined);
+      assert.equal(sessionId, undefined);
       assert.equal(level, 30);
-      assert.equal(typeof msg, 'string');
+      assert.equal(msg, event);
       assert.equal(reason, expectedReasons[index]);
-      assert.deepEqual(extra, { entryPoint: 'http' });
-      if (event === 'session_replaced')
-        assert.equal(traceId, changed.headers['x-trace-id']);
+      assert.equal(extra.entryPoint, 'http');
+      assert.equal(extra.service, 'neuton-api');
+      assert.match(String(extra.processId), /^[\da-f-]+$/i);
     }
     const captured = JSON.stringify(events);
     for (const secret of [
@@ -602,6 +775,17 @@ test('cookie auth preserves account/shop access and enforces session ownership a
       .set(headers(unicodeBrowser))
       .send({ currentPassword: unicodePassword, newPassword: password })
       .expect(200);
+    const removedHandlerEvents = [
+      'google_callback',
+      'google_link_completed',
+      'google_sign_in_completed',
+      'google_unlink_completed',
+      'session_created',
+      'password_added',
+      'session_renewed',
+      'session_replaced',
+    ].filter((name) => lines.some(({ event }) => event === name));
+    assert.deepEqual(removedHandlerEvents, []);
   } finally {
     if (shopId) await connection`DELETE FROM shops WHERE id = ${shopId}`;
     if (foreignShopId)

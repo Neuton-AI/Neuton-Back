@@ -1,0 +1,146 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: neuton-p2-degradation-and-budget
+    folder: Neuton Observability
+    interval: 5m
+    rules:
+      - uid: neuton_p2_api_latency_p95
+        title: "[P2] Interactive HTTP p95 latency elevated (>1.5s)"
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p2
+          failure_family: api_latency
+          service_name: neuton-api
+        annotations:
+          summary: "Interactive HTTP p95 latency exceeded 1.5s for 10m (probes and streams excluded)."
+          first_action: "Check Production Overview and Dependencies dashboards for slow DB queries or upstream dependencies."
+          dashboard_url: "/d/neuton-overview?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p2.md#api-latency"
+        data:
+          - refId: A
+            datasourceUid: ${DS_MIMIR}
+            model:
+              expr: "(histogram_quantile(0.95, sum by (le) (rate(neuton_http_request_duration_seconds_bucket{deployment_environment_name=\"production\", service_name=\"neuton-api\", neuton_operation_class!=\"probe\", neuton_operation_class!=\"stream\"}[5m])))) and (sum(increase(neuton_http_requests_total{deployment_environment_name=\"production\", service_name=\"neuton-api\", neuton_operation_class!=\"probe\", neuton_operation_class!=\"stream\"}[5m])) >= 20)"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [1.5]
+
+      - uid: neuton_p2_worker_retry_fallback
+        title: "[P2] Elevated document retry or model fallback rate"
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p2
+          failure_family: document_degradation
+          service_name: neuton-worker
+        annotations:
+          summary: "Worker retry_scheduled or extraction model fallback trend increased over 10m."
+          first_action: "Inspect Document Processing dashboard for primary model failures or BullMQ retries."
+          dashboard_url: "/d/neuton-documents?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p2.md#worker-fallback"
+        data:
+          - refId: A
+            datasourceUid: ${DS_LOKI}
+            model:
+              expr: "sum(count_over_time({service_name=\"neuton-worker\", deployment_environment_name=\"production\"} | json | event=~\"worker_attempt_completed|document_processing_completed\" | outcome=\"retry_scheduled\" or fallback=\"true\" [15m])) >= 10"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+
+      - uid: neuton_p2_sync_reset_trend
+        title: "[P2] Elevated sync reset trend"
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p2
+          failure_family: sync_resets
+          service_name: neuton-api
+        annotations:
+          summary: "Repeated sync reset responses observed over 15m."
+          first_action: "Inspect http_request_completed where syncOutcome=reset and check cursor_expired vs access_scope_changed."
+          dashboard_url: "/d/neuton-overview?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p2.md#sync-resets"
+        data:
+          - refId: A
+            datasourceUid: ${DS_MIMIR}
+            model:
+              expr: "sum(increase(neuton_http_requests_total{deployment_environment_name=\"production\", neuton_sync_outcome=\"reset\"}[15m])) >= 15"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+
+      - uid: neuton_p2_enrichment_degraded
+        title: "[P2] Product enrichment degraded"
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p2
+          failure_family: enrichment_degraded
+          service_name: neuton-worker
+        annotations:
+          summary: "Product enrichment calls are degraded or failing."
+          first_action: "Check Dependencies dashboard filtered to product_enrichment; confirm receipt processing continues gracefully."
+          dashboard_url: "/d/neuton-dependencies?var-environment={{ $labels.deployment_environment_name }}"
+          runbook_url: "ops/observability/runbooks/p2.md#enrichment"
+        data:
+          - refId: A
+            datasourceUid: ${DS_MIMIR}
+            model:
+              expr: "sum(increase(neuton_dependency_operations_total{deployment_environment_name=\"production\", neuton_dependency=\"product_enrichment\", neuton_outcome=~\"degraded|failure\"}[15m])) >= 20"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+
+      - uid: neuton_p2_budget_bands
+        title: "[P2] Free-tier usage pressure (60%/75%/85%/95% & internal budget)"
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: p2
+          failure_family: observability_budget
+          service_name: neuton-api
+        annotations:
+          summary: "Projected monthly logs, traces, Faro sessions, or peak active series crossed an operating budget or allowance band."
+          first_action: "Consult ops/observability/usage.md and adjust operator-controlled TELEMETRY_SAMPLE_RATE_* settings (never auto-reconfigure)."
+          dashboard_url: "/d/neuton-overview?var-environment=production"
+          runbook_url: "ops/observability/runbooks/p2.md#budget-pressure"
+        data:
+          - refId: A
+            datasourceUid: ${DS_MIMIR}
+            model:
+              expr: "max(grafanacloud_instance_metrics_active_series) / 10000 >= 0.60 or max(grafanacloud_instance_metrics_active_series) > 6000"
+          - refId: C
+            model:
+              type: threshold
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]

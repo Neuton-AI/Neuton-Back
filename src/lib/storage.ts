@@ -4,9 +4,14 @@ import {
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
+  S3ServiceException,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../env.js';
+import {
+  type DependencyResultMetadata,
+  observeDependencyCall,
+} from '../telemetry/dependency.js';
 import { badRequest } from './errors.js';
 
 const ALLOWED_CONTENT_TYPES = [
@@ -90,28 +95,97 @@ export function buildRecipePhotoRenditionPath(input: {
   return `${input.shopId}/recipe-photos/${input.recipeId}/${input.photoId}/photo.webp`;
 }
 
+function classifyStorageError(error: unknown): DependencyResultMetadata | null {
+  const status =
+    error instanceof S3ServiceException
+      ? error.$metadata.httpStatusCode
+      : undefined;
+  const name = error instanceof Error ? error.name : undefined;
+  if (status === 404 || name === 'NoSuchKey' || name === 'NotFound') {
+    return {
+      outcome: 'failure',
+      reason: 'resource_not_found',
+      retryable: false,
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      outcome: 'rejected',
+      reason: 'credentials_rejected',
+      retryable: false,
+    };
+  }
+  if (status === 429 || name === 'SlowDown') {
+    return { outcome: 'rejected', reason: 'rate_limited', retryable: true };
+  }
+  if (status === 408 || status === 504) {
+    return { outcome: 'failure', reason: 'timeout', retryable: true };
+  }
+  if (status !== undefined && status >= 500) {
+    return {
+      outcome: 'failure',
+      reason: 'dependency_unavailable',
+      retryable: true,
+    };
+  }
+  return null;
+}
+
+function observeStorage<T>(
+  operation:
+    | 'document.sign'
+    | 'document.upload'
+    | 'document.download'
+    | 'document.inspect'
+    | 'document.delete',
+  run: (setMetadata: (meta: DependencyResultMetadata) => void) => Promise<T>,
+): Promise<T> {
+  return observeDependencyCall(
+    {
+      dependency: 'object_storage',
+      provider: 'cloudflare_r2',
+      operation,
+      attempt: 1,
+      technology: 's3',
+    },
+    async (setMetadata) => {
+      try {
+        return await run(setMetadata);
+      } catch (error) {
+        const mapped = classifyStorageError(error);
+        if (mapped) setMetadata(mapped);
+        throw error;
+      }
+    },
+  );
+}
+
 export async function createPresignedUploadUrl(
   key: string,
   contentType: string,
 ) {
-  return getSignedUrl(
-    r2,
-    new PutObjectCommand({
-      Bucket: env.R2_BUCKET_NAME,
-      Key: key,
-      ContentType: contentType,
-    }),
-    { expiresIn: env.UPLOAD_URL_TTL_SECONDS },
+  return observeStorage('document.sign', () =>
+    getSignedUrl(
+      r2,
+      new PutObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: key,
+        ContentType: contentType,
+      }),
+      { expiresIn: env.UPLOAD_URL_TTL_SECONDS },
+    ),
   );
 }
 
 export async function createPresignedDownloadUrl(key: string) {
-  return getSignedUrl(
-    r2,
-    new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
-    {
-      expiresIn: 3600,
-    },
+  return observeStorage('document.sign', () =>
+    getSignedUrl(
+      r2,
+      new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+      {
+        expiresIn: 3600,
+      },
+    ),
   );
 }
 
@@ -119,49 +193,69 @@ export async function putPreviewBytes(
   key: string,
   bytes: Uint8Array,
 ): Promise<void> {
-  await r2.send(
-    new PutObjectCommand({
-      Bucket: env.R2_BUCKET_NAME,
-      Key: key,
-      Body: bytes,
-      ContentType: 'image/webp',
-      CacheControl: 'private, max-age=3600',
-    }),
-    { abortSignal: AbortSignal.timeout(15_000) },
-  );
+  await observeStorage('document.upload', async () => {
+    await r2.send(
+      new PutObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: key,
+        Body: bytes,
+        ContentType: 'image/webp',
+        CacheControl: 'private, max-age=3600',
+      }),
+      { abortSignal: AbortSignal.timeout(15_000) },
+    );
+  });
 }
 
 export async function deleteObject(
   key: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  await r2.send(
-    new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
-    { abortSignal: signal },
-  );
+  await observeStorage('document.delete', async () => {
+    await r2.send(
+      new DeleteObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+      { abortSignal: signal },
+    );
+  });
 }
 
 export async function getObjectBytes(
   key: string,
   maxBytes = env.MAX_UPLOAD_BYTES,
 ): Promise<Uint8Array> {
-  const result = await r2.send(
-    new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
-  );
-  if (!result.Body) throw new Error(`R2 object ${key} has no body`);
-  const bytes = await result.Body.transformToByteArray();
-  if (bytes.byteLength > maxBytes) {
-    throw new Error(`R2 object ${key} exceeds upload byte limit`);
-  }
-  return bytes;
+  return observeStorage('document.download', async (setMetadata) => {
+    const result = await r2.send(
+      new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+    );
+    if (!result.Body) {
+      setMetadata({
+        outcome: 'failure',
+        reason: 'resource_not_found',
+        retryable: false,
+      });
+      throw new Error('Storage response has no body');
+    }
+    const bytes = await result.Body.transformToByteArray();
+    if (bytes.byteLength > maxBytes) {
+      setMetadata({
+        outcome: 'rejected',
+        reason: 'invalid_input',
+        retryable: false,
+      });
+      throw new Error('Storage object exceeds upload byte limit');
+    }
+    return bytes;
+  });
 }
 
 export async function getObjectMetadata(key: string) {
-  const result = await r2.send(
-    new HeadObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
-  );
-  return {
-    byteSize: result.ContentLength ?? 0,
-    contentType: result.ContentType ?? '',
-  };
+  return observeStorage('document.inspect', async () => {
+    const result = await r2.send(
+      new HeadObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+    );
+    return {
+      byteSize: result.ContentLength ?? 0,
+      contentType: result.ContentType ?? '',
+    };
+  });
 }

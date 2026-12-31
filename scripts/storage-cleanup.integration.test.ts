@@ -178,13 +178,15 @@ test('durable cleanup rolls back with its transaction, leases competing workers,
       JSON.stringify(events).includes('private storage details'),
       false,
     );
-    assert.ok(
-      events.some(
-        (event) =>
-          event.event === 'storage_cleanup_retry' &&
-          event.traceId === 'cleanup-test',
-      ),
+    const retries = events.filter(
+      (event) => event.event === 'storage_cleanup_retry',
     );
+    assert.ok(retries.length > 0);
+    for (const event of retries) {
+      assert.equal(event.traceId, undefined);
+      assert.equal(event.requestId, undefined);
+      assert.equal(typeof event.attempt, 'number');
+    }
   } finally {
     await connection.unsafe(`drop schema if exists ${namespace} cascade`);
     await connection.end({ timeout: 5 });

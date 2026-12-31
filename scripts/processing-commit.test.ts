@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
-import { db as database } from '../src/db/client.js';
+import { db as database, sql } from '../src/db/client.js';
 import * as schema from '../src/db/schema/index.js';
 import { getDatabaseErrorCode } from '../src/lib/dbErrors.js';
 import type { RecipeIngredient } from '../src/lib/gemini.js';
@@ -14,6 +14,8 @@ import {
   type WorkerDeps,
 } from '../src/modules/processing/processing.service.js';
 import { costRecipe } from '../src/modules/recipes/recipe.costing.js';
+import { recordProcessingFallback } from '../src/telemetry/processing.js';
+import { observeDocumentCommit } from '../src/telemetry/transaction.js';
 import { FakeDb } from './support/fakeDb.js';
 import { priceResult } from './support/priceResult.js';
 import { skipWithoutDisposableDatabase } from './support/testEnv.js';
@@ -123,7 +125,6 @@ test('processing success waits for the durable processed marker to commit', asyn
         kind: 'receipt',
       } satisfies MediaJobData,
       {
-        id: 'job',
         updateProgress: () => {
           assert.equal(db.inTransaction, false);
           return Promise.resolve();
@@ -132,15 +133,9 @@ test('processing success waits for the durable processed marker to commit', asyn
     );
   };
   await assert.rejects(run(true), /processed marker failed/);
-  assert.equal(
-    events.includes('receipt extracted, awaiting verification'),
-    false,
-  );
+  assert.equal(events.includes('document_processing_committed'), false);
   await run(false);
-  assert.equal(
-    events.includes('receipt extracted, awaiting verification'),
-    true,
-  );
+  assert.equal(events.includes('document_processing_committed'), true);
 });
 
 test('overlapping receipt attempts release locks during Gemini and only the latest claim can commit', {
@@ -388,7 +383,6 @@ test('recipe scan saves converted flour, rolls back observations on failure, and
         ]),
     };
     await new DocumentProcessingService(deps).run(payload, {
-      id: 'job',
       updateProgress: () => Promise.resolve(),
     });
   };
@@ -476,6 +470,440 @@ test('recipe scan saves converted flour, rolls back observations on failure, and
       )?.lineCost,
       2.4,
     );
+  } finally {
+    await database.delete(schema.shops).where(eq(schema.shops.id, shop.id));
+  }
+});
+
+test('receipt transaction evidence requires an acknowledged settlement', async (t) => {
+  const events: Record<string, unknown>[] = [];
+  t.mock.method(workerLogger, 'event', (event: Record<string, unknown>) => {
+    events.push(event);
+  });
+  const unavailable = new Error('synthetic acknowledgement loss');
+  await assert.rejects(
+    observeDocumentCommit('receipt.commit', { uploadId: id }, 2, (step) => {
+      step('upload.complete');
+      step('transaction.commit');
+      return Promise.reject(unavailable);
+    }),
+    (error) => error === unavailable,
+  );
+  assert.equal(events.length, 1);
+  const [first] = events;
+  assert.ok(first);
+  assert.equal(first.outcome, 'unknown');
+  assert.equal(first.failedStep, 'transaction.commit');
+  assert.equal(first.attempt, 2);
+  assert.equal(first.retryable, undefined);
+});
+
+test('receipt transaction evidence tracks the actual PostgreSQL settlement', {
+  skip: skipWithoutDisposableDatabase,
+}, async (t) => {
+  const events: Record<string, unknown>[] = [];
+  t.mock.method(workerLogger, 'event', (event: Record<string, unknown>) => {
+    events.push(event);
+  });
+  const failure = new Error('synthetic late quota failure');
+  await assert.rejects(
+    observeDocumentCommit('receipt.commit', { uploadId: id }, 1, (step) =>
+      sql.begin(async (tx) => {
+        step('receipt.save');
+        await tx`create table receipt_rollback_probe (id integer)`;
+        step('quota.settle');
+        throw failure;
+      }),
+    ),
+    (error) => error === failure,
+  );
+  const [probe] =
+    await sql`select to_regclass('receipt_rollback_probe') as relation`;
+  assert.equal(probe?.relation, null);
+
+  await observeDocumentCommit('receipt.commit', { uploadId: id }, 2, (step) =>
+    sql.begin(async (tx) => {
+      step('receipt.save');
+      await tx`select 1`;
+      step('transaction.commit');
+    }),
+  );
+
+  await assert.rejects(
+    observeDocumentCommit('receipt.failure', { uploadId: id }, 3, (step) =>
+      sql.begin(async (tx) => {
+        step('failure.record');
+        await tx`select 1`;
+        step('quota.release');
+        await tx`do $$ begin raise exception 'synthetic serialization conflict' using errcode = '40001'; end $$`;
+      }),
+    ),
+    (error) => getDatabaseErrorCode(error) === '40001',
+  );
+
+  assert.deepEqual(
+    events.map(
+      ({ operation, outcome, failedStep, attempt, sqlState, retryable }) => ({
+        operation,
+        outcome,
+        failedStep,
+        attempt,
+        sqlState,
+        retryable,
+      }),
+    ),
+    [
+      {
+        operation: 'receipt.commit',
+        outcome: 'rolled_back',
+        failedStep: 'quota.settle',
+        attempt: 1,
+        sqlState: undefined,
+        retryable: false,
+      },
+      {
+        operation: 'receipt.commit',
+        outcome: 'committed',
+        failedStep: undefined,
+        attempt: 2,
+        sqlState: undefined,
+        retryable: undefined,
+      },
+      {
+        operation: 'receipt.failure',
+        outcome: 'rolled_back',
+        failedStep: 'quota.release',
+        attempt: 3,
+        sqlState: '40001',
+        retryable: true,
+      },
+    ],
+  );
+});
+
+test('processing summary separates last completed and failed stages and records failed failure-state writes', async (t) => {
+  const captured: Array<{
+    event: Record<string, unknown>;
+    context: Record<string, unknown> | undefined;
+  }> = [];
+  t.mock.method(
+    workerLogger,
+    'event',
+    (event: Record<string, unknown>, context?: Record<string, unknown>) => {
+      captured.push({ event, context });
+    },
+  );
+  const upload = {
+    id,
+    shopId,
+    kind: 'receipt',
+    receiptId: id,
+    recipeId: null,
+    orderId: null,
+    queuedAt: new Date(),
+    processedAt: null,
+    sources: [
+      {
+        sourceId: id,
+        storagePath: path,
+        contentType: 'image/jpeg',
+        originalFilename: null,
+        byteSize: 1,
+      },
+    ],
+  };
+  const db = new FakeDb({
+    'select:mediaUploads': [[upload], [upload]],
+    'select:receipts': [[{ id, status: 'pending', processingStartedAt: null }]],
+    'select:documentUsage': [
+      [{ leaseToken: quotaLeaseToken, leaseUntil: new Date() }],
+    ],
+    'select:shops': [
+      [{ hourlyLaborCost: '0', targetProfitMargin: '0.00', countryCode: 'IL' }],
+    ],
+  });
+  const fakeDatabase = new Proxy(database, {
+    get(_target, prop): unknown {
+      const value: unknown = Reflect.get(db, prop, db);
+      return typeof value === 'function' ? value.bind(db) : value;
+    },
+  });
+  const evidence: {
+    receiptId?: string;
+    lastCompletedStage?: string;
+    failedStage?: string;
+  } = {};
+  const deps: WorkerDeps = {
+    db: fakeDatabase,
+    getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+    extractRecipe: () => {
+      assert.fail('expected receipt');
+    },
+    extractReceipt: () =>
+      Promise.reject(new Error('synthetic extraction failure')),
+    searchProductForCountry: () => () => Promise.resolve([]),
+  };
+
+  await assert.rejects(
+    new DocumentProcessingService(deps).run(
+      {
+        uploadId: id,
+        quotaLeaseToken,
+        shopId,
+        uploadedBy: null,
+        kind: 'receipt',
+      } satisfies MediaJobData,
+      {
+        evidence,
+        updateProgress: () => Promise.resolve(),
+      },
+    ),
+    /synthetic extraction failure/,
+  );
+
+  const summary = captured.find(
+    ({ event }) => event.event === 'document_processing_completed',
+  );
+  assert.ok(summary);
+  assert.equal(summary.event.operation, 'receipt.process');
+  assert.equal(summary.event.kind, 'receipt');
+  assert.equal(summary.event.outcome, 'failure');
+  assert.equal(summary.event.lastCompletedStage, 'receipt.download');
+  assert.equal(summary.event.stage, 'receipt.extract');
+  assert.equal(summary.event.documentState, 'processing');
+  assert.equal(summary.context?.receiptId, id);
+  assert.equal(evidence.lastCompletedStage, 'receipt.download');
+  assert.equal(evidence.failedStage, 'receipt.extract');
+
+  captured.length = 0;
+  const failingDb = new FakeDb({
+    'select:mediaUploads': [[upload], [upload]],
+    'select:receipts': [
+      [{ id, status: 'processing', processingStartedAt: null }],
+    ],
+    'select:documentUsage': [
+      [{ leaseToken: quotaLeaseToken, leaseUntil: new Date() }],
+    ],
+  });
+  failingDb.failOn('update', 'receipts', new Error('failure write denied'));
+  const failingProxy = new Proxy(database, {
+    get(_target, prop): unknown {
+      const value: unknown = Reflect.get(failingDb, prop, failingDb);
+      return typeof value === 'function' ? value.bind(failingDb) : value;
+    },
+  });
+  const failureResult = await recordTerminalFailure(
+    { ...deps, db: failingProxy },
+    {
+      uploadId: id,
+      quotaLeaseToken,
+      shopId,
+      uploadedBy: null,
+      kind: 'receipt',
+    },
+    new Error('synthetic terminal failure'),
+  );
+  assert.equal(failureResult.failurePersisted, false);
+  assert.equal(failureResult.documentState, 'unknown');
+  const failureEvent = captured.find(
+    ({ event }) => event.event === 'document_processing_completed',
+  );
+  assert.ok(failureEvent);
+  assert.equal(failureEvent.event.stage, 'receipt.failure');
+  assert.equal(failureEvent.event.reason, 'failure_persistence_failed');
+  assert.equal(failureEvent.event.failurePersisted, false);
+  assert.equal(failureEvent.event.documentState, 'unknown');
+});
+
+test('processing summary matches stored PostgreSQL rows across fallback success, rollback, and persisted failure', {
+  skip: skipWithoutDisposableDatabase,
+  timeout: 15_000,
+}, async (t) => {
+  const captured: Array<{
+    event: Record<string, unknown>;
+    context: Record<string, unknown> | undefined;
+  }> = [];
+  t.mock.method(
+    workerLogger,
+    'event',
+    (event: Record<string, unknown>, context?: Record<string, unknown>) => {
+      captured.push({ event, context });
+    },
+  );
+  const [shop] = await database
+    .insert(schema.shops)
+    .values({
+      name: 'Processing telemetry shop',
+      slug: randomUUID(),
+      countryCode: 'IL',
+    })
+    .returning();
+  assert.ok(shop);
+  const periodStart = new Date();
+  await database.insert(schema.receiptUsagePeriods).values({
+    shopId: shop.id,
+    startsAt: periodStart,
+    endsAt: new Date(Date.now() + 60_000),
+    timezone: 'UTC',
+  });
+  const createReceiptFixture = async () => {
+    const [receipt] = await database
+      .insert(schema.receipts)
+      .values({ shopId: shop.id })
+      .returning();
+    assert.ok(receipt);
+    const [upload] = await database
+      .insert(schema.mediaUploads)
+      .values({
+        shopId: shop.id,
+        kind: 'receipt',
+        receiptId: receipt.id,
+        queuedAt: new Date(),
+        sources: [
+          {
+            sourceId: randomUUID(),
+            storagePath: `${shop.id}/receipts/${receipt.id}.jpg`,
+            contentType: 'image/jpeg',
+            originalFilename: null,
+            byteSize: 1,
+          },
+        ],
+      })
+      .returning();
+    assert.ok(upload);
+    const [hold] = await database
+      .insert(schema.documentUsage)
+      .values({
+        shopId: shop.id,
+        kind: 'receipt',
+        documentId: upload.id,
+        periodStart,
+        leaseUntil: new Date(Date.now() + 60_000),
+      })
+      .returning();
+    assert.ok(hold);
+    return {
+      receipt,
+      upload,
+      payload: {
+        shopId: shop.id,
+        kind: 'receipt',
+        uploadId: upload.id,
+        uploadedBy: null,
+        quotaLeaseToken: hold.leaseToken,
+      } satisfies MediaJobData,
+    };
+  };
+
+  try {
+    const successFixture = await createReceiptFixture();
+    const deps: WorkerDeps = {
+      db: database,
+      getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+      extractRecipe: () => {
+        assert.fail('expected receipt');
+      },
+      extractReceipt: () => {
+        recordProcessingFallback();
+        return Promise.resolve({
+          merchantName: 'Private Merchant Name',
+          receiptDate: '2026-01-01',
+          totalAmount: 42.5,
+          taxAmount: 5,
+          currency: 'ILS',
+          items: [
+            {
+              rawName: 'Secret Milk',
+              rawMaterialName: 'Milk',
+              rawSku: '111',
+              isSkuEnriched: false,
+              quantity: 1,
+              rawSrcUnit: 'l',
+              srcUnit: null,
+              srcUnitAmount: null,
+              baseUnit: null,
+              baseUnitAmount: null,
+              unitPrice: 20,
+              totalPrice: 20,
+              confidence: 0.9,
+            },
+            {
+              rawName: 'Unmatched Bread',
+              rawMaterialName: 'Bread',
+              rawSku: null,
+              isSkuEnriched: false,
+              quantity: 1,
+              rawSrcUnit: 'unit',
+              srcUnit: null,
+              srcUnitAmount: null,
+              baseUnit: null,
+              baseUnitAmount: null,
+              unitPrice: 22.5,
+              totalPrice: 22.5,
+              confidence: 0.8,
+            },
+          ],
+        });
+      },
+      searchProductForCountry: () => (query) =>
+        Promise.resolve(
+          query === '111'
+            ? [
+                priceResult({
+                  itemName: 'Secret Milk',
+                  itemCode: '111',
+                  unitQty: 'l',
+                  quantity: '1',
+                  itemPrice: '20',
+                }),
+              ]
+            : [],
+        ),
+    };
+    await new DocumentProcessingService(deps).run(successFixture.payload, {
+      updateProgress: () => Promise.resolve(),
+    });
+    const [storedReceipt] = await database
+      .select()
+      .from(schema.receipts)
+      .where(eq(schema.receipts.id, successFixture.receipt.id));
+    assert.equal(storedReceipt?.status, 'unverified');
+    const summary = captured.find(
+      ({ event }) => event.event === 'document_processing_completed',
+    );
+    assert.ok(summary);
+    assert.equal(summary.event.outcome, 'success');
+    assert.equal(summary.event.lastCompletedStage, 'receipt.commit');
+    assert.equal(summary.event.stage, undefined);
+    assert.equal(summary.event.documentState, 'completed');
+    assert.equal(summary.event.quotaOutcome, 'committed');
+    assert.equal(summary.event.fallback, true);
+    assert.equal(summary.event.itemCount, 2);
+    assert.equal(summary.event.matchedItemCount, 1);
+    assert.equal(summary.event.unmatchedItemCount, 1);
+    assert.equal(summary.event.totalAmountMinor, 4250);
+    assert.equal(summary.event.currency, 'ILS');
+    assert.equal(summary.event.currencyMinorUnits, 2);
+    assert.equal(
+      JSON.stringify(summary).includes('Private Merchant Name'),
+      false,
+    );
+    assert.equal(JSON.stringify(summary).includes('Secret Milk'), false);
+
+    captured.length = 0;
+    const failureFixture = await createReceiptFixture();
+    const persisted = await recordTerminalFailure(
+      deps,
+      failureFixture.payload,
+      new Error('unrecoverable receipt error'),
+    );
+    assert.equal(persisted.failurePersisted, true);
+    assert.equal(persisted.documentState, 'failed');
+    const [failedRow] = await database
+      .select()
+      .from(schema.receipts)
+      .where(eq(schema.receipts.id, failureFixture.receipt.id));
+    assert.equal(failedRow?.status, 'failed');
   } finally {
     await database.delete(schema.shops).where(eq(schema.shops.id, shop.id));
   }

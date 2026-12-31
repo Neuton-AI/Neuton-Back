@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  type DependencyOutcome,
+  type DependencyReason,
+  observeDependencyCall,
+} from '../../telemetry/dependency.js';
 import { AppError } from '../errors.js';
 
 const productSchema = z.looseObject({
@@ -136,58 +141,107 @@ export function createScrapySearch(options: {
     const timer = setTimeout(() => {
       controller.abort();
     }, timeoutMs);
-    let response: Response | undefined;
-    try {
-      response = await (options.fetch ?? globalThis.fetch)(url, {
-        signal: controller.signal,
-        headers: {
-          accept: 'application/json',
-          authorization: `Bearer ${apiKey}`,
-        },
-        redirect: 'error',
-      });
-      const requestId = response.headers.get('x-request-id') ?? undefined;
-      if (!response.ok) {
-        const parsed = errorCodeSchema.safeParse(
-          await response.json().catch(() => undefined),
-        );
-        throw new ScrapyApiError(
-          'http',
-          response.status,
-          retryAfter(response.headers.get('retry-after')),
-          requestId,
-          parsed.success ? parsed.data.error.code : undefined,
-        );
-      }
-      const body: unknown = await response.json();
-      const parsed = z.array(productSchema).safeParse(body);
-      if (
-        !parsed.success ||
-        parsed.data.some((row) => row.countryCode !== country)
-      ) {
-        throw new ScrapyApiError(
-          'response',
-          response.status,
-          undefined,
-          requestId,
-        );
-      }
-      return parsed.data;
-    } catch (error) {
-      if (error instanceof ScrapyApiError) throw error;
-      if (controller.signal.aborted) throw new ScrapyApiError('timeout');
-      if (error instanceof SyntaxError) {
-        throw new ScrapyApiError(
-          'response',
-          response?.status,
-          undefined,
-          response?.headers.get('x-request-id') ?? undefined,
-        );
-      }
-      throw new ScrapyApiError('network');
-    } finally {
-      clearTimeout(timer);
-      await response?.body?.cancel().catch(() => undefined);
-    }
+    return observeDependencyCall(
+      {
+        dependency: 'product_enrichment',
+        provider: 'scrapy',
+        operation: 'catalog.lookup',
+        attempt: 1,
+        technology: 'http',
+      },
+      async (recordMetadata) => {
+        let response: Response | undefined;
+        try {
+          response = await (options.fetch ?? globalThis.fetch)(url, {
+            signal: controller.signal,
+            headers: {
+              accept: 'application/json',
+              authorization: `Bearer ${apiKey}`,
+            },
+            redirect: 'error',
+          });
+          const requestId = response.headers.get('x-request-id') ?? undefined;
+          if (!response.ok) {
+            const parsed = errorCodeSchema.safeParse(
+              await response.json().catch(() => undefined),
+            );
+            throw new ScrapyApiError(
+              'http',
+              response.status,
+              retryAfter(response.headers.get('retry-after')),
+              requestId,
+              parsed.success ? parsed.data.error.code : undefined,
+            );
+          }
+          const body: unknown = await response.json();
+          const parsed = z.array(productSchema).safeParse(body);
+          if (
+            !parsed.success ||
+            parsed.data.some((row) => row.countryCode !== country)
+          ) {
+            throw new ScrapyApiError(
+              'response',
+              response.status,
+              undefined,
+              requestId,
+            );
+          }
+          recordMetadata({ outcome: 'success', reason: 'none' });
+          return parsed.data;
+        } catch (error) {
+          if (error instanceof ScrapyApiError) {
+            recordMetadata(mapScrapyApiError(error));
+            throw error;
+          }
+          if (controller.signal.aborted) {
+            recordMetadata({ outcome: 'failure', reason: 'timeout' });
+            throw new ScrapyApiError('timeout');
+          }
+          if (error instanceof SyntaxError) {
+            recordMetadata({ outcome: 'failure', reason: 'invalid_response' });
+            throw new ScrapyApiError(
+              'response',
+              response?.status,
+              undefined,
+              response?.headers.get('x-request-id') ?? undefined,
+            );
+          }
+          recordMetadata({
+            outcome: 'failure',
+            reason: 'dependency_unavailable',
+          });
+          throw new ScrapyApiError('network');
+        } finally {
+          clearTimeout(timer);
+          await response?.body?.cancel().catch(() => undefined);
+        }
+      },
+    );
   };
+}
+
+function mapScrapyApiError(error: ScrapyApiError): {
+  outcome: DependencyOutcome;
+  reason: DependencyReason;
+} {
+  switch (error.reason) {
+    case 'timeout':
+      return { outcome: 'failure', reason: 'timeout' };
+    case 'response':
+      return { outcome: 'failure', reason: 'invalid_response' };
+    case 'network':
+      return { outcome: 'failure', reason: 'dependency_unavailable' };
+    case 'http':
+      if (error.upstreamStatus === 401 || error.upstreamStatus === 403)
+        return { outcome: 'rejected', reason: 'credentials_rejected' };
+      if (error.upstreamStatus === 402)
+        return { outcome: 'rejected', reason: 'credit_exhausted' };
+      if (error.upstreamStatus === 429)
+        return { outcome: 'rejected', reason: 'rate_limited' };
+      if (error.upstreamStatus === 400)
+        return { outcome: 'rejected', reason: 'invalid_input' };
+      if (error.upstreamStatus !== undefined && error.upstreamStatus >= 500)
+        return { outcome: 'failure', reason: 'dependency_unavailable' };
+      return { outcome: 'failure', reason: 'unknown' };
+  }
 }

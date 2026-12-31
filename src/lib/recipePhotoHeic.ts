@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
+import { observeDependencyCall } from '../telemetry/dependency.js';
 import { tooLarge } from './errors.js';
-import { workerLogger } from './logger/index.js';
 
 const MAX_CONCURRENT_HEIC_DECODES = 2;
 const HEIC_DECODE_TIMEOUT_MS = 15_000;
@@ -118,73 +118,104 @@ export async function decodeHeic(
   bytes: Uint8Array,
   maxPixels: number,
 ): Promise<{ pixels: Uint8Array; width: number; height: number }> {
-  await acquireDecodeSlot();
-  try {
-    return await new Promise((resolve, reject) => {
-      const worker = new Worker(HEIC_WORKER_SCRIPT, {
-        eval: true,
-        workerData: { bytes, maxPixels, wasmBundlePath },
-        resourceLimits: { maxOldGenerationSizeMb: HEIC_WORKER_MAX_HEAP_MB },
-      });
-      const terminate = () => {
-        worker.terminate().catch((error: unknown) => {
-          workerLogger.warn(
-            { error },
-            'Failed to terminate HEIC decode worker',
-          );
-        });
-      };
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        terminate();
-        reject(new Error('HEIC decode timed out'));
-      }, HEIC_DECODE_TIMEOUT_MS);
-      timer.unref();
-
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        terminate();
-        fn();
-      };
-
-      worker.once('message', (result: WorkerSuccess | WorkerFailure) => {
-        finish(() => {
-          if (result.ok) {
-            resolve({
-              pixels: new Uint8Array(result.buffer),
-              width: result.width,
-              height: result.height,
+  return observeDependencyCall(
+    {
+      dependency: 'document_conversion',
+      provider: 'libheif',
+      operation: 'document.convert',
+      attempt: 1,
+      technology: 'wasm',
+    },
+    async (setMetadata) => {
+      await acquireDecodeSlot();
+      try {
+        return await new Promise((resolve, reject) => {
+          const worker = new Worker(HEIC_WORKER_SCRIPT, {
+            eval: true,
+            workerData: { bytes, maxPixels, wasmBundlePath },
+            resourceLimits: { maxOldGenerationSizeMb: HEIC_WORKER_MAX_HEAP_MB },
+          });
+          const terminate = () => {
+            void worker.terminate().catch(() => undefined);
+          };
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            terminate();
+            setMetadata({
+              outcome: 'failure',
+              reason: 'timeout',
+              retryable: true,
             });
-            return;
-          }
-          if (result.code === 'TOO_LARGE') {
-            reject(tooLarge(result.message));
-            return;
-          }
-          reject(new Error(result.message));
-        });
-      });
+            reject(new Error('HEIC decode timed out'));
+          }, HEIC_DECODE_TIMEOUT_MS);
+          timer.unref();
 
-      worker.once('error', (error) => {
-        finish(() => {
-          reject(error);
-        });
-      });
+          const finish = (fn: () => void) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            terminate();
+            fn();
+          };
 
-      worker.once('exit', (code) => {
-        if (settled) return;
-        finish(() => {
-          reject(
-            new Error(`HEIC worker exited unexpectedly with code ${code}`),
-          );
+          worker.once('message', (result: WorkerSuccess | WorkerFailure) => {
+            finish(() => {
+              if (result.ok) {
+                resolve({
+                  pixels: new Uint8Array(result.buffer),
+                  width: result.width,
+                  height: result.height,
+                });
+                return;
+              }
+              if (result.code === 'TOO_LARGE') {
+                setMetadata({
+                  outcome: 'rejected',
+                  reason: 'invalid_input',
+                  retryable: false,
+                });
+                reject(tooLarge(result.message));
+                return;
+              }
+              setMetadata({
+                outcome: 'rejected',
+                reason: 'invalid_document',
+                retryable: false,
+              });
+              reject(new Error(result.message));
+            });
+          });
+
+          worker.once('error', (error) => {
+            finish(() => {
+              setMetadata({
+                outcome: 'failure',
+                reason: 'unexpected_error',
+                retryable: false,
+              });
+              reject(error);
+            });
+          });
+
+          worker.once('exit', (code) => {
+            if (settled) return;
+            finish(() => {
+              setMetadata({
+                outcome: 'failure',
+                reason: 'unexpected_error',
+                retryable: false,
+              });
+              reject(
+                new Error(`HEIC worker exited unexpectedly with code ${code}`),
+              );
+            });
+          });
         });
-      });
-    });
-  } finally {
-    releaseDecodeSlot();
-  }
+      } finally {
+        releaseDecodeSlot();
+      }
+    },
+  );
 }

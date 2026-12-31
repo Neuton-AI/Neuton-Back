@@ -1,6 +1,12 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { z } from 'zod';
+import { bindRequestEntity } from '../../http/request-context.js';
 import { type AuditInput, recordAudit } from '../../lib/audit.js';
+import { getSafeErrorDiagnostics } from '../../lib/logger/diagnostics.js';
 import { requireShopPermission } from '../identity/authorization.js';
+
+const uuidSchema = z.uuid();
+
 import type { ActorContext } from '../identity/contracts.js';
 import type {
   ReceiptPatchInput,
@@ -54,16 +60,34 @@ export class ReceiptsService {
           userId: actor.user.id,
           ipAddress: actor.ipAddress,
         });
-      } catch {
-        actor.log.error(
-          { event: 'receipt_audit_failed', eventType: input.eventType },
-          'audit write failed',
+      } catch (error) {
+        const operation =
+          input.eventType === 'RECEIPT_PROCESSED'
+            ? 'receipt.verify'
+            : 'receipt.edit';
+        const receiptId = uuidSchema.safeParse(input.resourceId).data;
+        actor.log.event(
+          {
+            ...getSafeErrorDiagnostics(error, {
+              operation,
+              errorCode: 'AUDIT_WRITE_FAILED',
+            }),
+            event: 'independent_failure_recorded',
+            timestamp: new Date().toISOString(),
+            level: 'error',
+            operation,
+            outcome: 'failure',
+            failureKind: 'audit',
+            reason: 'audit_write_failed',
+          },
+          {
+            requestId: actor.requestId,
+            userId: actor.user.id,
+            shopId: actor.shop.id,
+            ...(receiptId ? { receiptId } : {}),
+          },
         );
       }
-      actor.log.info(
-        { event: input.eventType.toLowerCase(), receiptId: input.resourceId },
-        'receipt operation committed',
-      );
     };
     if (this.afterCommit) this.afterCommit(effect);
     else await effect();
@@ -86,12 +110,14 @@ export class ReceiptsService {
   }
   async edit(actor: ActorContext, id: string, input: ReceiptPatchInput) {
     requireShopPermission(actor, 'receipts.edit_draft');
+    bindRequestEntity(actor, { receiptId: id });
     const receipt = await this.persistence.edit(actor.shop.id, id, input);
     await this.audit(actor, { eventType: 'RECEIPT_UPDATED', resourceId: id });
     return { receipt };
   }
   async verify(actor: ActorContext, id: string, input: VerifyReceiptInput) {
     requireShopPermission(actor, 'receipts.verify');
+    bindRequestEntity(actor, { receiptId: id });
     const outcome = await this.persistence.verify(
       actor.shop.id,
       actor.user.id,

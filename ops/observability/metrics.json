@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "dataSources": {
+    "loki": "${DS_LOKI}",
+    "tempo": "${DS_TEMPO}",
+    "mimir": "${DS_MIMIR}",
+    "faro": "${DS_FARO}"
+  },
+  "indexedResourceLabels": [
+    "service_name",
+    "deployment_environment_name"
+  ],
+  "forbiddenIndexedLabels": [
+    "service_version",
+    "service_instance_id",
+    "requestId",
+    "diagnosticId",
+    "trace_id",
+    "span_id",
+    "shopId",
+    "userId",
+    "uploadId",
+    "receiptId",
+    "recipeId",
+    "orderId",
+    "jobRunId",
+    "syncRunId",
+    "mutationId",
+    "billingEventId",
+    "checkoutId",
+    "runId",
+    "fingerprint",
+    "totalAmountMinor"
+  ],
+  "metrics": [
+    {
+      "otelName": "neuton.http.requests",
+      "promName": "neuton_http_requests_total",
+      "type": "counter",
+      "unit": "{request}",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "neuton_operation_class",
+        "neuton_outcome",
+        "http_request_method",
+        "http_route",
+        "neuton_sync_outcome"
+      ],
+      "exclusions": [
+        "Healthy /health probes under 1000ms are suppressed before incrementing."
+      ]
+    },
+    {
+      "otelName": "neuton.http.request.duration",
+      "promName": "neuton_http_request_duration_seconds",
+      "type": "histogram",
+      "unit": "s",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "neuton_operation_class",
+        "neuton_outcome",
+        "http_request_method",
+        "http_route",
+        "neuton_sync_outcome"
+      ],
+      "exclusions": [
+        "Excludes neuton_operation_class=stream (long SSE lifetimes).",
+        "Excludes healthy /health probes under 1000ms."
+      ]
+    },
+    {
+      "otelName": "neuton.sync.stream.events",
+      "promName": "neuton_sync_stream_events_total",
+      "type": "counter",
+      "unit": "{event}",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "http_route",
+        "neuton_outcome"
+      ]
+    },
+    {
+      "otelName": "neuton.sync.stream.setup.duration",
+      "promName": "neuton_sync_stream_setup_duration_seconds",
+      "type": "histogram",
+      "unit": "s",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "http_route",
+        "neuton_outcome"
+      ]
+    },
+    {
+      "otelName": "neuton.dependency.operations",
+      "promName": "neuton_dependency_operations_total",
+      "type": "counter",
+      "unit": "{operation}",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "neuton_dependency",
+        "neuton_provider",
+        "neuton_operation",
+        "neuton_outcome",
+        "neuton_reason",
+        "neuton_fallback"
+      ]
+    },
+    {
+      "otelName": "neuton.dependency.duration",
+      "promName": "neuton_dependency_duration_seconds",
+      "type": "histogram",
+      "unit": "s",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "neuton_dependency",
+        "neuton_provider",
+        "neuton_operation",
+        "neuton_outcome",
+        "neuton_fallback"
+      ]
+    },
+    {
+      "otelName": "neuton.database.query.operations",
+      "promName": "neuton_database_query_operations_total",
+      "type": "counter",
+      "unit": "{operation}",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "db_operation_name",
+        "neuton_outcome"
+      ]
+    },
+    {
+      "otelName": "neuton.database.query.duration",
+      "promName": "neuton_database_query_duration_seconds",
+      "type": "histogram",
+      "unit": "s",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "db_operation_name",
+        "neuton_outcome"
+      ]
+    },
+    {
+      "otelName": "neuton.database.listener.transitions",
+      "promName": "neuton_database_listener_transitions_total",
+      "type": "counter",
+      "unit": "{transition}",
+      "sampled": false,
+      "labels": [
+        "service_name",
+        "deployment_environment_name",
+        "neuton_outcome"
+      ]
+    }
+  ]
+}

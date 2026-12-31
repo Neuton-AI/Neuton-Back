@@ -15,7 +15,10 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { parseRequest } from '../../http/parse-request.js';
-import type { HttpRequest } from '../../http/request-context.js';
+import {
+  bindRequestIdentity,
+  type HttpRequest,
+} from '../../http/request-context.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { CurrentActor } from '../identity/current-actor.js';
 import {
@@ -51,22 +54,30 @@ export class ShopsController {
   @HttpCode(204)
   @Header('Cache-Control', 'no-store')
   @UseGuards(SessionGuard)
-  remove(
+  async remove(
     @CurrentSession() actor: SessionActor,
     @Param('shopId') shopId: string,
     @Body() body: unknown,
+    @Req() request: HttpRequest,
   ) {
-    return this.shops.remove(
+    const removedShopId = await this.shops.remove(
       actor,
       shopId,
       parseRequest(deleteShopSchema, body),
     );
+    bindRequestIdentity(request, { shopId: removedShopId });
   }
-  @Post('shops') @UseGuards(SessionGuard) create(
+  @Post('shops') @UseGuards(SessionGuard) async create(
     @CurrentSession() actor: SessionActor,
     @Body() body: unknown,
+    @Req() request: HttpRequest,
   ) {
-    return this.shops.create(actor, parseRequest(createShopSchema, body));
+    const result = await this.shops.create(
+      actor,
+      parseRequest(createShopSchema, body),
+    );
+    bindRequestIdentity(request, { shopId: result.shop.id });
+    return result;
   }
   @Get('shop') @Header('Cache-Control', 'no-store') @UseGuards(ShopGuard) find(
     @CurrentActor() actor: ActorContext,
@@ -108,14 +119,6 @@ export class ShopsController {
       platformFromUserAgent(request.headers['user-agent']),
     );
     setSessionCookie(response, secret, session);
-    request.log.info(
-      {
-        event: 'session_replaced',
-        userId: session.userId,
-        sessionId: session.id,
-      },
-      'Password changed and sessions revoked',
-    );
     return { ok: true };
   }
 }

@@ -137,9 +137,11 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
         }),
       enqueueMediaJob: async (data: MediaJobData) => {
         const job = await queue.add(data.kind, data);
+        enqueuedJobIds.push(String(job.id));
         return { queued: true, jobId: String(job.id) };
       },
     };
+    const enqueuedJobIds: string[] = [];
     const { uploadId } = await presignDocument(uploads, {
       ...actor,
       body: {
@@ -147,11 +149,13 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
         sources: [{ contentType: 'image/jpeg', byteSize: 2 }],
       },
     });
-    const { jobId } = await completeDocument(uploads, {
+    const completed = await completeDocument(uploads, {
       ...actor,
       body: { uploadId },
     });
-    const recipeJob = await queue.getJob(requireTestValue(jobId));
+    assert.equal(completed.queued, true);
+    assert.equal('jobId' in completed, false);
+    const recipeJob = await queue.getJob(requireTestValue(enqueuedJobIds[0]));
     assert.ok(recipeJob);
 
     currentWorker = new Worker<ReceivedMediaJob>(
@@ -211,9 +215,9 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
   const sql = postgres(requireTestValue(testDatabaseUrl), { max: 1 });
   const { db, sql: appSql } = await import('../src/db/client.js');
   const { enqueueMediaJobOn } = await import('../src/lib/queue.js');
-  const { defaultWorkerDeps, runJob, recordFinalJobFailure } = await import(
-    '../src/worker.js'
-  );
+  const { defaultWorkerDeps, runTrackedJob, recordFinalJobFailure } =
+    await import('../src/worker.js');
+  const { WorkerAttempts } = await import('../src/telemetry/attempt.js');
   const { completeDocument, mediaUploadServices, presignDocument } =
     await import('../src/lib/mediaUploads.js');
   const { readShopUsage } = await import(
@@ -235,6 +239,19 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
     allowFinalFailure = resolve;
   });
   let attempts = 0;
+  const summaries: Array<{
+    outcome: string;
+    jobRunId?: string;
+    uploadId?: string;
+  }> = [];
+  const tracker = new WorkerAttempts(10_000, (event, context) => {
+    if (event.event !== 'worker_attempt_completed') return;
+    summaries.push({
+      outcome: event.outcome,
+      jobRunId: context?.jobRunId,
+      uploadId: context?.uploadId,
+    });
+  });
   const deps = {
     ...defaultWorkerDeps,
     db,
@@ -247,7 +264,7 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
   };
   const worker = new Worker<MediaJobData>(
     name,
-    (job) => runJob(job.data, job, deps),
+    (job) => runTrackedJob(job, tracker, deps),
     { connection: redis },
   );
   try {
@@ -280,6 +297,7 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
       }, 20_000);
       worker.on('failed', (job, error) => {
         if (!job) return;
+        tracker.failed(job, error);
         void (async () => {
           await recordFinalJobFailure(deps, job, error);
           const receipt = (await readShopUsage(db, shopId, new Date()))
@@ -307,10 +325,18 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
       observed,
       completeDocument(uploads, { ...actor, body: { uploadId } }),
     ]);
-    assert.match(
-      requireTestValue(completion.jobId),
-      new RegExp(`^upload-${uploadId}-[0-9a-f-]{36}$`),
+    assert.equal(completion.queued, true);
+    assert.equal('jobId' in completion, false);
+    assert.deepEqual(
+      summaries.map((summary) => summary.outcome),
+      ['retry_scheduled', 'terminal_failure'],
     );
+    assert.ok(
+      summaries.every(
+        (summary) => summary.jobRunId && summary.uploadId === uploadId,
+      ),
+    );
+    assert.equal(new Set(summaries.map((summary) => summary.jobRunId)).size, 2);
     const [row] =
       await sql`select r.status, u.queued_at from receipts r join media_uploads u on u.receipt_id = r.id
       where r.id = ${uploadId}`;
@@ -318,6 +344,7 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
   } finally {
     allowFinalFailure();
     await worker.close();
+    tracker.flush();
     await queue.obliterate({ force: true });
     await queue.close();
     redis.disconnect();

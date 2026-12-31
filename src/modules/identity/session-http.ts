@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { env, sessionOrigin } from '../../env.js';
+import { setRequestCompletionReason } from '../../http/request-context.js';
 import { AppError, forbidden, unauthorized } from '../../lib/errors.js';
 import type { SessionRecord } from './session.service.js';
 
@@ -67,17 +68,20 @@ export function requireOrigin(request: HeaderRequest) {
     !request.headers.origin ||
     !sessionOrigins.includes(request.headers.origin)
   ) {
+    setRequestCompletionReason(request, 'origin_denied');
     throw forbidden('Origin not allowed');
   }
 }
 
 export function requireJson(request: Request) {
-  if (!request.is('application/json'))
+  if (!request.is('application/json')) {
+    setRequestCompletionReason(request, 'invalid_input');
     throw new AppError(
       415,
       'UNSUPPORTED_MEDIA_TYPE',
       'Expected application/json',
     );
+  }
 }
 
 export function csrfProof(secret: string, kind: 'session' | 'context') {
@@ -97,6 +101,7 @@ export function requireProof(
     !/^[A-Za-z0-9_-]{43}$/.test(proof) ||
     !timingSafeEqual(Buffer.from(proof), Buffer.from(csrfProof(secret, kind)))
   ) {
+    setRequestCompletionReason(request, 'csrf_denied');
     throw forbidden('Invalid CSRF proof');
   }
 }
@@ -112,6 +117,8 @@ export function protectSessionMutation(request: Request, secret: string) {
 
 export function requireMatchingSession(request: Request, sessionId: string) {
   const expected = request.headers['x-session-id'];
-  if (expected !== undefined && expected !== sessionId)
+  if (expected !== undefined && expected !== sessionId) {
+    setRequestCompletionReason(request, 'changed_session');
     throw unauthorized('Session changed');
+  }
 }

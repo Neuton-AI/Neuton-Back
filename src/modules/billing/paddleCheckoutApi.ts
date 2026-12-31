@@ -3,6 +3,7 @@ import { AppError } from '../../lib/errors.js';
 import {
   type PaddleEnvironment,
   PaddleHttpError,
+  paddleBillingMode,
   paddleRequest,
 } from './paddleHttp.js';
 import { paddleCustomerId, paddleTransactionId } from './paddleReader.js';
@@ -71,31 +72,54 @@ export function createPaddleCheckoutApi(
   environment: PaddleEnvironment,
   key: string,
 ) {
-  const request = paddleRequest(environment, key);
+  const mode = paddleBillingMode(environment);
+  const request = paddleRequest(mode, key);
+  const checkoutRequest = (
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    attempt = 1,
+  ): Promise<unknown> =>
+    request(path, method, body, {
+      operation: 'billing.checkout',
+      attempt,
+    });
 
-  async function findCustomer(email: string) {
+  async function findCustomer(email: string, attempt = 1) {
     const params = new URLSearchParams({ email, status: 'active,archived' });
     const { data } = z
       .object({ data: z.array(customer) })
-      .parse(await request(`/customers?${params.toString()}`));
+      .parse(
+        await checkoutRequest(
+          `/customers?${params.toString()}`,
+          'GET',
+          undefined,
+          attempt,
+        ),
+      );
     return data.find((row) => row.email.toLowerCase() === email);
   }
 
   return {
     async customerForShop(shopId: string, email: string) {
-      let result = await findCustomer(email);
+      let result = await findCustomer(email, 1);
       if (!result) {
         try {
           result = z.object({ data: customer }).parse(
-            await request('/customers', 'POST', {
-              email,
-              custom_data: { neuton_shop: shopId },
-            }),
+            await checkoutRequest(
+              '/customers',
+              'POST',
+              {
+                email,
+                custom_data: { neuton_shop: shopId },
+              },
+              2,
+            ),
           ).data;
         } catch (error) {
           if (!(error instanceof PaddleHttpError) || error.status !== 409)
             throw error;
-          result = await findCustomer(email);
+          result = await findCustomer(email, 3);
         }
       }
       if (
@@ -112,7 +136,7 @@ export function createPaddleCheckoutApi(
     },
     async createPurchase(binding: Binding) {
       return z.object({ data: purchaseSchema }).parse(
-        await request('/transactions', 'POST', {
+        await checkoutRequest('/transactions', 'POST', {
           customer_id: binding.customerId,
           items: [{ price_id: binding.priceId, quantity: 1 }],
           currency_code: 'USD',
@@ -125,7 +149,9 @@ export function createPaddleCheckoutApi(
       const result = z
         .object({ data: purchaseSchema })
         .parse(
-          await request(`/transactions/${paddleTransactionId.parse(id)}`),
+          await checkoutRequest(
+            `/transactions/${paddleTransactionId.parse(id)}`,
+          ),
         ).data;
       if (result.id !== id)
         throw new Error('Paddle returned a different transaction');
@@ -147,7 +173,14 @@ export function createPaddleCheckoutApi(
             data: z.array(purchaseSchema),
             meta: z.object({ pagination: z.object({ has_more: z.boolean() }) }),
           })
-          .parse(await request(`/transactions?${params.toString()}`));
+          .parse(
+            await checkoutRequest(
+              `/transactions?${params.toString()}`,
+              'GET',
+              undefined,
+              page + 1,
+            ),
+          );
         matches.push(
           ...data.filter((row) => validateCheckoutPurchase(row, binding)),
         );
@@ -168,7 +201,7 @@ export function createPaddleCheckoutApi(
       const result = z
         .object({ data: purchaseSchema })
         .parse(
-          await request(
+          await checkoutRequest(
             `/transactions/${paddleTransactionId.parse(id)}`,
             'PATCH',
             { status: 'canceled' },

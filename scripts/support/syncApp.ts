@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import type { HttpOptions } from '../../src/http/application.js';
 import { AnalyticsModule } from '../../src/modules/analytics/analytics.module.js';
 import { ANALYTICS_DEPS } from '../../src/modules/analytics/analytics.persistence.js';
 import { CategoriesModule } from '../../src/modules/categories/categories.module.js';
@@ -42,35 +43,40 @@ export async function buildSyncApplication(
   shop: ShopContext,
   userId: string,
   role: ShopRole = 'owner',
+  options?: Partial<HttpOptions>,
 ) {
-  const app = await testApplication(Root, [
-    [INVENTORY_DATABASE, database],
-    [RECIPE_DATABASE, database],
-    [CATEGORIES_DATABASE, database],
-    [RECEIPTS_DATABASE, database],
-    [ORDERS_DATABASE, database],
-    [SYNC_DATABASE, database],
-    [ANALYTICS_DEPS, { db: database, now: () => new Date() }],
+  const app = await testApplication(
+    Root,
     [
-      SessionVerifier,
-      {
-        verify: (token: string) =>
-          Promise.resolve(
-            token === 'test-session'
-              ? { id: userId, email: 'sync@example.com' }
-              : null,
-          ),
-      },
+      [INVENTORY_DATABASE, database],
+      [RECIPE_DATABASE, database],
+      [CATEGORIES_DATABASE, database],
+      [RECEIPTS_DATABASE, database],
+      [ORDERS_DATABASE, database],
+      [SYNC_DATABASE, database],
+      [ANALYTICS_DEPS, { db: database, now: () => new Date() }],
+      [
+        SessionVerifier,
+        {
+          verify: (token: string) =>
+            Promise.resolve(
+              token === 'test-session'
+                ? { id: userId, email: 'sync@example.com' }
+                : null,
+            ),
+        },
+      ],
+      [
+        IdentityRepository,
+        {
+          findProfile: () => Promise.resolve(null),
+          findMembership: (_id: string, shopId: string) =>
+            Promise.resolve(shopId === shop.id ? { shopId, role } : null),
+          findShop: () => Promise.resolve(shop),
+        },
+      ],
     ],
-    [
-      IdentityRepository,
-      {
-        findProfile: () => Promise.resolve(null),
-        findMembership: (_id: string, shopId: string) =>
-          Promise.resolve(shopId === shop.id ? { shopId, role } : null),
-        findShop: () => Promise.resolve(shop),
-      },
-    ],
-  ]);
+    options,
+  );
   return httpClient(app);
 }

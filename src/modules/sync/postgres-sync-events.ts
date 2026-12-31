@@ -1,5 +1,9 @@
 import { Client } from 'pg';
 import {
+  observePostgresListener,
+  recordPostgresListenerState,
+} from '../../telemetry/database.js';
+import {
   invitationEventChannel,
   invitationEventScope,
   membershipEventChannel,
@@ -11,6 +15,7 @@ export class PostgresSyncEvents extends SyncEventSource {
   private client?: Client;
   private starting?: Promise<void>;
   private stopped = false;
+  private recovering = false;
   private readonly url: string;
   private readonly events: SyncEvents;
 
@@ -29,10 +34,15 @@ export class PostgresSyncEvents extends SyncEventSource {
       keepAlive: true,
     });
     this.client = client;
+    let subscribed = false;
     const lost = () => {
       if (this.client !== client) return;
       this.client = undefined;
       this.starting = undefined;
+      if (subscribed) {
+        this.recovering = true;
+        recordPostgresListenerState('lost');
+      }
       this.events.unavailable();
       void client.end().catch(() => undefined);
     };
@@ -54,12 +64,20 @@ export class PostgresSyncEvents extends SyncEventSource {
     });
     this.starting = (async () => {
       try {
-        await client.connect();
-        await client.query('LISTEN neuton_document_changes');
-        await client.query(`LISTEN ${invitationEventChannel}`);
-        await client.query(`LISTEN ${membershipEventChannel}`);
-        if (this.client !== client || this.stopped)
-          throw new Error('Sync listener disconnected');
+        await observePostgresListener('connect', async () => {
+          await client.connect();
+        });
+        await observePostgresListener('subscribe', async () => {
+          await client.query('LISTEN neuton_document_changes');
+          await client.query(`LISTEN ${invitationEventChannel}`);
+          await client.query(`LISTEN ${membershipEventChannel}`);
+          if (this.client !== client || this.stopped) {
+            throw new Error('Sync listener disconnected');
+          }
+        });
+        subscribed = true;
+        recordPostgresListenerState(this.recovering ? 'recovered' : 'ready');
+        this.recovering = false;
         this.events.recovered();
       } catch (error) {
         lost();

@@ -1,4 +1,5 @@
 import { env } from '../../env.js';
+import { observeDependencyCall } from '../../telemetry/dependency.js';
 import type { ReceiptExtraction } from '../gemini.js';
 import { apiLogger } from '../logger/index.js';
 import {
@@ -85,24 +86,38 @@ export async function enrichReciptItems(
     }
   };
   return Promise.all(
-    extraction.items.map(async (item) => {
-      let itemEnrichment = item.rawSku
-        ? await getValidSkuEnrichment(item.rawSku, availableSearch)
-        : [];
-      item.isSkuEnriched = itemEnrichment.length > 0;
-      if (!item.isSkuEnriched)
-        itemEnrichment = await getValidNameEnrichment(
-          item.rawName,
-          availableSearch,
-        );
-      if (!itemEnrichment.length) {
-        itemEnrichment = await getScoredEnrichment(
-          item.rawName,
-          item.rawMaterialName,
-          availableSearch,
-        );
-      }
-      return { item, itemEnrichment };
-    }),
+    extraction.items.map(async (item) =>
+      observeDependencyCall(
+        {
+          dependency: 'product_enrichment',
+          provider: 'scrapy',
+          operation: 'catalog.lookup',
+          attempt: 1,
+          technology: 'http',
+        },
+        async (recordMetadata) => {
+          let itemEnrichment = item.rawSku
+            ? await getValidSkuEnrichment(item.rawSku, availableSearch)
+            : [];
+          item.isSkuEnriched = itemEnrichment.length > 0;
+          if (!item.isSkuEnriched)
+            itemEnrichment = await getValidNameEnrichment(
+              item.rawName,
+              availableSearch,
+            );
+          if (!itemEnrichment.length) {
+            itemEnrichment = await getScoredEnrichment(
+              item.rawName,
+              item.rawMaterialName,
+              availableSearch,
+            );
+          }
+          if (itemEnrichment.length)
+            recordMetadata({ outcome: 'success', reason: 'none' });
+          else recordMetadata({ outcome: 'degraded', reason: 'none' });
+          return { item, itemEnrichment };
+        },
+      ),
+    ),
   );
 }

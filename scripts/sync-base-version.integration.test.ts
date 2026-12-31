@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { LoggerImpl } from '../src/lib/logger/index.js';
 import { requireTestValue } from './support/requireTestValue.js';
 import { skipWithoutDisposableDatabase } from './support/testEnv.js';
 import { readTestResponseField } from './support/testResponse.js';
@@ -18,6 +19,12 @@ test('base revisions prevent future client timestamps from overwriting interveni
   const shopId = randomUUID(),
     userId = randomUUID(),
     recipeId = randomUUID();
+  const logs: Record<string, unknown>[] = [];
+  const logger = new LoggerImpl(
+    { write: (_level, _message, record) => logs.push(record) },
+    {},
+    'info',
+  );
   const fixture = await buildSyncApplication(
     db,
     {
@@ -33,6 +40,8 @@ test('base revisions prevent future client timestamps from overwriting interveni
       deliveryBaseFee: '5',
     },
     userId,
+    'owner',
+    { logger },
   );
   try {
     await db.execute(
@@ -52,6 +61,7 @@ test('base revisions prevent future client timestamps from overwriting interveni
     const authHeaders = {
       cookie: '__Host-neuton-session=test-session',
       'x-shop-id': shopId,
+      'x-sync-run-id': randomUUID(),
     };
     const mutationHeaders = {
       'x-sync-id': mutationId,
@@ -103,8 +113,7 @@ test('base revisions prevent future client timestamps from overwriting interveni
       method: 'GET',
       url: `/api/v1/recipes/${recipeId}`,
       headers: {
-        cookie: '__Host-neuton-session=test-session',
-        'x-shop-id': shopId,
+        ...authHeaders,
         'x-sync-snapshot': 'true',
       },
     });
@@ -135,6 +144,37 @@ test('base revisions prevent future client timestamps from overwriting interveni
       (await patch('First edit', base + 100, base + 1, mutationId)).statusCode,
       409,
     );
+    const mutations = logs.filter(
+      ({ operation }) => operation === 'sync.mutation',
+    );
+    const snapshotEvent = requireTestValue(
+      logs.find(({ operation }) => operation === 'sync.snapshot'),
+    );
+    assert.equal(snapshotEvent.syncRunId, authHeaders['x-sync-run-id']);
+    assert.equal(snapshotEvent.route, '/api/v1/recipes/:id');
+    assert.deepEqual(
+      mutations.map(({ syncOutcome, statusCode }) => [syncOutcome, statusCode]),
+      [
+        ['rejected', 400],
+        ['rejected', 400],
+        ['rejected', 400],
+        ['applied', 200],
+        ['conflict', 200],
+        ['applied', 200],
+        ['conflict', 409],
+      ],
+    );
+    assert.ok(
+      mutations.every(
+        ({ route, syncRunId }) =>
+          route === '/api/v1/recipes/:id' &&
+          syncRunId === authHeaders['x-sync-run-id'],
+      ),
+    );
+    assert.equal(mutations[0]?.mutationId, undefined);
+    assert.equal(mutations[3]?.mutationId, mutationId);
+    assert.equal(mutations[5]?.mutationId, mutationId);
+    assert.ok(!JSON.stringify(logs).includes(recipeId));
   } finally {
     await fixture.close();
     await db.execute(sql`delete from shops where id=${shopId}::uuid`);

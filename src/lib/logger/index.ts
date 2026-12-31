@@ -1,9 +1,20 @@
-import { type Env, env } from '../../env.js';
+import { trace } from '@opentelemetry/api';
+import { env } from '../../env.js';
+import { getTelemetryState } from '../../telemetry/active.js';
+import { resolveTelemetryIdentity } from '../../telemetry/resources.js';
+import type {
+  TelemetryEventInput,
+  TrustedContext,
+  TrustedEventContext,
+} from './events.js';
 import {
-  createTransports,
-  type Transport,
-  type TransportKind,
-} from './transports/index.js';
+  legacyBindings,
+  redactEvent,
+  redactLegacy,
+  withinLogByteLimit,
+} from './redaction.js';
+import type { Transport } from './transports/index.js';
+import { createApplicationTransport } from './transports/otlp.js';
 import type {
   LogContext,
   Logger,
@@ -12,6 +23,9 @@ import type {
   LogLevel,
   LogMeta,
 } from './types.js';
+import { mergeTrustedContext, validateEvent } from './validate.js';
+
+const knownServices: ReadonlySet<LoggerService> = new Set(['api', 'worker']);
 
 const LEVEL_ORDER: Record<LogLevel, number> = {
   debug: 10,
@@ -21,60 +35,47 @@ const LEVEL_ORDER: Record<LogLevel, number> = {
   fatal: 50,
 };
 
-const environment =
-  env.LOG_ENV ?? (env.NODE_ENV === 'production' ? 'production' : 'development');
-const version = env.APP_VERSION ?? env.GIT_SHA ?? 'dev';
+const fallbackIdentity = resolveTelemetryIdentity();
 
-function toLogMeta(value: unknown): LogMeta | undefined {
-  if (
-    typeof value === 'object' &&
-    value !== null &&
-    !(value instanceof Error) &&
-    !Array.isArray(value)
-  ) {
-    return Object.fromEntries(Object.entries(value));
-  }
-  return undefined;
-}
-
-interface NormalizedArgs {
-  message?: string;
-  meta: LogMeta;
-}
-
-function normalizeArgs(first: unknown, second: unknown): NormalizedArgs {
-  if (first instanceof Error) {
-    return {
-      message: first.message,
-      meta: { ...(toLogMeta(second) ?? {}), err: first },
-    };
-  }
-  let message: string | undefined;
-  if (typeof first === 'string') {
-    message = first;
-  } else if (typeof second === 'string') {
-    message = second;
-  }
-  const meta = toLogMeta(first) ?? toLogMeta(second) ?? {};
-  return { message, meta };
+function baseContext(service: LoggerService): TrustedEventContext {
+  const activeIdentity = getTelemetryState()?.identity;
+  const identity = activeIdentity ?? fallbackIdentity;
+  const serviceName =
+    activeIdentity?.serviceName ??
+    (service === 'worker' ? 'neuton-worker' : 'neuton-api');
+  const span = trace.getActiveSpan()?.spanContext();
+  return {
+    service: serviceName,
+    entryPoint: serviceName === 'neuton-api' ? 'http' : 'worker',
+    environment: identity.environment,
+    version: identity.version,
+    processId: identity.processId,
+    ...(identity.instanceId && { instanceId: identity.instanceId }),
+    ...(span &&
+      trace.isSpanContextValid(span) && {
+        trace_id: span.traceId,
+        span_id: span.spanId,
+        trace_flags: (span.traceFlags & 1) === 1 ? '01' : '00',
+      }),
+  };
 }
 
 export class LoggerImpl implements Logger {
   #minLevel: LogLevel | null;
-  private readonly transport: Transport;
-  private readonly context: LogContext;
-  private readonly dynamic: (() => LogContext) | undefined;
+  readonly #transport: Transport;
+  readonly #bindings: LogMeta;
+  readonly #service: LoggerService;
 
   constructor(
     transport: Transport,
     context: LogContext,
     minLevel: LogLevel | null,
-    dynamic?: () => LogContext,
+    service: LoggerService = 'api',
   ) {
     this.#minLevel = minLevel;
-    this.transport = transport;
-    this.context = context;
-    this.dynamic = dynamic;
+    this.#transport = transport;
+    this.#bindings = legacyBindings(context);
+    this.#service = service;
   }
 
   get level(): LogLevel | null {
@@ -85,67 +86,77 @@ export class LoggerImpl implements Logger {
     this.#minLevel = value;
   }
 
-  write(level: LogLevel, first?: unknown, second?: unknown): void {
+  #enabled(level: LogLevel): boolean {
+    return (
+      this.#minLevel !== null &&
+      LEVEL_ORDER[level] >= LEVEL_ORDER[this.#minLevel]
+    );
+  }
+
+  #deliver(level: LogLevel, record: LogMeta): void {
+    if (!withinLogByteLimit(record)) return;
+    const name = record.event;
+    this.#transport.write(
+      level,
+      typeof name === 'string' ? name : undefined,
+      record,
+    );
+  }
+
+  event(payload: TelemetryEventInput, trusted: TrustedContext = {}): void {
     if (this.#minLevel === null) return;
-    if (LEVEL_ORDER[level] < LEVEL_ORDER[this.#minLevel]) return;
-    const { message, meta } = normalizeArgs(first, second);
-    const dynamic = this.dynamic?.();
     try {
-      this.transport.write(level, message, {
-        ...this.context,
-        ...(dynamic ?? {}),
-        ...meta,
-      });
+      const context = mergeTrustedContext(baseContext(this.#service), trusted);
+      if (!context.ok) return;
+      const result = validateEvent(payload, context.context);
+      if (!result.ok || !this.#enabled(result.event.level)) return;
+      const record = redactEvent(result.event);
+      if (!record) return;
+      this.#deliver(result.event.level, record);
     } catch {
-      console.error('[logger] Log delivery failed');
+      return;
     }
   }
 
-  debug(messageOrError: string | Error, meta?: LogMeta): void;
-  debug(meta: LogMeta, message?: string): void;
-  debug(first?: unknown, second?: unknown): void {
-    this.write('debug', first, second);
+  write(level: LogLevel, first?: unknown, second?: unknown): void {
+    try {
+      if (!this.#enabled(level)) return;
+      this.#deliver(level, {
+        ...baseContext(this.#service),
+        ...this.#bindings,
+        ...redactLegacy(first, second),
+      });
+    } catch {
+      return;
+    }
   }
 
-  info(messageOrError: string | Error, meta?: LogMeta): void;
-  info(meta: LogMeta, message?: string): void;
-  info(first?: unknown, second?: unknown): void {
-    this.write('info', first, second);
+  debug(meta: LogMeta, message?: string): void {
+    this.write('debug', meta, message);
   }
 
-  warn(messageOrError: string | Error, meta?: LogMeta): void;
-  warn(meta: LogMeta, message?: string): void;
-  warn(first?: unknown, second?: unknown): void {
-    this.write('warn', first, second);
+  info(meta: LogMeta, message?: string): void {
+    this.write('info', meta, message);
   }
 
-  error(messageOrError: string | Error, meta?: LogMeta): void;
-  error(meta: LogMeta, message?: string): void;
-  error(first?: unknown, second?: unknown): void {
-    this.write('error', first, second);
+  warn(meta: LogMeta, message?: string): void {
+    this.write('warn', meta, message);
   }
 
-  fatal(messageOrError: string | Error, meta?: LogMeta): void;
-  fatal(meta: LogMeta, message?: string): void;
-  fatal(first?: unknown, second?: unknown): void {
-    this.write('fatal', first, second);
+  error(meta: LogMeta, message?: string): void {
+    this.write('error', meta, message);
+  }
+
+  fatal(meta: LogMeta, message?: string): void {
+    this.write('fatal', meta, message);
   }
 
   child(context: LogContext): LoggerImpl {
     return new LoggerImpl(
-      this.transport,
-      { ...this.context, ...context },
+      this.#transport,
+      { ...this.#bindings, ...legacyBindings(context) },
       this.#minLevel,
-      this.dynamic,
-    );
-  }
-
-  withDynamic(dynamic: () => LogContext): LoggerImpl {
-    return new LoggerImpl(
-      this.transport,
-      this.context,
-      this.#minLevel,
-      dynamic,
+      this.#service,
     );
   }
 }
@@ -172,35 +183,31 @@ class LazyTransport implements Transport {
   }
 }
 
-export function resolveTransportKinds(
-  config: Pick<Env, 'NODE_ENV' | 'SEND_LOCAL_LOGS'>,
-): TransportKind[] {
-  const shipsToLoki =
-    config.NODE_ENV === 'production' || config.SEND_LOCAL_LOGS;
-  return shipsToLoki ? ['pretty', 'loki'] : ['pretty'];
-}
-
 class LoggerFactoryImpl implements LoggerFactory {
   readonly #transports = new Map<LoggerService, LazyTransport>();
   readonly #roots = new Map<LoggerService, LoggerImpl>();
   #shutdown = false;
 
   create(service: LoggerService, context: LogContext = {}): LoggerImpl {
-    if (Object.keys(context).length === 0) {
+    service = knownServices.has(service) ? service : 'api';
+    const bindings = legacyBindings(context);
+    if (Object.keys(bindings).length === 0) {
       const cached = this.#roots.get(service);
       if (cached) return cached;
       const root = new LoggerImpl(
         this.#transportFor(service),
         {},
         this.#minLevel(),
+        service,
       );
       this.#roots.set(service, root);
       return root;
     }
     return new LoggerImpl(
       this.#transportFor(service),
-      context,
+      bindings,
       this.#minLevel(),
+      service,
     );
   }
 
@@ -220,11 +227,7 @@ class LoggerFactoryImpl implements LoggerFactory {
     const existing = this.#transports.get(service);
     if (existing) return existing;
     const transport = new LazyTransport(() =>
-      createTransports(resolveTransportKinds(env), {
-        service,
-        environment,
-        version,
-      }),
+      createApplicationTransport(env.NODE_ENV === 'production'),
     );
     this.#transports.set(service, transport);
     return transport;
@@ -239,4 +242,3 @@ export const loggerFactory = createLoggerFactory();
 
 export const apiLogger = loggerFactory.create('api');
 export const workerLogger = loggerFactory.create('worker');
-export const geminiLogger = loggerFactory.create('gemini');

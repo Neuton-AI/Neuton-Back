@@ -19,6 +19,7 @@ import {
   notFound,
   unauthorized,
 } from '../../lib/errors.js';
+import { apiLogger } from '../../lib/logger/index.js';
 import { savePaddleEvent } from './paddleInbox.js';
 
 const paddleEvent = z.object({
@@ -59,6 +60,7 @@ export class PaddleWebhookController {
     @Param('environment') environment: string,
     @Req() request: RawBodyRequest<Request>,
   ) {
+    const startedAt = performance.now();
     if (environment !== 'sandbox' && environment !== 'live') throw notFound();
     const secret =
       environment === 'sandbox'
@@ -82,6 +84,17 @@ export class PaddleWebhookController {
       );
     }
     if (!validSignature(raw, request.get('Paddle-Signature') ?? '', secret)) {
+      apiLogger.event({
+        event: 'billing_event_processed',
+        timestamp: new Date().toISOString(),
+        level: 'warn',
+        operation: 'billing.webhook',
+        billingMode: environment,
+        stage: 'ingress',
+        outcome: 'failed',
+        reason: 'invalid_signature',
+        durationMs: Math.max(0, performance.now() - startedAt),
+      });
       throw unauthorized('Invalid Paddle signature');
     }
 
@@ -93,12 +106,26 @@ export class PaddleWebhookController {
     }
     const event = paddleEvent.safeParse(body);
     if (!event.success) throw badRequest('Invalid Paddle event');
-    await savePaddleEvent(db, {
+    const inserted = await savePaddleEvent(db, {
       environment,
       eventId: event.data.event_id,
       eventType: event.data.event_type,
       occurredAt: event.data.occurred_at,
       payload: event.data.data,
     });
+    apiLogger.event(
+      {
+        event: 'billing_event_processed',
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        operation: 'billing.webhook',
+        billingMode: environment,
+        stage: 'ingress',
+        outcome: inserted ? 'accepted' : 'duplicate',
+        reason: inserted ? 'none' : 'duplicate',
+        durationMs: Math.max(0, performance.now() - startedAt),
+      },
+      { billingEventId: event.data.event_id },
+    );
   }
 }

@@ -24,12 +24,32 @@ function signed(
 
 test('Paddle intake authenticates exact bytes, persists once per environment, and leaves shop state alone', {
   skip: skipWithoutDisposableDatabase,
-}, async () => {
+}, async (t) => {
   const { buildApp } = await import('../src/app.js');
   const { db, sql: appSql } = await import('../src/db/client.js');
+  const { apiLogger, workerLogger } = await import(
+    '../src/lib/logger/index.js'
+  );
   const { claimPaddleEvent, settlePaddleEvent } = await import(
     '../src/modules/billing/paddleInbox.js'
   );
+  const { PaddleBillingWorker } = await import(
+    '../src/modules/billing/paddleWorker.js'
+  );
+  const billingEvents: Array<{
+    event: Record<string, unknown>;
+    context: Record<string, unknown> | undefined;
+  }> = [];
+  const captureBilling = (
+    event: Record<string, unknown>,
+    context?: Record<string, unknown>,
+  ) => {
+    if (event.event === 'billing_event_processed') {
+      billingEvents.push({ event, context });
+    }
+  };
+  t.mock.method(apiLogger, 'event', captureBilling);
+  t.mock.method(workerLogger, 'event', captureBilling);
   const sql = postgres(requireTestValue(testDatabaseUrl), { max: 1 });
   const app = await buildApp({ logger: false });
   const eventId = `evt_${randomBytes(13).toString('hex')}`;
@@ -141,6 +161,87 @@ test('Paddle intake authenticates exact bytes, persists once per environment, an
     );
     await post(body, signed(body)).expect(200);
     assert.equal(await claimPaddleEvent(db, 'sandbox', afterExpiry), undefined);
+
+    // Verify billing ingress telemetry separated invalid signatures, accepted vs duplicate, and excluded raw payload
+    const invalidSigEvents = billingEvents.filter(
+      ({ event }) =>
+        event.stage === 'ingress' &&
+        event.outcome === 'failed' &&
+        event.reason === 'invalid_signature',
+    );
+    assert.ok(invalidSigEvents.length >= 4);
+    assert.ok(
+      invalidSigEvents.every(
+        ({ context }) => context?.billingEventId === undefined,
+      ),
+    );
+    const sandboxIngress = billingEvents.filter(
+      ({ event, context }) =>
+        event.stage === 'ingress' &&
+        event.billingMode === 'sandbox' &&
+        context?.billingEventId === eventId,
+    );
+    assert.equal(
+      sandboxIngress.filter(({ event }) => event.outcome === 'accepted').length,
+      1,
+    );
+    assert.ok(
+      sandboxIngress.filter(({ event }) => event.outcome === 'duplicate')
+        .length >= 2,
+    );
+    assert.equal(JSON.stringify(billingEvents).includes('txn_fixture'), false);
+
+    // Verify worker claim + failed application links billingEventId, checkoutId, and shopId
+    billingEvents.length = 0;
+    const checkoutId = randomUUID();
+    const failEventId = `evt_${randomBytes(13).toString('hex')}`;
+    const txnId = `txn_${randomBytes(13).toString('hex')}`;
+    await sql`insert into paddle_checkout_intents (id, shop_id, environment, price_id, customer_id, transaction_id)
+      values (${checkoutId}, ${shopId}, 'sandbox', 'pri_solo_test', 'ctm_test', ${txnId})`;
+    const failBody = JSON.stringify({
+      event_id: failEventId,
+      event_type: 'transaction.completed',
+      occurred_at: '2026-11-29T21:05:00.000000Z',
+      data: { id: txnId, secret_note: 'never-log-raw-payload' },
+    });
+    await post(failBody, signed(failBody)).expect(200);
+    const worker = new PaddleBillingWorker(
+      db,
+      'sandbox',
+      {
+        getTransaction: () => Promise.reject(new Error('Paddle API 503')),
+        getSubscription: () => Promise.reject(new Error('unused')),
+        cancelSubscription: () => Promise.reject(new Error('unused')),
+        listAdjustments: () => Promise.reject(new Error('unused')),
+        listRenewals: () => Promise.reject(new Error('unused')),
+        listRenewalFailures: () => Promise.reject(new Error('unused')),
+      },
+      () => undefined,
+      () => new Date(Date.now() + 2000),
+    );
+    assert.equal(await worker.processEvent(), true);
+    const claimEvent = billingEvents.find(
+      ({ event, context }) =>
+        event.stage === 'claim' && context?.billingEventId === failEventId,
+    );
+    assert.equal(claimEvent?.event.outcome, 'claimed');
+    const failedAppEvent = billingEvents.find(
+      ({ event, context }) =>
+        event.stage === 'application' &&
+        context?.billingEventId === failEventId,
+    );
+    assert.ok(failedAppEvent);
+    assert.ok(failedAppEvent.context);
+    assert.equal(failedAppEvent.event.outcome, 'retry_scheduled');
+    assert.equal(failedAppEvent.event.billingMode, 'sandbox');
+    assert.equal(failedAppEvent.context.checkoutId, checkoutId);
+    assert.equal(failedAppEvent.context.shopId, shopId);
+    assert.equal(
+      JSON.stringify(billingEvents).includes('never-log-raw-payload'),
+      false,
+    );
+    await sql`delete from paddle_event_inbox where event_id = ${failEventId}`;
+    await sql`delete from paddle_checkout_intents where id = ${checkoutId}`;
   } finally {
     await sql`delete from paddle_event_inbox where event_id = ${eventId}`;
     await sql`select pg_advisory_unlock(hashtext('test:paddle-event-inbox'))`;

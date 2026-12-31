@@ -5,6 +5,9 @@ export class ExtractionTimeoutError extends Error {
   }
 }
 
+export const PROCESSING_FAILURE_MESSAGE =
+  'Processing failed. Submit the document to try again.';
+
 export function httpStatus(error: unknown): number | null {
   if (typeof error !== 'object' || error === null) return null;
   const status = 'status' in error ? error.status : undefined;
@@ -46,7 +49,9 @@ export function isPermanentError(error: unknown): boolean {
 
 export function publicFailureMessage(error: unknown): string {
   const status = httpStatus(error);
-  const raw = error instanceof Error ? error.message : String(error);
+  let raw: string | undefined;
+  if (error instanceof Error) raw = error.message;
+  if (typeof error === 'string') raw = error;
 
   if (status === 402) {
     return 'The AI vision service has no prepaid credit left. Add credit in AI Studio, then upload the receipt again.';
@@ -63,10 +68,16 @@ export function publicFailureMessage(error: unknown): string {
   if (status !== null && status >= 500) {
     return 'The AI vision service is busy right now and every model was out of capacity. Upload the document again in a few minutes.';
   }
-  if (raw.includes('NoSuchKey'))
+  if (
+    error instanceof ExtractionTimeoutError ||
+    raw?.includes('deadline exceeded')
+  ) {
+    return 'Processing timed out. Submit the document to try again.';
+  }
+  if (raw?.includes('NoSuchKey'))
     return 'The uploaded document is no longer in storage.';
-  if (raw.includes('exceeds MAX_UPLOAD_BYTES'))
+  if (raw?.includes('exceeds MAX_UPLOAD_BYTES'))
     return 'The uploaded document is larger than the configured limit.';
 
-  return raw.length > 500 ? `${raw.slice(0, 500)}...` : raw;
+  return PROCESSING_FAILURE_MESSAGE;
 }

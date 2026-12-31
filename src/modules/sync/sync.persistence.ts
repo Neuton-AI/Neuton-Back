@@ -62,12 +62,19 @@ export class SyncPersistence {
           )
           .digest('hex');
         const through = page?.through ?? scope.revision;
-        if (
-          (accessKey && accessKey !== currentKey) ||
-          BigInt(through) > BigInt(scope.revision) ||
-          (cursor && BigInt(cursor) > BigInt(through))
-        ) {
-          return { status: 'reset' as const, accessKey: currentKey, kinds };
+        const reset = {
+          status: 'reset' as const,
+          accessKey: currentKey,
+          kinds,
+        };
+        if (accessKey && accessKey !== currentKey) {
+          return { ...reset, resetReason: 'access_scope_changed' as const };
+        }
+        if (BigInt(through) > BigInt(scope.revision)) {
+          return { ...reset, resetReason: 'page_out_of_range' as const };
+        }
+        if (cursor && BigInt(cursor) > BigInt(through)) {
+          return { ...reset, resetReason: 'cursor_out_of_range' as const };
         }
         const response = {
           status: 'changes' as const,

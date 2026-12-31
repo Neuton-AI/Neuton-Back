@@ -94,7 +94,6 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
       runJob(
         data,
         {
-          id: `worker-${uploadId}`,
           updateProgress: (progress: number) => {
             if (crash && progress === 30) {
               return Promise.reject(new Error('Simulated worker interruption'));
@@ -166,7 +165,9 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
       },
       { body: { uploadId }, shopId, role: 'owner' },
     );
-    assert.equal(completed.jobId, mediaJobId(uploadId, quotaLeaseToken));
+    assert.equal(completed.queued, true);
+    assert.equal(completed.dispatchOutcome, 'already_processed');
+    assert.equal('jobId' in completed, false);
     const [line] = await sql<
       { id: string }[]
     >`select id from receipt_items where receipt_id = ${uploadId}`;

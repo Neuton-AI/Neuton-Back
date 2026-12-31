@@ -49,6 +49,7 @@ test('pausing checkout still allows reconciliation and billing alerts', {
   const abandonedDocumentId = randomUUID();
   const warnings: LogMeta[] = [];
   const log: Logger = {
+    event: () => undefined,
     debug() {
       return undefined;
     },

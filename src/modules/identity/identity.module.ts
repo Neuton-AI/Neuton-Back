@@ -43,6 +43,18 @@ const defaultProviders: Provider[] = [
         const session = await sessions.resolve(secret);
         return session && { id: session.userId, email: session.email, session };
       },
+      async verifyDetailed(secret) {
+        const result = await sessions.resolveDetailed(secret);
+        if (result.status !== 'active') return result;
+        return {
+          status: 'active',
+          user: {
+            id: result.session.userId,
+            email: result.session.email,
+            session: result.session,
+          },
+        };
+      },
     }),
   },
   {

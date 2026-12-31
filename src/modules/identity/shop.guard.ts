@@ -1,5 +1,6 @@
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
 import { Inject, Injectable } from '@nestjs/common';
+import { bindActorCompletion } from '../../http/request-context.js';
 import type { ActorRequest } from './actor-request.js';
 import { IdentityService } from './identity.service.js';
 
@@ -29,6 +30,7 @@ export class ShopGuard implements CanActivate {
       ipAddress: request.ip,
       log: request.log,
     };
+    bindActorCompletion(request, request.actor);
     return true;
   }
 }
