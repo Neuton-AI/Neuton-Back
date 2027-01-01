@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { htmlFree } from '../../lib/safeText.js';
+import { htmlFree, isControlCharFree, isHtmlSafe } from '../../lib/safeText.js';
 import type { ShopPermission } from '../identity/authorization.js';
 import type { ShopRole } from '../identity/contracts.js';
 import {
@@ -35,13 +35,19 @@ export const shopSettingsSchema = z.object({
   deliveryBaseFee: z.coerce.number().min(0).max(100_000).optional(),
   currency: htmlFree(z.string().trim().length(3).toUpperCase())
     .refine(
-      (value) => SUPPORTED_CURRENCIES.has(value),
+      (value) =>
+        !isHtmlSafe(value) ||
+        !isControlCharFree(value) ||
+        SUPPORTED_CURRENCIES.has(value),
       'Enter a supported ISO 4217 currency code',
     )
     .optional(),
   timezone: htmlFree(z.string().trim().min(1).max(80))
     .refine(
-      (value) => SUPPORTED_TIMEZONES.has(value),
+      (value) =>
+        !isHtmlSafe(value) ||
+        !isControlCharFree(value) ||
+        SUPPORTED_TIMEZONES.has(value),
       'Enter a valid IANA time zone',
     )
     .optional(),
