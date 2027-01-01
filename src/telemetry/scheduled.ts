@@ -8,7 +8,7 @@ export interface RecoverySweepCounts {
   failedCount: number;
 }
 
-export interface BillingReconcileCounts {
+interface BillingReconcileCounts {
   processedCount: number;
   failedCount: number;
 }
