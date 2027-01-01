@@ -18,6 +18,10 @@ import {
 import { apiLogger } from '../lib/logger/index.js';
 import type { Logger } from '../lib/logger/types.js';
 import {
+  type ActionRateLimiter,
+  createActionRateLimiter,
+} from '../lib/rateLimiter.js';
+import {
   createHttpMetrics,
   createStreamMetrics,
   SLOW_PROBE_MS,
@@ -170,6 +174,7 @@ export interface HttpOptions {
   origins: string[];
   bodyLimit: number;
   rateLimit: { max: number; windowMs: number };
+  authActionRateLimiter?: ActionRateLimiter;
   trustProxy?: string[];
   logger?: Logger;
   observe?: (event: Record<string, unknown>) => void;
@@ -433,23 +438,27 @@ export async function configureHttpApplication(
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     });
   });
+  const authActionLimiter =
+    options.authActionRateLimiter ??
+    createActionRateLimiter({ namespace: 'auth-actions' });
   for (const path of [
     '/api/v1/auth/signup',
     '/api/v1/auth/password/add',
     '/api/v1/profile/password',
   ] as const) {
-    app.use(
-      path,
-      rateLimit({
-        windowMs: 60_000,
-        limit: 12,
-        standardHeaders: 'draft-8',
-        legacyHeaders: false,
-        handler: (req, res) => {
+    app.use(path, (req: HttpRequest, res: Response, next: NextFunction) => {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      void authActionLimiter
+        .consume([{ key: `${path}:${clientIp}`, limit: 12, windowMs: 60_000 }])
+        .then((result) => {
+          if (result.allowed) {
+            next();
+            return;
+          }
+          res.setHeader('Retry-After', String(result.retryAfterSeconds));
           sendRateLimit(req, res, 'Too many authentication attempts', path);
-        },
-      }),
-    );
+        }, next);
+    });
   }
   app.use(
     rateLimit({
