@@ -5,6 +5,7 @@ import type { InventoryItem } from '../../db/schema/catalog.js';
 import { inventoryItems } from '../../db/schema/index.js';
 import type { TransactionalDatabase } from '../../db/types.js';
 import { adjustInventory } from '../../lib/inventoryAdjustments.js';
+import { escapeLikePattern } from '../../lib/recipeName.js';
 import type { InventoryDto, InventoryQuery } from './contracts.js';
 export const INVENTORY_DATABASE = Symbol('INVENTORY_DATABASE');
 
@@ -52,8 +53,10 @@ export class InventoryPersistence {
     const conditions = [eq(inventoryItems.shopId, shopId)];
     if (!query.includeInactive)
       conditions.push(eq(inventoryItems.isActive, true));
-    if (query.search)
-      conditions.push(sql`${inventoryItems.name} ilike ${`%${query.search}%`}`);
+    if (query.search) {
+      const pattern = `%${escapeLikePattern(query.search)}%`;
+      conditions.push(sql`${inventoryItems.name} ILIKE ${pattern} ESCAPE '\\'`);
+    }
     if (query.lowStockOnly)
       conditions.push(
         sql`${inventoryItems.reorderLevel} is not null and ${inventoryItems.currentQuantity} <= ${inventoryItems.reorderLevel}`,

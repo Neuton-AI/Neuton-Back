@@ -1,9 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import { type Database, db } from '../../db/client.js';
 import { mediaUploads, receiptItems, receipts } from '../../db/schema/index.js';
 import type { Receipt, ReceiptItem } from '../../db/schema/receipts.js';
 import { conflict, notFound } from '../../lib/errors.js';
+import { escapeLikePattern } from '../../lib/recipeName.js';
 import { verifyReceipt } from '../../lib/verifyReceipt.js';
 import type {
   ReceiptDetailDto,
@@ -79,16 +80,16 @@ export class ReceiptsPersistence {
     const conditions = [eq(receipts.shopId, shopId)];
     if (query.status) conditions.push(eq(receipts.status, query.status));
     if (query.search) {
-      const pattern = `%${query.search}%`;
+      const pattern = `%${escapeLikePattern(query.search)}%`;
       const searchCondition = or(
-        ilike(receipts.merchantName, pattern),
+        sql`${receipts.merchantName} ILIKE ${pattern} ESCAPE '\\'`,
         sql`EXISTS (
             SELECT 1 FROM ${mediaUploads}
             CROSS JOIN LATERAL jsonb_array_elements(${mediaUploads.sources}) AS source
             WHERE ${mediaUploads.receiptId} = ${receipts.id}
               AND ${mediaUploads.shopId} = ${receipts.shopId}
               AND ${mediaUploads.kind} = 'receipt'
-              AND source->>'originalFilename' ILIKE ${pattern}
+              AND source->>'originalFilename' ILIKE ${pattern} ESCAPE '\\'
           )`,
       );
       if (searchCondition) {

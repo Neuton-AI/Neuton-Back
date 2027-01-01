@@ -4,7 +4,7 @@ import { recipes } from '../db/schema/index.js';
 
 type RecipeNamingDb = Pick<Database, 'select'>;
 
-function escapeLikePattern(value: string): string {
+export function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
