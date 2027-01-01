@@ -10,9 +10,12 @@ const {
   asNumber,
   EXTRACT_RECIPE_PROMPT,
   extractRecipe,
+  parseReceiptExtraction,
   parseRecipeExtraction,
   RECIPE_SCHEMA,
 } = await import('../src/lib/gemini.js');
+const { verifySchema } = await import('../src/modules/receipts/contracts.js');
+const { recipeSchema } = await import('../src/modules/recipes/contracts.js');
 
 // Regression cover for N-101: the vision model frequently answers numerics as
 // strings despite `responseSchema`, and the old `typeof === 'number'` check
@@ -353,4 +356,127 @@ test('extractRecipe rejects when all models leave a line without an estimate', a
     extractRecipe({ mimeType: 'image/png', data: 'dGVzdA==' }),
   );
   assert.equal(calls(), 2);
+});
+
+test('parseReceiptExtraction clamps adversarial OCR payloads into valid verifySchema bounds', () => {
+  const receipt = parseReceiptExtraction({
+    merchantName: `<b>${'M'.repeat(300)}</b>\u0000\u0007`,
+    receiptDate: '2026-02-30',
+    currency: 'USD ($)',
+    totalAmount: 1e15,
+    taxAmount: -5,
+    items: Array.from({ length: 550 }, () => ({
+      rawName: `Item\u0000${'A'.repeat(260)}`,
+      rawMaterialName: `Mat\u001F${'B'.repeat(200)}`,
+      rawSku: '9'.repeat(160),
+      quantity: 2,
+      rawSrcUnit: 'k'.repeat(40),
+      srcUnit: 'u'.repeat(40),
+      totalPrice: 12.5,
+      confidence: 95,
+    })),
+  });
+
+  assert.equal(receipt.merchantName?.length, 200);
+  assert.equal(receipt.receiptDate, null);
+  assert.equal(receipt.currency, null);
+  assert.equal(receipt.totalAmount, null);
+  assert.equal(receipt.taxAmount, null);
+  assert.equal(receipt.items.length, 500);
+  const [firstItem] = receipt.items;
+  assert.ok(firstItem);
+  assert.equal(firstItem.rawName.length, 200);
+  assert.equal(firstItem.rawMaterialName.length, 160);
+  assert.equal(firstItem.rawSku?.length, 120);
+  assert.equal(firstItem.srcUnit?.length, 20);
+  assert.equal(firstItem.confidence, null);
+
+  const validVerify = verifySchema.safeParse({
+    items: receipt.items.map((item) => ({
+      id: '11111111-1111-4111-8111-111111111111',
+      accepted: true,
+      rawName: item.rawName,
+      rawMaterialName: item.rawMaterialName,
+      rawSku: item.rawSku ?? undefined,
+      srcUnit: item.srcUnit ?? undefined,
+      quantity: item.quantity ?? undefined,
+      unitPrice: item.unitPrice ?? undefined,
+      totalPrice: item.totalPrice ?? undefined,
+    })),
+  });
+  assert.equal(validVerify.success, true);
+
+  const validDateReceipt = parseReceiptExtraction({
+    merchantName: 'Corner Store',
+    receiptDate: '2026-11-20',
+    currency: 'ils',
+    totalAmount: 42.5,
+    taxAmount: 7.2,
+    items: [
+      {
+        rawName: 'Milk',
+        rawMaterialName: 'Milk',
+        quantity: 2,
+        totalPrice: 12,
+        confidence: 0.92,
+      },
+    ],
+  });
+  assert.equal(validDateReceipt.receiptDate, '2026-11-20');
+  assert.equal(validDateReceipt.currency, 'ILS');
+  assert.equal(validDateReceipt.items[0]?.confidence, 0.92);
+});
+
+test('parseRecipeExtraction clamps adversarial OCR payloads into valid recipeSchema bounds', () => {
+  const recipe = parseRecipeExtraction({
+    name: `Cake\u0000${'X'.repeat(200)}`,
+    description: `Desc\u0007${'D'.repeat(2500)}`,
+    prepTimeMinutes: 99_999,
+    yieldQuantity: -4,
+    yieldUnit: 'p'.repeat(50),
+    allergens: Array.from(
+      { length: 30 },
+      (_, index) => `allergen-${index}-${'a'.repeat(50)}`,
+    ),
+    steps: Array.from({ length: 120 }, (_, index) => ({
+      stepNumber: index + 1,
+      instruction: `Step\u0000\n${'S'.repeat(2500)}`,
+    })),
+    ingredients: Array.from({ length: 240 }, () => ({
+      extractedName: `Ing\u0000${'I'.repeat(200)}`,
+      rawMaterialName: `Mat\u0007${'M'.repeat(200)}`,
+      quantity: 2,
+      rawSrcUnit: 'u'.repeat(40),
+      estimatedEquivalents: { g: 500 },
+    })),
+  });
+
+  assert.equal(recipe.name?.length, 160);
+  assert.equal(recipe.description?.length, 2_000);
+  assert.equal(recipe.prepTimeMinutes, null);
+  assert.equal(recipe.yieldQuantity, null);
+  assert.equal(recipe.yieldUnit?.length, 24);
+  assert.equal(recipe.allergens.length, 20);
+  assert.equal(recipe.steps.length, 100);
+  assert.equal(recipe.steps[0]?.instruction.length, 2_000);
+  assert.equal(recipe.ingredients.length, 200);
+
+  assert.ok(recipe.name);
+  assert.ok(recipe.yieldUnit);
+  const validRecipe = recipeSchema.safeParse({
+    name: recipe.name,
+    description: recipe.description,
+    prepTimeMinutes: 0,
+    yieldQuantity: 1,
+    yieldUnit: recipe.yieldUnit,
+    allergens: recipe.allergens,
+    steps: recipe.steps,
+    ingredients: recipe.ingredients.map((item) => ({
+      extractedName: item.extractedName,
+      rawMaterialName: item.rawMaterialName,
+      quantity: item.quantity ?? 1,
+      rawSrcUnit: item.rawSrcUnit ?? 'pcs',
+    })),
+  });
+  assert.equal(validRecipe.success, true);
 });

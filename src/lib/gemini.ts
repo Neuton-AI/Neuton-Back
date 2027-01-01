@@ -1,6 +1,7 @@
 import { GoogleGenAI, type Part } from '@google/genai';
 import type { MediaKind } from '../db/schema/enums.js';
 import { env } from '../env.js';
+import { isSupportedCurrency } from '../modules/shops/contracts.js';
 import {
   activeServiceLogger,
   type DependencyResultMetadata,
@@ -15,7 +16,7 @@ import {
   isUnknownModelError,
 } from './jobErrors.js';
 import type { LogContext } from './logger/types.js';
-import { stripHtml } from './safeText.js';
+import { stripControlChars, stripHtml } from './safeText.js';
 import { type BaseUnits, VOLUME_UNIT_ML } from './supermarket/conversion.js';
 
 export { asNumber } from './extractionNumbers.js';
@@ -230,10 +231,86 @@ function extractionNumberReader(
   };
 }
 
-function asString(value: unknown): string | null {
+const MAX_RECEIPT_ITEMS = 500;
+const MAX_RECIPE_INGREDIENTS = 200;
+const MAX_RECIPE_STEPS = 100;
+const MAX_RECIPE_ALLERGENS = 20;
+const MAX_QUANTITY_12_3 = 999_999_999.999;
+const MAX_UNIT_PRICE_12_4 = 99_999_999.9999;
+const MAX_MONEY_12_2 = 9_999_999_999.99;
+const MAX_BASE_UNIT_AMOUNT = 999_999_999_999.999;
+const MAX_PREP_TIME_MINUTES = 10_000;
+const MAX_YIELD_QUANTITY = 100_000;
+
+function asString(value: unknown, maxLength = 200): string | null {
   if (typeof value !== 'string') return null;
-  const cleaned = stripHtml(value).trim();
-  return cleaned.length > 0 ? cleaned : null;
+  const cleaned = stripControlChars(stripHtml(value)).trim();
+  if (cleaned.length === 0) return null;
+  const truncated = cleaned.slice(0, maxLength).trim();
+  return truncated.length > 0 ? truncated : null;
+}
+
+function asIsoDate(value: unknown): string | null {
+  const text = asString(value, 10);
+  if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+  const [yearPart, monthPart, dayPart] = text.split('-');
+  const year = Number(yearPart);
+  const month = Number(monthPart);
+  const day = Number(dayPart);
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return text;
+}
+
+function asSupportedCurrency(value: unknown): string | null {
+  const code = asString(value, 16);
+  if (!code) return null;
+  const upper = code.toUpperCase();
+  if (upper.length !== 3 || !isSupportedCurrency(upper)) return null;
+  return upper;
+}
+
+function asNonNegativeBounded(
+  value: number | null,
+  max: number,
+): number | null {
+  if (value === null || !Number.isFinite(value) || value < 0 || value > max) {
+    return null;
+  }
+  return value;
+}
+
+function asPositiveBounded(value: number | null, max: number): number | null {
+  if (value === null || !Number.isFinite(value) || value <= 0 || value > max) {
+    return null;
+  }
+  return value;
+}
+
+function asConfidence(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value) || value < 0 || value > 1) {
+    return null;
+  }
+  return value;
+}
+
+function asPrepTimeMinutes(value: number | null): number | null {
+  if (
+    value === null ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > MAX_PREP_TIME_MINUTES
+  ) {
+    return null;
+  }
+  return Math.round(value);
 }
 
 function parseJson(text: string): unknown {
@@ -275,8 +352,11 @@ function parseEstimatedEquivalents(
   const raw = extractionObject(value);
   const equivalents: RecipeEstimatedEquivalents = {};
   for (const unit of ['g', 'ml', 'each'] as const) {
-    const amount = readNumber(raw[unit], `${field}.${unit}`);
-    if (amount !== null && amount > 0) equivalents[unit] = amount;
+    const amount = asPositiveBounded(
+      readNumber(raw[unit], `${field}.${unit}`),
+      MAX_BASE_UNIT_AMOUNT,
+    );
+    if (amount !== null) equivalents[unit] = amount;
   }
 
   return Object.keys(equivalents).length > 0 ? equivalents : null;
@@ -435,45 +515,65 @@ export async function extractReceipt(
   );
 }
 
-function parseReceiptExtraction(
+export function parseReceiptExtraction(
   value: unknown,
   context?: LogContext,
 ): ReceiptExtraction {
   const raw = extractionObject(value);
   const readNumber = extractionNumberReader('receipt', context);
+  const items = extractionItems(raw.items).slice(0, MAX_RECEIPT_ITEMS);
   return {
-    merchantName: asString(raw.merchantName),
-    receiptDate: asString(raw.receiptDate),
-    totalAmount: readNumber(raw.totalAmount, 'totalAmount'),
-    taxAmount: readNumber(raw.taxAmount, 'taxAmount'),
-    currency: asString(raw.currency)?.toUpperCase() ?? null,
-    items: extractionItems(raw.items).map((item, index) => {
+    merchantName: asString(raw.merchantName, 200),
+    receiptDate: asIsoDate(raw.receiptDate),
+    totalAmount: asNonNegativeBounded(
+      readNumber(raw.totalAmount, 'totalAmount'),
+      MAX_MONEY_12_2,
+    ),
+    taxAmount: asNonNegativeBounded(
+      readNumber(raw.taxAmount, 'taxAmount'),
+      MAX_MONEY_12_2,
+    ),
+    currency: asSupportedCurrency(raw.currency),
+    items: items.map((item, index) => {
       const field = `items[${index}]`;
-      const quantity = readNumber(item.quantity, `${field}.quantity`);
-      const totalPrice = readNumber(item.totalPrice, `${field}.totalPrice`);
+      const quantity = asNonNegativeBounded(
+        readNumber(item.quantity, `${field}.quantity`),
+        MAX_QUANTITY_12_3,
+      );
+      const totalPrice = asNonNegativeBounded(
+        readNumber(item.totalPrice, `${field}.totalPrice`),
+        MAX_MONEY_12_2,
+      );
       const ratio =
-        quantity !== null && quantity !== 0 && totalPrice !== null
+        quantity !== null && quantity > 0 && totalPrice !== null
           ? totalPrice / quantity
           : null;
       const unitPrice =
-        ratio !== null && Number.isFinite(ratio) ? +ratio.toFixed(2) : null;
+        ratio !== null && Number.isFinite(ratio)
+          ? asNonNegativeBounded(+ratio.toFixed(2), MAX_UNIT_PRICE_12_4)
+          : null;
       return {
-        rawName: asString(item.rawName) ?? 'Unknown item',
-        rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown item',
+        rawName: asString(item.rawName, 200) ?? 'Unknown item',
+        rawMaterialName: asString(item.rawMaterialName, 160) ?? 'Unknown item',
         quantity,
-        rawSrcUnit: asString(item.rawSrcUnit),
-        srcUnit: asString(item.srcUnit),
-        srcUnitAmount: readNumber(item.srcUnitAmount, `${field}.srcUnitAmount`),
-        baseUnit: asBaseUnit(item.baseUnit),
-        baseUnitAmount: readNumber(
-          item.baseUnitAmount,
-          `${field}.baseUnitAmount`,
+        rawSrcUnit: asString(item.rawSrcUnit, 24),
+        srcUnit: asString(item.srcUnit, 20),
+        srcUnitAmount: asNonNegativeBounded(
+          readNumber(item.srcUnitAmount, `${field}.srcUnitAmount`),
+          MAX_QUANTITY_12_3,
         ),
-        rawSku: asString(item.rawSku),
+        baseUnit: asBaseUnit(item.baseUnit),
+        baseUnitAmount: asNonNegativeBounded(
+          readNumber(item.baseUnitAmount, `${field}.baseUnitAmount`),
+          MAX_QUANTITY_12_3,
+        ),
+        rawSku: asString(item.rawSku, 120),
         unitPrice,
         isSkuEnriched: false,
         totalPrice,
-        confidence: readNumber(item.confidence, `${field}.confidence`),
+        confidence: asConfidence(
+          readNumber(item.confidence, `${field}.confidence`),
+        ),
       };
     }),
   };
@@ -489,10 +589,11 @@ function parseRecipeSteps(value: unknown): RecipeExtraction['steps'] {
           : {};
       return {
         stepNumber: index + 1,
-        instruction: asString(step.instruction) ?? '',
+        instruction: asString(step.instruction, 2_000) ?? '',
       };
     })
     .filter((step) => step.instruction.length > 0)
+    .slice(0, MAX_RECIPE_STEPS)
     .map((step, index) => ({ ...step, stepNumber: index + 1 }));
 }
 
@@ -535,39 +636,57 @@ export function parseRecipeExtraction(
 ): RecipeExtraction {
   const raw = extractionObject(value);
   const readNumber = extractionNumberReader('recipe', context);
-  const ingredients = extractionItems(raw.ingredients, true);
+  const ingredients = extractionItems(raw.ingredients, true).slice(
+    0,
+    MAX_RECIPE_INGREDIENTS,
+  );
   if (raw.steps != null) extractionItems(raw.steps);
   return {
-    name: asString(raw.name),
-    description: asString(raw.description),
-    prepTimeMinutes: readNumber(raw.prepTimeMinutes, 'prepTimeMinutes'),
-    yieldQuantity: readNumber(raw.yieldQuantity, 'yieldQuantity'),
-    yieldUnit: asString(raw.yieldUnit),
+    name: asString(raw.name, 160),
+    description: asString(raw.description, 2_000),
+    prepTimeMinutes: asPrepTimeMinutes(
+      readNumber(raw.prepTimeMinutes, 'prepTimeMinutes'),
+    ),
+    yieldQuantity: asPositiveBounded(
+      readNumber(raw.yieldQuantity, 'yieldQuantity'),
+      MAX_YIELD_QUANTITY,
+    ),
+    yieldUnit: asString(raw.yieldUnit, 24),
     allergens: Array.isArray(raw.allergens)
       ? raw.allergens
-          .flatMap((a) => (typeof a === 'string' ? [stripHtml(a).trim()] : []))
-          .filter((a) => a.length > 0)
+          .flatMap((entry) => {
+            const allergen = asString(entry, 40);
+            return allergen ? [allergen] : [];
+          })
+          .slice(0, MAX_RECIPE_ALLERGENS)
       : [],
     steps: parseRecipeSteps(raw.steps),
     ingredients: ingredients.map((item, index) => {
       const field = `ingredients[${index}]`;
-      const quantity = readNumber(item.quantity, `${field}.quantity`);
+      const quantity = asPositiveBounded(
+        readNumber(item.quantity, `${field}.quantity`),
+        MAX_QUANTITY_12_3,
+      );
       const ingredient: RecipeIngredient = {
-        extractedName: asString(item.extractedName) ?? 'Unknown ingredient',
-        rawMaterialName: asString(item.rawMaterialName) ?? 'Unknown material',
+        extractedName:
+          asString(item.extractedName, 160) ?? 'Unknown ingredient',
+        rawMaterialName:
+          asString(item.rawMaterialName, 160) ?? 'Unknown material',
         quantity,
-        rawSrcUnit: asString(item.rawSrcUnit),
+        rawSrcUnit: asString(item.rawSrcUnit, 24),
         baseUnit: null,
         baseUnitAmount: null,
       };
-      const canonicalIngredient = asString(item.canonicalIngredient);
-      const preparation = asString(item.preparation);
-      const pieceDescriptor = asString(item.pieceDescriptor);
+      const canonicalIngredient = asString(item.canonicalIngredient, 160);
+      const preparation = asString(item.preparation, 160);
+      const pieceDescriptor = asString(item.pieceDescriptor, 160);
       const estimateAssumedIngredient = asString(
         item.estimateAssumedIngredient,
+        160,
       );
       const estimateAssumedPreparation = asString(
         item.estimateAssumedPreparation,
+        160,
       );
       const estimatedEquivalents = parseEstimatedEquivalents(
         item.estimatedEquivalents,
