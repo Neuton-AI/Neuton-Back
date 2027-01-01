@@ -660,16 +660,16 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
       );
     }
 
-    // Transaction-bound services queue audit/log effects for the owner of the outer commit.
+    // Transaction-bound services queue audit effects for the owner of the outer commit.
     await connection`DELETE FROM orders`;
     await connection`INSERT INTO orders(id,order_number,shop_id,profit_snapshot) VALUES (${ORDER_ID},1,${SHOP_ID},0)`;
     const effects: (() => Promise<void>)[] = [];
     const auditCount = app.audits.length;
-    const successLogs: unknown[] = [];
+    const legacyInfoLogs: unknown[] = [];
     actor.log = {
       ...actor.log,
       info: (...args: unknown[]) => {
-        successLogs.push(args);
+        legacyInfoLogs.push(args);
       },
     };
     await assert.rejects(
@@ -678,7 +678,7 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
           .inTransaction(tx, (effect) => effects.push(effect))
           .verify(actor, ORDER_ID);
         assert.equal(app.audits.length, auditCount);
-        assert.equal(successLogs.length, 0);
+        assert.equal(legacyInfoLogs.length, 0);
         throw new Error('rollback outer sync');
       }),
       /rollback outer sync/,
@@ -686,7 +686,7 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
     const [rolledBack] = await database.select().from(orders);
     assert.equal(rolledBack?.status, 'processing');
     assert.equal(app.audits.length, auditCount);
-    assert.equal(successLogs.length, 0);
+    assert.equal(legacyInfoLogs.length, 0);
     assert.equal(effects.length, 1);
     effects.length = 0; // Outer rollback discards deferred effects.
     await database.transaction(async (tx) => {
@@ -694,11 +694,11 @@ test('Nest order verification preserves concurrent outcomes and defers effects u
         .inTransaction(tx, (effect) => effects.push(effect))
         .verify(actor, ORDER_ID);
       assert.equal(app.audits.length, auditCount);
-      assert.equal(successLogs.length, 0);
+      assert.equal(legacyInfoLogs.length, 0);
     });
     for (const effect of effects) await effect();
     assert.equal(app.audits.length, auditCount + 1);
-    assert.equal(successLogs.length, 1);
+    assert.equal(legacyInfoLogs.length, 0);
   } finally {
     await app.close();
     await connection.end();

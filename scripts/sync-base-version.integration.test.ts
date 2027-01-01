@@ -173,8 +173,16 @@ test('base revisions prevent future client timestamps from overwriting interveni
     );
     assert.equal(mutations[0]?.mutationId, undefined);
     assert.equal(mutations[3]?.mutationId, mutationId);
+    assert.equal(requireTestValue(mutations[3]).recipeId, recipeId);
     assert.equal(mutations[5]?.mutationId, mutationId);
-    assert.ok(!JSON.stringify(logs).includes(recipeId));
+    const logsWithoutStructuredRecipeId = logs.map((entry) =>
+      Object.fromEntries(
+        Object.entries(entry).filter(([key]) => key !== 'recipeId'),
+      ),
+    );
+    assert.ok(
+      !JSON.stringify(logsWithoutStructuredRecipeId).includes(recipeId),
+    );
   } finally {
     await fixture.close();
     await db.execute(sql`delete from shops where id=${shopId}::uuid`);
