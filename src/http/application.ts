@@ -441,6 +441,17 @@ export async function configureHttpApplication(
   const authActionLimiter =
     options.authActionRateLimiter ??
     createActionRateLimiter({ namespace: 'auth-actions' });
+  if (!options.authActionRateLimiter && authActionLimiter.onModuleDestroy) {
+    const cleanup = authActionLimiter.onModuleDestroy;
+    const originalClose = app.close.bind(app);
+    app.close = async () => {
+      try {
+        await originalClose();
+      } finally {
+        cleanup();
+      }
+    };
+  }
   for (const path of [
     '/api/v1/auth/signup',
     '/api/v1/auth/password/add',

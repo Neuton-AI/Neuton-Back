@@ -178,6 +178,7 @@ export function createActionRateLimiter(options: {
     return new MemoryActionRateLimiter();
   }
   const redis = new Redis(options.redisUrl ?? env.UPSTASH_REDIS_URL, {
+    lazyConnect: true,
     enableOfflineQueue: false,
     enableReadyCheck: false,
     autoResendUnfulfilledCommands: false,
