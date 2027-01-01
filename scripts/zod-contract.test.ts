@@ -1,6 +1,11 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { z } from 'zod';
+import {
+  parseRequest,
+  RequestValidationError,
+} from '../src/http/parse-request.js';
 import { dateTimeSchema } from '../src/lib/dateTimeSchema.js';
 import { urlSchema } from '../src/lib/urlSchema.js';
 import {
@@ -63,4 +68,44 @@ test('URL validation preserves the supplied URL text', () => {
   const url = ' https://example.test/path ';
   assert.equal(urlSchema.parse(url), url);
   assert.equal(urlSchema.safeParse('not a URL').success, false);
+});
+
+test('parseRequest rejects null bytes in top-level, nested objects, and arrays without leaking input', () => {
+  const querySchema = z.object({
+    search: z.string().optional(),
+    nested: z
+      .object({
+        items: z.array(z.string()),
+      })
+      .optional(),
+  });
+
+  for (const payload of [
+    { search: 'milk\u0000' },
+    { nested: { items: ['ok', 'bad\u0000value'] } },
+  ]) {
+    assert.throws(
+      () => parseRequest(querySchema, payload),
+      (error: unknown) => {
+        assert.ok(error instanceof RequestValidationError);
+        assert.ok(error.details.length > 0);
+        for (const detail of error.details) {
+          assert.equal('input' in detail, false);
+        }
+        for (const issue of error.issues) {
+          assert.equal('input' in issue, false);
+        }
+        return true;
+      },
+    );
+  }
+
+  assert.throws(
+    () => parseRequest(z.string(), 'raw\u0000secret'),
+    (error: unknown) => {
+      assert.ok(error instanceof RequestValidationError);
+      assert.equal(JSON.stringify(error.details).includes('raw'), false);
+      return true;
+    },
+  );
 });
