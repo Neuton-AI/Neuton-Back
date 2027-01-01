@@ -4,6 +4,7 @@ import { forbidden } from '../../lib/errors.js';
 import type { ActorContext } from '../identity/contracts.js';
 import type {
   CompletedDocumentDto,
+  DownloadDisposition,
   PresignedDocumentDto,
 } from './contracts.js';
 import { UploadsPersistence } from './uploads.persistence.js';
@@ -68,12 +69,13 @@ export class UploadsService {
   async download(
     actor: ActorContext,
     path: string,
+    disposition: DownloadDisposition = 'inline',
   ): Promise<{ url: string; expiresIn: number }> {
     if (!path.startsWith(`${actor.shop.id}/`)) {
       throw forbidden('That file does not belong to this shop');
     }
     return {
-      url: await this.persistence.download(actor, path),
+      url: await this.persistence.download(actor, path, disposition),
       expiresIn: 3600,
     };
   }

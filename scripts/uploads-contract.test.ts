@@ -87,7 +87,19 @@ test('signed downloads preserve the URL, expiry and validation envelope', async 
     assert.equal(signed.headers['x-trace-id'], undefined);
     assert.deepEqual(successBody, { url, expiresIn: 3600 });
     assert.equal(download.mock.callCount(), 1);
-    assert.equal(download.mock.calls[0]?.arguments[1], path);
+    const [firstDownload] = download.mock.calls;
+    assert.ok(firstDownload);
+    assert.equal(firstDownload.arguments[1], path);
+    assert.equal(firstDownload.arguments[2], 'inline');
+
+    await post({ path, disposition: 'attachment' }).expect(200);
+    assert.equal(download.mock.callCount(), 2);
+    const secondDownload = download.mock.calls[1];
+    assert.ok(secondDownload);
+    assert.equal(secondDownload.arguments[2], 'attachment');
+
+    await post({ path, disposition: 'invalid' }).expect(400);
+    assert.equal(download.mock.callCount(), 2);
 
     downloadResult = () => Promise.reject(new Error('private storage detail'));
     const failed = await post({ path }).expect(500);
@@ -100,7 +112,7 @@ test('signed downloads preserve the URL, expiry and validation envelope', async 
       },
     });
     assert.ok(!failed.text.includes('private storage detail'));
-    assert.equal(download.mock.callCount(), 2);
+    assert.equal(download.mock.callCount(), 3);
   } finally {
     await close();
   }

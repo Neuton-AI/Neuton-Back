@@ -52,12 +52,14 @@ const receiptJob = {
   uploadedBy: USER,
   kind: 'receipt',
 } satisfies MediaJobData;
+const JPEG_SAMPLE = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00]);
+const PDF_SAMPLE = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
 const sources = [0, 1, 2, 3].map((index) => ({
   sourceId: `${index + 4}4444444-4444-4444-4444-444444444444`,
   storagePath: `${SHOP}/receipts/${index}.jpg`,
   contentType: index === 2 ? 'application/pdf' : 'image/jpeg',
   originalFilename: `${index}.jpg`,
-  byteSize: 2,
+  byteSize: 5,
 }));
 function upload(overrides = {}) {
   return {
@@ -88,7 +90,7 @@ function harness(row = upload()) {
       Promise.resolve(`https://upload.test/${path}`),
     getObjectMetadata: (path) =>
       Promise.resolve({
-        byteSize: 2,
+        byteSize: 5,
         contentType: requireTestValue(
           sources.find((source) => source.storagePath === path),
         ).contentType,
@@ -342,7 +344,11 @@ test('Member receipt and Admin recipe capture preserve the associated shop and r
       .expect(409);
     const worker: WorkerDeps = {
       db,
-      getObjectBytes: () => Promise.resolve(new Uint8Array(source.byteSize)),
+      getObjectBytes: () => {
+        const bytes = new Uint8Array(source.byteSize);
+        bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+        return Promise.resolve(bytes);
+      },
       searchProductForCountry: () => () => Promise.resolve([]),
       extractReceipt: () =>
         Promise.resolve({
@@ -635,7 +641,7 @@ test('missing later source prevents extraction and names the failed source', asy
     asyncTestResult(() => {
       if (path === requireTestValue(sources[2]).storagePath)
         throw new Error('NotFound');
-      return { byteSize: 2, contentType: 'image/jpeg' };
+      return { byteSize: 5, contentType: 'image/jpeg' };
     });
   await assert.rejects(
     completeDocument(h.deps, {
@@ -887,12 +893,14 @@ test('multi-image/PDF input preserves source order and PDF bytes', async () => {
     {
       getObjectBytes: (path) => {
         requested.push(path);
-        return Promise.resolve(
-          new Uint8Array([
-            sources.findIndex((source) => source.storagePath === path),
-            1,
-          ]),
+        const index = sources.findIndex(
+          (source) => source.storagePath === path,
         );
+        const bytes =
+          index === 2
+            ? new Uint8Array(PDF_SAMPLE)
+            : new Uint8Array([0xff, 0xd8, 0xff, 0xe0, index]);
+        return Promise.resolve(bytes);
       },
     },
     { shopId: SHOP, sources },
@@ -918,7 +926,7 @@ test('a missing source stops the worker before any partial extraction', async ()
         getObjectBytes: (path) => {
           if (path === requireTestValue(sources[1]).storagePath)
             throw new Error('Missing');
-          return Promise.resolve(new Uint8Array([0, 1]));
+          return Promise.resolve(new Uint8Array(JPEG_SAMPLE));
         },
       },
       { shopId: SHOP, sources },
@@ -944,12 +952,17 @@ test('a one-source group sends one inline part to Gemini', async () => {
   const source = requireTestValue(sources[0]);
   const input = await loadDocumentInput(
     {
-      getObjectBytes: () => Promise.resolve(new Uint8Array([0, 1])),
+      getObjectBytes: () => Promise.resolve(new Uint8Array(JPEG_SAMPLE)),
     },
     { shopId: SHOP, sources: [source] },
   );
   assert.deepEqual(documentParts(input), [
-    { inlineData: { mimeType: source.contentType, data: 'AAE=' } },
+    {
+      inlineData: {
+        mimeType: source.contentType,
+        data: Buffer.from(JPEG_SAMPLE).toString('base64'),
+      },
+    },
   ]);
 });
 

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 export const downloadSchema = z.object({
   path: z.string().trim().min(1).max(500),
+  disposition: z.enum(['inline', 'attachment']).default('inline'),
 });
+export type DownloadDisposition = z.infer<typeof downloadSchema>['disposition'];
 interface SignedSourceDto {
   sourceId: string;
   storagePath: string;

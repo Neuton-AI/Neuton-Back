@@ -808,7 +808,9 @@ export class RecipePhotosPersistence {
     }
 
     return {
-      url: await this.storage.createPresignedDownloadUrl(photo.storagePath),
+      url: await this.storage.createPresignedDownloadUrl(photo.storagePath, {
+        contentType: 'image/webp',
+      }),
       expiresIn: 3600,
     };
   }

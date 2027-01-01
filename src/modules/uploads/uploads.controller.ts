@@ -36,9 +36,7 @@ export class UploadsController {
     @CurrentActor() actor: ActorContext,
     @Body() body: unknown,
   ) {
-    return this.uploads.download(
-      actor,
-      parseRequest(downloadSchema, body).path,
-    );
+    const parsed = parseRequest(downloadSchema, body);
+    return this.uploads.download(actor, parsed.path, parsed.disposition);
   }
 }

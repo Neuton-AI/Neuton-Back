@@ -5,6 +5,7 @@ import {
   createDocumentPreview,
   previewStoragePath,
 } from '../../lib/documentPreviews.js';
+import { assertDocumentMagicBytes } from '../../lib/documentSignatures.js';
 import { badRequest } from '../../lib/errors.js';
 import {
   type DocumentInput,
@@ -126,6 +127,7 @@ export async function loadDocumentInput(
     if (bytes.byteLength !== source.byteSize) {
       throw badRequest('Document source size changed after submission');
     }
+    assertDocumentMagicBytes(bytes, source.contentType);
     documents.push({ mimeType: source.contentType, data: toBase64(bytes) });
   }
   if (!documents[0]) throw badRequest('Document has no sources');

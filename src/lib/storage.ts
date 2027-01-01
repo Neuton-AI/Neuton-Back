@@ -177,11 +177,48 @@ export async function createPresignedUploadUrl(
   );
 }
 
-export async function createPresignedDownloadUrl(key: string) {
+export interface PresignedDownloadOptions {
+  contentType?: string;
+  disposition?: 'inline' | 'attachment';
+  filename?: string | null;
+}
+
+function sanitizeDownloadFilename(filename: string | null | undefined): string {
+  const trimmed = filename?.trim() ?? '';
+  let cleaned = '';
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const code = trimmed.charCodeAt(index);
+    const char = trimmed.charAt(index);
+    if (char === '"' || char === '\\' || code === 10 || code === 13) {
+      continue;
+    }
+    cleaned += code >= 32 && code <= 126 ? char : '_';
+  }
+  const safe = cleaned.trim().slice(0, 120);
+  return safe.length > 0 ? safe : 'document';
+}
+
+export async function createPresignedDownloadUrl(
+  key: string,
+  options?: PresignedDownloadOptions,
+) {
+  const responseContentDisposition =
+    options?.disposition === 'attachment'
+      ? `attachment; filename="${sanitizeDownloadFilename(options.filename)}"`
+      : undefined;
   return observeStorage('document.sign', () =>
     getSignedUrl(
       r2,
-      new GetObjectCommand({ Bucket: env.R2_BUCKET_NAME, Key: key }),
+      new GetObjectCommand({
+        Bucket: env.R2_BUCKET_NAME,
+        Key: key,
+        ...(options?.contentType
+          ? { ResponseContentType: options.contentType }
+          : {}),
+        ...(responseContentDisposition
+          ? { ResponseContentDisposition: responseContentDisposition }
+          : {}),
+      }),
       {
         expiresIn: 3600,
       },

@@ -13,6 +13,7 @@ import {
 import { createPresignedDownloadUrl } from '../../lib/storage.js';
 import { hasShopPermission } from '../identity/authorization.js';
 import type { ActorContext } from '../identity/contracts.js';
+import type { DownloadDisposition } from './contracts.js';
 export const UPLOAD_SERVICES = Symbol('UPLOAD_SERVICES');
 export interface UploadServices extends MediaUploadDeps {
   createPresignedDownloadUrl: typeof createPresignedDownloadUrl;
@@ -37,12 +38,16 @@ export class UploadsPersistence {
   complete(input: Parameters<typeof completeDocument>[1]) {
     return completeDocument(this.services, input);
   }
-  async download(actor: ActorContext, path: string) {
+  async download(
+    actor: ActorContext,
+    path: string,
+    disposition: DownloadDisposition = 'inline',
+  ) {
     const shopId = actor.shop.id;
     const canViewReceipts = hasShopPermission(actor.role, 'receipts.view');
     const canViewRecipes = hasShopPermission(actor.role, 'recipes.view');
     const [upload] = await this.services.db
-      .select({ id: mediaUploads.id })
+      .select({ id: mediaUploads.id, sources: mediaUploads.sources })
       .from(mediaUploads)
       .where(
         and(
@@ -58,6 +63,21 @@ export class UploadsPersistence {
       )
       .limit(1);
     if (!upload) throw notFound('File not found');
-    return this.services.createPresignedDownloadUrl(path);
+    const matchedSource = upload.sources.find(
+      (source) =>
+        source.storagePath === path || source.preview?.storagePath === path,
+    );
+    const isPreview = matchedSource?.preview?.storagePath === path;
+    const contentType = isPreview
+      ? matchedSource.preview?.contentType
+      : matchedSource?.contentType;
+    const filename = isPreview
+      ? 'preview.webp'
+      : matchedSource?.originalFilename;
+    return this.services.createPresignedDownloadUrl(path, {
+      contentType,
+      disposition,
+      filename,
+    });
   }
 }

@@ -111,7 +111,7 @@ async function createScan(
           storagePath: `${shop.id}/recipes/${name}.jpg`,
           contentType: 'image/jpeg',
           originalFilename: null,
-          byteSize: 1,
+          byteSize: 4,
         },
       ],
     })
@@ -138,7 +138,8 @@ async function createScan(
   let extractions = 0;
   const deps: WorkerDeps = {
     db,
-    getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+    getObjectBytes: () =>
+      Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
     extractReceipt: () => {
       assert.fail('expected a recipe scan');
     },
