@@ -178,7 +178,6 @@ export class ShopsPersistence {
       .update(users)
       .set({
         fullName: body.fullName,
-        avatarUrl: body.avatarUrl,
         updatedAt: new Date(),
       })
       .where(eq(users.id, id))

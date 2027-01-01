@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { htmlFree } from '../../lib/safeText.js';
-import { urlSchema } from '../../lib/urlSchema.js';
 import type { ShopPermission } from '../identity/authorization.js';
 import type { ShopRole } from '../identity/contracts.js';
 import {
@@ -73,7 +72,6 @@ export const createShopSchema = z.object({
 
 export const updateProfileSchema = z.object({
   fullName: htmlFree(z.string().trim().min(1).max(120)).nullable().optional(),
-  avatarUrl: z.string().trim().check(urlSchema).max(500).nullable().optional(),
 });
 
 export const passwordSchema = z.object({

@@ -5,7 +5,7 @@ import { shopBilling } from '../../db/schema/billing.js';
 import { shopMembers } from '../../db/schema/identity.js';
 import { env } from '../../env.js';
 import { AppError, forbidden } from '../../lib/errors.js';
-import { urlSchema } from '../../lib/urlSchema.js';
+import { httpsUrlSchema } from '../../lib/urlSchema.js';
 import type { ActorContext } from '../identity/contracts.js';
 import { renewalGraceDeadline } from './paddleEntitlement.js';
 import { type PaddleEnvironment, paddleRequest } from './paddleHttp.js';
@@ -23,11 +23,11 @@ const portalResponse = z.object({
   data: z.object({
     customer_id: paddleCustomerId,
     urls: z.object({
-      general: z.object({ overview: urlSchema }),
+      general: z.object({ overview: httpsUrlSchema }),
       subscriptions: z.array(
         z.object({
           id: paddleSubscriptionId,
-          update_subscription_payment_method: urlSchema.optional(),
+          update_subscription_payment_method: httpsUrlSchema.optional(),
         }),
       ),
     }),

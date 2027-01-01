@@ -6,7 +6,6 @@ import type {
 import type { SourcePreview } from '../../db/schema/uploads.js';
 import type { OrderPricingResult } from '../../lib/pricing.js';
 import { htmlFree } from '../../lib/safeText.js';
-import { urlSchema } from '../../lib/urlSchema.js';
 import {
   type RecipeGalleryPatchInput,
   type RecipePhotoDto,
@@ -130,7 +129,6 @@ const recipeIngredientSchema = z
 const recipeFields = z.object({
   name: htmlFree(z.string().trim().min(1).max(160)),
   description: htmlFree(z.string().trim().max(2_000)).nullable().optional(),
-  imageUrl: z.string().trim().check(urlSchema).max(500).nullable().optional(),
   categoryId: z.guid().nullable().optional(),
   prepTimeMinutes: z.coerce.number().int().min(0).max(10_000),
   yieldQuantity: z.coerce.number().positive().max(100_000),

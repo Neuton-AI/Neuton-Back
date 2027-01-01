@@ -7,7 +7,7 @@ import {
   RequestValidationError,
 } from '../src/http/parse-request.js';
 import { dateTimeSchema } from '../src/lib/dateTimeSchema.js';
-import { urlSchema } from '../src/lib/urlSchema.js';
+import { httpsUrlSchema, urlSchema } from '../src/lib/urlSchema.js';
 import {
   existingPasswordSchema,
   newPasswordSchema,
@@ -16,6 +16,7 @@ import {
   recipePatchSchema,
   recipeSchema,
 } from '../src/modules/recipes/contracts.js';
+import { updateProfileSchema } from '../src/modules/shops/contracts.js';
 
 test('recipe creation applies defaults and recipe patches retain omitted fields', () => {
   const name = 'Bread';
@@ -64,10 +65,49 @@ test('password limits count UTF-16 units', () => {
   );
 });
 
-test('URL validation preserves the supplied URL text', () => {
+test('URL validation preserves the supplied URL text and httpsUrlSchema requires HTTPS without credentials', () => {
   const url = ' https://example.test/path ';
   assert.equal(urlSchema.parse(url), url);
+  assert.equal(urlSchema.safeParse('http://localhost:3000').success, true);
   assert.equal(urlSchema.safeParse('not a URL').success, false);
+
+  assert.equal(
+    httpsUrlSchema.safeParse('https://customer-portal.paddle.com/?token=1')
+      .success,
+    true,
+  );
+  for (const invalid of [
+    'http://example.test',
+    'javascript:alert(1)',
+    'https://user:pass@example.test',
+    'not a URL',
+  ]) {
+    assert.equal(httpsUrlSchema.safeParse(invalid).success, false, invalid);
+  }
+
+  const parsedRecipe = recipeSchema.parse({
+    name: 'Cake',
+    imageUrl: 'https://evil.example/x.png',
+    ingredients: [
+      {
+        extractedName: 'Flour',
+        rawMaterialName: 'flour',
+        quantity: 1,
+        rawSrcUnit: 'kg',
+      },
+    ],
+  });
+  assert.equal('imageUrl' in parsedRecipe, false);
+  const parsedPatch = recipePatchSchema.parse({
+    name: 'Cake',
+    imageUrl: 'https://evil.example/x.png',
+  });
+  assert.equal('imageUrl' in parsedPatch, false);
+  const parsedProfile = updateProfileSchema.parse({
+    fullName: 'Ari',
+    avatarUrl: 'https://evil.example/a.png',
+  });
+  assert.equal('avatarUrl' in parsedProfile, false);
 });
 
 test('parseRequest rejects null bytes in top-level, nested objects, and arrays without leaking input', () => {

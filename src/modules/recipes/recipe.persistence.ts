@@ -162,7 +162,6 @@ export class RecipePersistence {
           shopId,
           name: input.name,
           description: input.description ?? null,
-          imageUrl: input.imageUrl ?? null,
           categoryId: input.categoryId ?? null,
           prepTimeMinutes: input.prepTimeMinutes,
           yieldQuantity: quantity(input.yieldQuantity),
@@ -195,7 +194,6 @@ export class RecipePersistence {
     if (input.name !== undefined) patch.name = input.name;
     if (input.description !== undefined)
       patch.description = input.description ?? null;
-    if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl ?? null;
     if (input.categoryId !== undefined)
       patch.categoryId = input.categoryId ?? null;
     if (input.prepTimeMinutes !== undefined)
