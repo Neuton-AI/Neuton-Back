@@ -141,8 +141,12 @@ function supportsCredentialJson(request: HttpRequest) {
   if (encoding !== 'identity' || !request.is('application/json')) return false;
   const contentType = request.headers['content-type'];
   if (!contentType) return false;
-  const charset = new MIMEType(contentType).params.get('charset');
-  return !charset || charset.toLowerCase() === 'utf-8';
+  try {
+    const charset = new MIMEType(contentType).params.get('charset');
+    return !charset || charset.toLowerCase() === 'utf-8';
+  } catch {
+    return false;
+  }
 }
 
 async function rejectUnsupportedCredentialBody(request: HttpRequest) {

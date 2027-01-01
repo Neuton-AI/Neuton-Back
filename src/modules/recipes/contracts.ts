@@ -141,16 +141,16 @@ const recipeFields = z.object({
     .array(
       z.object({
         stepNumber: z.number().int().positive(),
-        instruction: htmlFree(z.string().trim().min(1).max(20_000)),
+        instruction: htmlFree(z.string().trim().min(1).max(2_000)),
       }),
     )
-    .max(500)
+    .max(100)
     .refine(
       (steps) => steps.every((step, index) => step.stepNumber === index + 1),
       'Steps must be numbered in order',
     )
     .optional(),
-  ingredients: z.array(recipeIngredientSchema).min(1),
+  ingredients: z.array(recipeIngredientSchema).min(1).max(200),
 });
 
 export const recipeSchema = recipeFields.extend({
@@ -178,7 +178,7 @@ export type PreparedRecipeIngredient = Omit<
   appliedConversionFactor?: string | null;
 };
 export const verifyRecipeSchema = z.object({
-  ingredients: z.array(recipeIngredientSchema).min(1).optional(),
+  ingredients: z.array(recipeIngredientSchema).min(1).max(200).optional(),
 });
 export type VerifyRecipeInput = z.infer<typeof verifyRecipeSchema>;
 export const barcodePriceSchema = z.object({
