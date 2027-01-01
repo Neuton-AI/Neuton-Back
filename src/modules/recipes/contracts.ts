@@ -6,7 +6,6 @@ import type {
 import type { SourcePreview } from '../../db/schema/uploads.js';
 import type { OrderPricingResult } from '../../lib/pricing.js';
 import { htmlFree } from '../../lib/safeText.js';
-import { urlSchema } from '../../lib/urlSchema.js';
 import {
   type RecipeGalleryPatchInput,
   type RecipePhotoDto,
@@ -112,7 +111,7 @@ const recipeIngredientSchema = z
     generalPriceId: z.guid().nullable().optional(),
     extractedName: htmlFree(z.string().trim().min(1).max(160)),
     rawMaterialName: htmlFree(z.string().trim().min(1).max(160)),
-    quantity: z.coerce.number().positive(),
+    quantity: z.number().positive().max(999_999_999.999),
     rawSrcUnit: htmlFree(z.string().trim().min(1).max(24)),
     baseUnit: z.enum(['g', 'ml', 'each']).nullable().optional(),
     baseUnitAmount: z
@@ -130,7 +129,6 @@ const recipeIngredientSchema = z
 const recipeFields = z.object({
   name: htmlFree(z.string().trim().min(1).max(160)),
   description: htmlFree(z.string().trim().max(2_000)).nullable().optional(),
-  imageUrl: z.string().trim().check(urlSchema).max(500).nullable().optional(),
   categoryId: z.guid().nullable().optional(),
   prepTimeMinutes: z.coerce.number().int().min(0).max(10_000),
   yieldQuantity: z.coerce.number().positive().max(100_000),
@@ -141,16 +139,16 @@ const recipeFields = z.object({
     .array(
       z.object({
         stepNumber: z.number().int().positive(),
-        instruction: htmlFree(z.string().trim().min(1).max(20_000)),
+        instruction: htmlFree(z.string().trim().min(1).max(2_000)),
       }),
     )
-    .max(500)
+    .max(100)
     .refine(
       (steps) => steps.every((step, index) => step.stepNumber === index + 1),
       'Steps must be numbered in order',
     )
     .optional(),
-  ingredients: z.array(recipeIngredientSchema).min(1),
+  ingredients: z.array(recipeIngredientSchema).min(1).max(200),
 });
 
 export const recipeSchema = recipeFields.extend({
@@ -178,7 +176,7 @@ export type PreparedRecipeIngredient = Omit<
   appliedConversionFactor?: string | null;
 };
 export const verifyRecipeSchema = z.object({
-  ingredients: z.array(recipeIngredientSchema).min(1).optional(),
+  ingredients: z.array(recipeIngredientSchema).min(1).max(200).optional(),
 });
 export type VerifyRecipeInput = z.infer<typeof verifyRecipeSchema>;
 export const barcodePriceSchema = z.object({

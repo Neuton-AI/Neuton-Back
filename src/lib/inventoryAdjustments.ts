@@ -7,7 +7,9 @@ import {
   inventoryItems,
 } from '../db/schema/index.js';
 import type { TransactionalDatabase } from '../db/types.js';
-import { conflict, forbidden } from './errors.js';
+import { badRequest, conflict, forbidden } from './errors.js';
+
+const MAX_STOCK_QUANTITY = 999_999_999.999;
 
 export const inventoryAdjustmentKeySchema = z.guid();
 export const inventoryAdjustmentSchema = z.object({
@@ -15,7 +17,11 @@ export const inventoryAdjustmentSchema = z.object({
     .array(
       z.object({
         inventoryItemId: z.guid(),
-        deltaQuantity: z.coerce.number(),
+        deltaQuantity: z
+          .number()
+          .min(-MAX_STOCK_QUANTITY)
+          .max(MAX_STOCK_QUANTITY)
+          .refine((value) => value !== 0, 'Adjustment delta cannot be zero'),
       }),
     )
     .min(1)
@@ -72,7 +78,10 @@ export async function adjustInventory(
     }
     const ids = adjustments.map((item) => item.inventoryItemId);
     const owned = await tx
-      .select({ id: inventoryItems.id })
+      .select({
+        id: inventoryItems.id,
+        currentQuantity: inventoryItems.currentQuantity,
+      })
       .from(inventoryItems)
       .where(
         and(eq(inventoryItems.shopId, shopId), inArray(inventoryItems.id, ids)),
@@ -81,7 +90,17 @@ export async function adjustInventory(
       .for('update');
     if (owned.length !== ids.length)
       throw forbidden('Every inventory item must belong to this shop');
+    const quantityById = new Map(
+      owned.map((row) => [row.id, Number(row.currentQuantity)]),
+    );
     for (const adjustment of adjustments) {
+      const current = quantityById.get(adjustment.inventoryItemId) ?? 0;
+      const next = Math.max(current + adjustment.deltaQuantity, 0);
+      if (!Number.isFinite(next) || next > MAX_STOCK_QUANTITY) {
+        throw badRequest(
+          'Resulting stock quantity exceeds the supported limit',
+        );
+      }
       await tx
         .update(inventoryItems)
         .set({

@@ -1,12 +1,22 @@
 import { z } from 'zod';
-import { htmlFree } from '../../lib/safeText.js';
-import { urlSchema } from '../../lib/urlSchema.js';
+import { htmlFree, isControlCharFree, isHtmlSafe } from '../../lib/safeText.js';
 import type { ShopPermission } from '../identity/authorization.js';
 import type { ShopRole } from '../identity/contracts.js';
 import {
   existingPasswordSchema,
   newPasswordSchema,
 } from '../identity/password-policy.js';
+
+const SUPPORTED_CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+const SUPPORTED_TIMEZONES = new Set([
+  'UTC',
+  ...Intl.supportedValuesOf('timeZone'),
+]);
+
+export function isSupportedCurrency(code: string): boolean {
+  return SUPPORTED_CURRENCIES.has(code);
+}
+
 export const shopSettingsSchema = z.object({
   name: htmlFree(z.string().trim().min(2).max(120)).optional(),
   slug: z
@@ -23,8 +33,24 @@ export const shopSettingsSchema = z.object({
   targetProfitMargin: z.coerce.number().min(0).max(999).optional(),
   hourlyLaborCost: z.coerce.number().min(0).max(100_000).optional(),
   deliveryBaseFee: z.coerce.number().min(0).max(100_000).optional(),
-  currency: htmlFree(z.string().trim().length(3).toUpperCase()).optional(),
-  timezone: htmlFree(z.string().trim().min(1).max(80)).optional(),
+  currency: htmlFree(z.string().trim().length(3).toUpperCase())
+    .refine(
+      (value) =>
+        !isHtmlSafe(value) ||
+        !isControlCharFree(value) ||
+        SUPPORTED_CURRENCIES.has(value),
+      'Enter a supported ISO 4217 currency code',
+    )
+    .optional(),
+  timezone: htmlFree(z.string().trim().min(1).max(80))
+    .refine(
+      (value) =>
+        !isHtmlSafe(value) ||
+        !isControlCharFree(value) ||
+        SUPPORTED_TIMEZONES.has(value),
+      'Enter a valid IANA time zone',
+    )
+    .optional(),
 });
 
 export const deleteShopSchema = z
@@ -52,7 +78,6 @@ export const createShopSchema = z.object({
 
 export const updateProfileSchema = z.object({
   fullName: htmlFree(z.string().trim().min(1).max(120)).nullable().optional(),
-  avatarUrl: z.string().trim().check(urlSchema).max(500).nullable().optional(),
 });
 
 export const passwordSchema = z.object({

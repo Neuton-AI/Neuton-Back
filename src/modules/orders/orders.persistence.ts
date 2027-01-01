@@ -30,6 +30,7 @@ import { lockInventoryRows } from '../../lib/inventory.js';
 import { baseUnitsPerStockUnit } from '../../lib/inventoryBaseUnits.js';
 import { money, quantity as qty, toNumber } from '../../lib/money.js';
 import { recipeIngredientUnitCost } from '../../lib/recipeCostQuery.js';
+import { escapeLikePattern } from '../../lib/recipeName.js';
 import { retryTransaction } from '../../lib/transactionRetry.js';
 import type {
   CreateOrderInput,
@@ -131,7 +132,8 @@ export class OrdersPersistence {
     if (query.from) conditions.push(sql`${orders.orderDate} >= ${query.from}`);
     if (query.to) conditions.push(sql`${orders.orderDate} <= ${query.to}`);
     if (query.search) {
-      conditions.push(sql`${orders.customerName} ilike ${`%${query.search}%`}`);
+      const pattern = `%${escapeLikePattern(query.search)}%`;
+      conditions.push(sql`${orders.customerName} ILIKE ${pattern} ESCAPE '\\'`);
     }
     if (query.status) conditions.push(eq(orders.status, query.status));
     const rows = await this.database

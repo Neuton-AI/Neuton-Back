@@ -5,6 +5,11 @@ import { getTableConfig } from 'drizzle-orm/pg-core';
 import postgres from 'postgres';
 import { generalPrices, recipeIngredients } from '../src/db/schema/catalog.js';
 import { parseRecipeExtraction, RECIPE_SCHEMA } from '../src/lib/gemini.js';
+import {
+  recipePatchSchema,
+  recipeSchema,
+  verifyRecipeSchema,
+} from '../src/modules/recipes/contracts.js';
 import { requireTestValue } from './support/requireTestValue.js';
 import {
   skipWithoutDisposableDatabase,
@@ -60,6 +65,69 @@ test('recipe extraction schema is valid JSON and preserves ordered steps and ren
     baseUnitAmount: null,
   });
   assert.deepEqual(parseRecipeExtraction({}).steps, []);
+});
+
+test('recipe contracts cap ingredients at 200 and steps at 100 x 2000 chars', () => {
+  const ingredient = {
+    extractedName: 'Flour',
+    rawMaterialName: 'flour',
+    quantity: 1,
+    rawSrcUnit: 'kg',
+  };
+  const validIngredients = Array.from({ length: 200 }, () => ingredient);
+  const tooManyIngredients = Array.from({ length: 201 }, () => ingredient);
+  const validSteps = Array.from({ length: 100 }, (_, index) => ({
+    stepNumber: index + 1,
+    instruction: 'a'.repeat(2_000),
+  }));
+  const tooManySteps = Array.from({ length: 101 }, (_, index) => ({
+    stepNumber: index + 1,
+    instruction: 'Mix',
+  }));
+
+  assert.equal(
+    recipeSchema.safeParse({
+      name: 'Bounded Recipe',
+      ingredients: validIngredients,
+      steps: validSteps,
+    }).success,
+    true,
+  );
+  assert.equal(
+    recipeSchema.safeParse({
+      name: 'Too Many Ingredients',
+      ingredients: tooManyIngredients,
+    }).success,
+    false,
+  );
+  assert.equal(
+    recipePatchSchema.safeParse({ ingredients: tooManyIngredients }).success,
+    false,
+  );
+  assert.equal(
+    verifyRecipeSchema.safeParse({ ingredients: validIngredients }).success,
+    true,
+  );
+  assert.equal(
+    verifyRecipeSchema.safeParse({ ingredients: tooManyIngredients }).success,
+    false,
+  );
+  assert.equal(
+    recipeSchema.safeParse({
+      name: 'Too Many Steps',
+      ingredients: [ingredient],
+      steps: tooManySteps,
+    }).success,
+    false,
+  );
+  assert.equal(
+    recipeSchema.safeParse({
+      name: 'Overlong Step',
+      ingredients: [ingredient],
+      steps: [{ stepNumber: 1, instruction: 'a'.repeat(2_001) }],
+    }).success,
+    false,
+  );
 });
 
 test('general prices expose only the agreed columns and receipt-compatible decimals', () => {

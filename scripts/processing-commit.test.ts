@@ -56,7 +56,7 @@ test('processing success waits for the durable processed marker to commit', asyn
           storagePath: path,
           contentType: 'image/jpeg',
           originalFilename: null,
-          byteSize: 1,
+          byteSize: 4,
         },
       ],
     };
@@ -87,7 +87,8 @@ test('processing success waits for the durable processed marker to commit', asyn
     });
     const deps: WorkerDeps = {
       db: fakeDatabase,
-      getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+      getObjectBytes: () =>
+        Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
       extractRecipe: () => {
         assert.fail('expected receipt');
       },
@@ -170,7 +171,7 @@ test('overlapping receipt attempts release locks during Gemini and only the late
             storagePath: `${shop.id}/receipts/a.jpg`,
             contentType: 'image/jpeg',
             originalFilename: null,
-            byteSize: 1,
+            byteSize: 4,
           },
         ],
       })
@@ -215,7 +216,8 @@ test('overlapping receipt attempts release locks during Gemini and only the late
       });
       const deps: WorkerDeps = {
         db: database,
-        getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+        getObjectBytes: () =>
+          Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
         extractRecipe: () => {
           assert.fail('expected receipt');
         },
@@ -301,7 +303,7 @@ test('recipe scan saves converted flour, rolls back observations on failure, and
             storagePath: `${shop.id}/recipes/${name}.jpg`,
             contentType: 'image/jpeg',
             originalFilename: null,
-            byteSize: 1,
+            byteSize: 4,
           },
         ],
       })
@@ -355,7 +357,8 @@ test('recipe scan saves converted flour, rolls back observations on failure, and
   ) => {
     const deps: WorkerDeps = {
       db: database,
-      getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+      getObjectBytes: () =>
+        Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
       extractReceipt: () => {
         assert.fail('expected a recipe scan');
       },
@@ -608,7 +611,7 @@ test('processing summary separates last completed and failed stages and records 
         storagePath: path,
         contentType: 'image/jpeg',
         originalFilename: null,
-        byteSize: 1,
+        byteSize: 4,
       },
     ],
   };
@@ -635,7 +638,8 @@ test('processing summary separates last completed and failed stages and records 
   } = {};
   const deps: WorkerDeps = {
     db: fakeDatabase,
-    getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+    getObjectBytes: () =>
+      Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
     extractRecipe: () => {
       assert.fail('expected receipt');
     },
@@ -765,7 +769,7 @@ test('processing summary matches stored PostgreSQL rows across fallback success,
             storagePath: `${shop.id}/receipts/${receipt.id}.jpg`,
             contentType: 'image/jpeg',
             originalFilename: null,
-            byteSize: 1,
+            byteSize: 4,
           },
         ],
       })
@@ -799,7 +803,8 @@ test('processing summary matches stored PostgreSQL rows across fallback success,
     const successFixture = await createReceiptFixture();
     const deps: WorkerDeps = {
       db: database,
-      getObjectBytes: () => Promise.resolve(new Uint8Array([1])),
+      getObjectBytes: () =>
+        Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
       extractRecipe: () => {
         assert.fail('expected receipt');
       },

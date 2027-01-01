@@ -45,7 +45,7 @@ export interface BuildAppOptions {
 export function buildApp(options: BuildAppOptions = {}) {
   return createHttpApplication(AppModule, {
     origins: [...corsOrigins, ...sessionOrigins],
-    bodyLimit: env.MAX_UPLOAD_BYTES,
+    bodyLimit: env.JSON_BODY_LIMIT_BYTES,
     rateLimit: { max: env.RATE_LIMIT_MAX, windowMs: env.RATE_LIMIT_WINDOW },
     trustProxy: env.TRUST_PROXY,
     ...(options.logger === false

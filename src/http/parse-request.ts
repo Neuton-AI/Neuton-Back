@@ -179,10 +179,58 @@ export class RequestValidationError extends ZodError {
   }
 }
 
+const NULL_BYTE_MESSAGE = 'Null bytes are not allowed';
+
+function collectNullByteIssues(
+  value: unknown,
+  path: PropertyKey[],
+  issues: z.core.$ZodIssue[],
+  seen: WeakSet<object>,
+): void {
+  if (typeof value === 'string') {
+    if (value.includes('\u0000')) {
+      issues.push({
+        code: 'custom',
+        path: [...path],
+        message: NULL_BYTE_MESSAGE,
+      });
+    }
+    return;
+  }
+  if (value === null || typeof value !== 'object') {
+    return;
+  }
+  if (seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      collectNullByteIssues(value[index], [...path, index], issues, seen);
+    }
+    return;
+  }
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.includes('\u0000')) {
+      issues.push({
+        code: 'custom',
+        path: [...path, key],
+        message: NULL_BYTE_MESSAGE,
+      });
+    }
+    collectNullByteIssues(entry, [...path, key], issues, seen);
+  }
+}
+
 export function parseRequest<Schema extends z.ZodType>(
   schema: Schema,
   input: unknown,
 ): z.output<Schema> {
+  const nullByteIssues: z.core.$ZodIssue[] = [];
+  collectNullByteIssues(input, [], nullByteIssues, new WeakSet<object>());
+  if (nullByteIssues.length > 0) {
+    throw new RequestValidationError(nullByteIssues);
+  }
   const result = schema.safeParse(input, {
     reportInput: true,
     error: legacyMessage,

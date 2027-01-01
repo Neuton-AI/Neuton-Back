@@ -10,7 +10,7 @@ import {
 import { workerLogger } from '../lib/logger/index.js';
 import type { ProcessingAttemptEvidence } from '../modules/processing/contracts.js';
 
-export type ReceiptProcessingStage =
+type ReceiptProcessingStage =
   | 'receipt.claim'
   | 'receipt.download'
   | 'receipt.extract'
@@ -20,7 +20,7 @@ export type ReceiptProcessingStage =
   | 'receipt.commit'
   | 'receipt.failure';
 
-export type RecipeProcessingStage =
+type RecipeProcessingStage =
   | 'recipe.claim'
   | 'recipe.download'
   | 'recipe.extract'
@@ -50,7 +50,7 @@ export function recordProcessingFallback(): void {
   if (tracker) tracker.fallback = true;
 }
 
-export function normalizeReceiptTotal(
+function normalizeReceiptTotal(
   totalAmount: number | null | undefined,
   currency: string | null | undefined,
 ):

@@ -23,7 +23,6 @@ import { ShopGuard } from '../identity/shop.guard.js';
 import {
   changeShopTeamRoleSchema,
   readShopInvitationsSchema,
-  searchShopAccountsSchema,
   sendShopInvitationSchema,
   shopInvitationIdSchema,
   shopTeamMembershipIdSchema,
@@ -79,16 +78,6 @@ export class ShopTeamController {
   @Header('Cache-Control', 'no-store')
   leaveShop(@CurrentActor() actor: ActorContext) {
     return this.team.leaveShop(actor);
-  }
-
-  @Post('accounts/search')
-  @HttpCode(200)
-  @Header('Cache-Control', 'no-store')
-  searchAccounts(@CurrentActor() actor: ActorContext, @Body() body: unknown) {
-    return this.team.searchAccounts(
-      actor,
-      parseRequest(searchShopAccountsSchema, body),
-    );
   }
 
   @Get('invitations')

@@ -103,7 +103,7 @@ function harness(
         sourceId: UPLOAD_ID,
         storagePath: STORAGE_PATH,
         contentType: 'image/jpeg',
-        byteSize: 2,
+        byteSize: 4,
         originalFilename: 'receipt.jpg',
       },
     ],
@@ -121,7 +121,8 @@ function harness(
   const deps: WorkerDeps = {
     db: testDatabase(db),
     searchProductForCountry: () => () => Promise.resolve([]),
-    getObjectBytes: () => Promise.resolve(new Uint8Array([104, 105])),
+    getObjectBytes: () =>
+      Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
     extractReceipt: (input) => {
       record(input.mimeType, input.data);
       return Promise.resolve(options.extractions?.receipt ?? null);
@@ -735,7 +736,7 @@ test('receipt: the document bytes are fetched by storage path and sent base64-en
     {
       storagePath: STORAGE_PATH,
       mimeType: 'image/jpeg',
-      data: Buffer.from([104, 105]).toString('base64'),
+      data: Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString('base64'),
     },
   ]);
 });
@@ -1746,4 +1747,23 @@ test('worker sweeps suppress empty successes, attribute partial failures, and av
   assert.equal(billingSummary.event.stage, 'billing.reconcile');
   assert.equal(billingSummary.event.processedCount, 1);
   assert.equal(billingSummary.event.failedCount, 1);
+});
+
+test('runJob: rejects mismatched or polyglot magic bytes before calling Gemini', async () => {
+  const html = new TextEncoder().encode('<html>not a jpeg</html>');
+  const source = requireTestValue(harness().jobData.sources[0]);
+  const { deps, job, jobData } = groupedHarness({
+    data: {
+      sources: [{ ...source, byteSize: html.byteLength }],
+    },
+  });
+  let geminiCalled = false;
+  deps.getObjectBytes = () => Promise.resolve(html);
+  deps.extractReceipt = () => {
+    geminiCalled = true;
+    return Promise.resolve(receipt());
+  };
+
+  await assert.rejects(() => runJob(jobData, job, deps), UnrecoverableError);
+  assert.equal(geminiCalled, false);
 });

@@ -62,6 +62,17 @@ function describeBodyParserStatus(status: unknown): ErrorResponse | undefined {
   }
 }
 
+function appErrorRetryAfter(error: AppError): number | undefined {
+  if (error.statusCode !== 429) return undefined;
+  if (typeof error.details !== 'object' || error.details === null) {
+    return undefined;
+  }
+  if (!('retryAfterSeconds' in error.details)) return undefined;
+  return typeof error.details.retryAfterSeconds === 'number'
+    ? error.details.retryAfterSeconds
+    : undefined;
+}
+
 function describeError(error: unknown, matched: boolean): ErrorResponse {
   if (error instanceof ZodError) {
     return {
@@ -78,6 +89,7 @@ function describeError(error: unknown, matched: boolean): ErrorResponse {
       code: error.code,
       message: error.message,
       details: error.statusCode < 500 ? error.details : undefined,
+      retryAfter: appErrorRetryAfter(error),
     };
   }
   if (isTransientDatabaseError(error)) {

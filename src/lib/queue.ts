@@ -111,8 +111,7 @@ export function getMediaQueue(): Queue<MediaJobData> {
   return queue;
 }
 
-export type QueueDispatchOutcome =
-  'queued' | 'reused' | 'retried' | 'unavailable';
+type QueueDispatchOutcome = 'queued' | 'reused' | 'retried' | 'unavailable';
 
 export interface EnqueueResult {
   queued: boolean;

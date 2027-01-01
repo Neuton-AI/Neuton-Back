@@ -13,9 +13,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
 import {
+  CONTROL_CHAR_MESSAGE,
   HTML_SAFE_MESSAGE,
   htmlFree,
+  isControlCharFree,
   isHtmlSafe,
+  stripControlChars,
   stripHtml,
 } from '../src/lib/safeText.js';
 
@@ -104,5 +107,42 @@ test('stripHtml: stray angle brackets are removed too, plain text is untouched',
     isHtmlSafe(stripHtml('<i>a</i> <b>b</b>')),
     true,
     'output upholds the invariant',
+  );
+});
+
+test('isControlCharFree and htmlFree: allow tabs, newlines, and carriage returns', () => {
+  const multiline = 'Step 1:\tMix flour\r\nStep 2:\nBake at 180C';
+  assert.equal(isControlCharFree(multiline), true);
+  const schema = htmlFree(z.string().trim().max(200));
+  const parsed = schema.safeParse(multiline);
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data, multiline);
+});
+
+test('htmlFree: rejects disallowed ASCII control chars with distinct message', () => {
+  const schema = z.object({
+    name: htmlFree(z.string().trim().max(160)),
+  });
+  for (const sample of [
+    'a\u0000b',
+    'a\u0007b',
+    'a\u000Bb',
+    'a\u001Fb',
+    'a\u007Fb',
+  ]) {
+    assert.equal(isControlCharFree(sample), false);
+    const issues = issuesOf(schema.safeParse({ name: sample }));
+    assert.equal(issues.length, 1);
+    const [issue] = issues;
+    assert.ok(issue);
+    assert.deepEqual(issue.path, ['name']);
+    assert.equal(issue.message, CONTROL_CHAR_MESSAGE);
+  }
+});
+
+test('stripControlChars: removes disallowed control chars while preserving whitespace controls', () => {
+  assert.equal(
+    stripControlChars('Hello\u0000\u0007\tWorld\r\nLine2\u001B\u007F'),
+    'Hello\tWorld\r\nLine2',
   );
 });

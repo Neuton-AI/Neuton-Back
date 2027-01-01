@@ -1,7 +1,11 @@
 import './support/testEnv.js';
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
+import request from 'supertest';
+import { buildApp } from '../src/app.js';
+import { env } from '../src/env.js';
 import { probeApplication } from './support/probeApp.js';
+import { readTestResponseField } from './support/testResponse.js';
 
 /**
  * N-115: `helmet({ contentSecurityPolicy: false })` shipped every Helmet
@@ -85,4 +89,26 @@ test('a 500 carries the CSP header', async () => {
 
   assert.equal(response.statusCode, 500, response.body);
   assertCspHeader(response.headers, '500');
+});
+
+test('buildApp enforces the 512 KB JSON body limit separately from MAX_UPLOAD_BYTES', async () => {
+  assert.equal(env.JSON_BODY_LIMIT_BYTES, 512 * 1024);
+  assert.equal(env.MAX_UPLOAD_BYTES, 15 * 1024 * 1024);
+  const fullApp = await buildApp({ logger: false });
+  try {
+    const oversized = JSON.stringify({
+      data: 'x'.repeat(env.JSON_BODY_LIMIT_BYTES + 1_024),
+    });
+    const response = await request(fullApp.getHttpServer())
+      .post('/api/v1/billing/webhooks/paddle/sandbox')
+      .set('content-type', 'application/json')
+      .send(oversized);
+    assert.equal(response.status, 413);
+    assert.equal(
+      readTestResponseField(response.body, 'error', 'code'),
+      'PAYLOAD_TOO_LARGE',
+    );
+  } finally {
+    await fullApp.close();
+  }
 });

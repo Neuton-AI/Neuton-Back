@@ -181,7 +181,7 @@ export async function matchesUploadHold(
   );
 }
 
-export type UploadHoldReleaseOutcome =
+type UploadHoldReleaseOutcome =
   'released' | 'already_released' | 'stale_attempt' | 'zero_rows_affected';
 
 export interface UploadHoldReleaseResult {

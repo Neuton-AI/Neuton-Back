@@ -141,6 +141,11 @@ const envSchema = z.object({
     .string()
     .default('http://localhost:5173,http://127.0.0.1:5173'),
   UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+  JSON_BODY_LIMIT_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(512 * 1024),
   MAX_UPLOAD_BYTES: z.coerce
     .number()
     .int()

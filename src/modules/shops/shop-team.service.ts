@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from '../../db/client.js';
 import { SHOP_ROLES } from '../../db/schema/enums.js';
 import {
+  shopBilling,
   shopInvitations,
   shopMembers,
   shops,
@@ -10,7 +11,11 @@ import {
 } from '../../db/schema/index.js';
 import { INVITABLE_SHOP_ROLES } from '../../db/schema/shop-invitations.js';
 import { recordAudit } from '../../lib/audit.js';
-import { conflict, forbidden, notFound } from '../../lib/errors.js';
+import { AppError, conflict, forbidden, notFound } from '../../lib/errors.js';
+import {
+  type ActionRateLimiter,
+  TEAM_INVITE_LIMITER,
+} from '../../lib/rateLimiter.js';
 import {
   hasShopPermission,
   requireShopPermission,
@@ -21,9 +26,7 @@ import type { SessionActor } from '../identity/session.guard.js';
 import { invitationEventChannel, SyncEvents } from '../sync/sync-events.js';
 import type {
   OutgoingShopInvitation,
-  SearchShopAccounts,
   SendShopInvitation,
-  ShopAccountMatch,
   ShopTeamMember,
   ShopTeamRole,
 } from './shop-team.contracts.js';
@@ -31,7 +34,10 @@ import { SHOPS_DATABASE } from './shops.persistence.js';
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type RecipientDecision = 'accepted' | 'declined';
-const accountSearchPageSize = 4;
+const TEAM_INVITE_USER_LIMIT = 10;
+const TEAM_INVITE_USER_WINDOW_MS = 15 * 60_000;
+const TEAM_INVITE_SHOP_LIMIT = 20;
+const TEAM_INVITE_SHOP_WINDOW_MS = 60 * 60_000;
 
 const invitationColumns = {
   id: shopInvitations.id,
@@ -133,13 +139,16 @@ async function resolvePending(
 export class ShopTeamService {
   private readonly database: Database;
   private readonly events: SyncEvents;
+  private readonly inviteLimiter: ActionRateLimiter;
 
   constructor(
     @Inject(SHOPS_DATABASE) database: Database,
     @Inject(SyncEvents) events: SyncEvents,
+    @Inject(TEAM_INVITE_LIMITER) inviteLimiter: ActionRateLimiter,
   ) {
     this.database = database;
     this.events = events;
+    this.inviteLimiter = inviteLimiter;
   }
 
   async roster(actor: ActorContext): Promise<{ members: ShopTeamMember[] }> {
@@ -264,69 +273,11 @@ export class ShopTeamService {
     this.events.changed(actor.shop.id);
   }
 
-  async searchAccounts(
-    actor: ActorContext,
-    { query, page }: SearchShopAccounts,
-  ) {
-    requireAnyTeamPermission(
-      actor.role,
-      'team.invite_member',
-      'team.invite_admin',
-    );
-    const shopId = actor.shop.id;
-    const rows = await this.database
-      .select({
-        id: users.id,
-        fullName: users.fullName,
-        email: users.email,
-        membershipId: shopMembers.id,
-        pendingId: shopInvitations.id,
-        total: sql`count(*) over ()`.mapWith(Number),
-      })
-      .from(users)
-      .leftJoin(
-        shopMembers,
-        and(eq(shopMembers.userId, users.id), eq(shopMembers.shopId, shopId)),
-      )
-      .leftJoin(
-        shopInvitations,
-        and(
-          eq(shopInvitations.recipientId, users.id),
-          eq(shopInvitations.shopId, shopId),
-          eq(shopInvitations.status, 'pending'),
-        ),
-      )
-      .where(
-        or(
-          sql`strpos(lower(${users.fullName}), lower(${query})) > 0`,
-          sql`strpos(lower(${users.email}), lower(${query})) > 0`,
-        ),
-      )
-      .orderBy(users.email)
-      .limit(accountSearchPageSize)
-      .offset((page - 1) * accountSearchPageSize);
-
-    const accounts = rows.map(
-      ({ id, fullName, email, membershipId, pendingId }): ShopAccountMatch => {
-        let eligibility: ShopAccountMatch['eligibility'] = 'eligible';
-        if (membershipId) eligibility = 'member';
-        else if (pendingId) eligibility = 'pending';
-        return { id, fullName, email, eligibility };
-      },
-    );
-    return {
-      accounts,
-      page,
-      pageCount: Math.ceil((rows[0]?.total ?? 0) / accountSearchPageSize),
-    };
-  }
-
   async outgoing(actor: ActorContext) {
     requireShopPermission(actor, 'team.view_invitations');
     const rows = await this.database
       .select({
         ...invitationColumns,
-        fullName: users.fullName,
         email: users.email,
       })
       .from(shopInvitations)
@@ -338,11 +289,39 @@ export class ShopTeamService {
         ),
       )
       .orderBy(desc(shopInvitations.createdAt), desc(shopInvitations.id));
-    return { invitations: rows.map(mapOutgoing) };
+    return {
+      invitations: rows.map((row) => mapOutgoing({ ...row, fullName: null })),
+    };
   }
 
   async send(actor: ActorContext, input: SendShopInvitation) {
     const shopId = actor.shop.id;
+    requireShopPermission(
+      actor,
+      input.offeredRole === 'admin'
+        ? 'team.invite_admin'
+        : 'team.invite_member',
+    );
+    const limitResult = await this.inviteLimiter.consume([
+      {
+        key: `user:${actor.user.id}`,
+        limit: TEAM_INVITE_USER_LIMIT,
+        windowMs: TEAM_INVITE_USER_WINDOW_MS,
+      },
+      {
+        key: `shop:${shopId}`,
+        limit: TEAM_INVITE_SHOP_LIMIT,
+        windowMs: TEAM_INVITE_SHOP_WINDOW_MS,
+      },
+    ]);
+    if (!limitResult.allowed) {
+      throw new AppError(
+        429,
+        'RATE_LIMIT_EXCEEDED',
+        'Too many invitation attempts. Try again later.',
+        { retryAfterSeconds: limitResult.retryAfterSeconds },
+      );
+    }
     return this.database.transaction(async (tx) => {
       const actingMembership = await lockActingMembership(tx, actor);
       requireShopPermission(
@@ -351,11 +330,32 @@ export class ShopTeamService {
           ? 'team.invite_admin'
           : 'team.invite_member',
       );
+      const [entitlement] = await tx
+        .select({ shopId: shopBilling.shopId })
+        .from(shopBilling)
+        .where(
+          and(
+            eq(shopBilling.shopId, shopId),
+            eq(shopBilling.plan, 'team'),
+            or(
+              isNull(shopBilling.accessUntil),
+              gt(shopBilling.accessUntil, sql`now()`),
+            ),
+          ),
+        )
+        .limit(1);
+      if (!entitlement) {
+        throw new AppError(
+          403,
+          'TEAM_PLAN_REQUIRED',
+          'Upgrade to the Team plan to invite teammates.',
+        );
+      }
 
       const [recipient] = await tx
-        .select({ fullName: users.fullName, email: users.email })
+        .select({ id: users.id, email: users.email })
         .from(users)
-        .where(eq(users.id, input.recipientId))
+        .where(eq(users.email, input.email))
         .for('key share');
       if (!recipient) throw notFound('Recipient account not found');
       const [membership] = await tx
@@ -364,7 +364,7 @@ export class ShopTeamService {
         .where(
           and(
             eq(shopMembers.shopId, shopId),
-            eq(shopMembers.userId, input.recipientId),
+            eq(shopMembers.userId, recipient.id),
           ),
         );
       if (membership)
@@ -374,7 +374,7 @@ export class ShopTeamService {
         .insert(shopInvitations)
         .values({
           shopId,
-          recipientId: input.recipientId,
+          recipientId: recipient.id,
           offeredRole: input.offeredRole,
         })
         .onConflictDoNothing({
@@ -385,9 +385,15 @@ export class ShopTeamService {
       if (!invite)
         throw conflict('This account already has a pending invitation');
       await tx.execute(
-        sql`select pg_notify(${invitationEventChannel}, ${input.recipientId})`,
+        sql`select pg_notify(${invitationEventChannel}, ${recipient.id})`,
       );
-      return { invitation: mapOutgoing({ ...invite, ...recipient }) };
+      return {
+        invitation: mapOutgoing({
+          ...invite,
+          fullName: null,
+          email: recipient.email,
+        }),
+      };
     });
   }
 

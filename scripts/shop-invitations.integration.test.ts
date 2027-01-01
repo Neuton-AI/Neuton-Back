@@ -20,8 +20,21 @@ process.env.APP_ORIGIN = origin;
 const outgoingPath = '/api/v1/shop/team/invitations';
 const inboxPath = '/api/v1/shop-invitations';
 const readPath = `${inboxPath}/read`;
-const searchPath = '/api/v1/shop/team/accounts/search';
 const rosterPath = '/api/v1/shop/team/members';
+
+async function setShopPlan(
+  connection: ReturnType<typeof postgres>,
+  shopId: string,
+  plan: 'free' | 'solo' | 'team',
+  accessUntil: Date | null = null,
+) {
+  await connection`
+    INSERT INTO shop_billing (shop_id, plan, access_until)
+    VALUES (${shopId}, ${plan}, ${accessUntil})
+    ON CONFLICT (shop_id) DO UPDATE
+    SET plan = EXCLUDED.plan, access_until = EXCLUDED.access_until
+  `;
+}
 
 function cookieFrom(response: request.Response, name: string) {
   const cookies = readIdentityTestCookies(response.headers['set-cookie']);
@@ -95,6 +108,7 @@ test('a committed invitation reaches only the connected recipient, without an ac
   timeout: 30_000,
 }, async (t) => {
   const { app, api, account, shop } = await invitationFixture();
+  const connection = postgres(requireTestValue(testDatabaseUrl));
   const abort = new AbortController();
   try {
     const [owner, recipient, other] = await Promise.all([
@@ -103,6 +117,7 @@ test('a committed invitation reaches only the connected recipient, without an ac
       account('Other account'),
     ]);
     const shopId = await shop(owner, 'Live invitations');
+    await setShopPlan(connection, shopId, 'team');
     const address = app.getHttpServer().address();
     assert.ok(typeof address === 'object' && address !== null);
     const { port } = address;
@@ -137,7 +152,7 @@ test('a committed invitation reaches only the connected recipient, without an ac
     await api
       .post(outgoingPath)
       .set({ ...owner.headers, 'x-shop-id': shopId })
-      .send({ recipientId: recipient.id, offeredRole: 'member' })
+      .send({ email: recipient.email, offeredRole: 'member' })
       .expect(201);
     assert.equal(
       await readRecipient(),
@@ -159,6 +174,7 @@ test('a committed invitation reaches only the connected recipient, without an ac
   } finally {
     abort.abort();
     await app.close();
+    await connection.end();
   }
 });
 
@@ -397,6 +413,7 @@ test('owner removal revokes existing access only in the selected shop and allows
     const owner = await account('Removal Owner');
     const teammate = await account('Removed Teammate');
     const shopId = await shop(owner, 'Removal Shop');
+    await setShopPlan(connection, shopId, 'team');
     const otherShopId = await shop(teammate, 'Teammate Own Shop');
     const ownerHeaders = { ...owner.headers, 'X-Shop-Id': shopId };
     const teammateHeaders = { ...teammate.headers, 'X-Shop-Id': shopId };
@@ -404,7 +421,7 @@ test('owner removal revokes existing access only in the selected shop and allows
       api
         .post(outgoingPath)
         .set(ownerHeaders)
-        .send({ recipientId: teammate.id, offeredRole: 'admin' })
+        .send({ email: teammate.email, offeredRole: 'admin' })
         .expect(201);
     const firstInvite = z
       .string()
@@ -601,111 +618,133 @@ test('Admin removal follows the locked target role during concurrent Owner promo
   }
 });
 
-test('actors with an invitation grant can search literal account fragments with scoped eligibility and pagination', {
+test('account search is removed, invitations require an active team plan, and rate limiting + null fullName apply', {
   skip: skipWithoutDisposableDatabase,
   timeout: 30000,
 }, async () => {
-  const events: unknown[] = [];
-  const { app, api, account, shop } = await invitationFixture((event) =>
-    events.push(event),
-  );
+  const { app, api, account, shop } = await invitationFixture();
   const connection = postgres(requireTestValue(testDatabaseUrl));
   try {
-    const owner = await account('Search Owner');
-    const admin = await account('Search Admin');
-    const member = await account('Search Member');
-    const outsider = await account('Other Search Owner');
-    const shopId = await shop(owner, 'Search Shop');
-    const otherShopId = await shop(outsider, 'Other Search Shop');
-    const prefix = `kin${randomUUID().slice(0, 8)}`;
-    const names = [
-      `Dana ${prefix}`,
-      `Dana ${prefix}`,
-      null,
-      `Noah ${prefix}`,
-      `Another ${prefix}`,
-    ];
-    const rows = await Promise.all(
-      names.map(async (fullName, index) => {
-        const [row] = await connection<{ id: string; email: string }[]>`
-        INSERT INTO users (email, full_name) VALUES (${`${prefix}-${index}@example.test`}, ${fullName}) RETURNING id, email
-      `;
-        assert.ok(row);
-        return row;
-      }),
-    );
-    const [knownMember, pending] = rows;
-    assert.ok(knownMember && pending);
-    await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES
-      (${shopId}, ${knownMember.id}, 'member'), (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${member.id}, 'member')`;
-    await connection`INSERT INTO shop_invitations (shop_id, recipient_id, offered_role) VALUES
-      (${shopId}, ${pending.id}, 'member')`;
-    const search = (
-      actor: typeof owner,
-      query: string,
-      page = 1,
-      scope = shopId,
-    ) =>
-      api
-        .post(searchPath)
-        .set({ ...actor.headers, 'X-Shop-Id': scope })
-        .send({ query, page });
+    const owner = await account('Gated Owner');
+    const member = await account('Gated Member');
+    const recipient = await account('Secret Full Name');
+    const shopId = await shop(owner, 'Plan Gated Shop');
+    const ownerHeaders = { ...owner.headers, 'X-Shop-Id': shopId };
+    await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES (${shopId}, ${member.id}, 'member')`;
 
-    await search(member, prefix).expect(403);
-    await search(admin, prefix, 1, otherShopId).expect(403);
-    await search(owner, prefix, 1, otherShopId).expect(403);
-    await search(owner, '   ').expect(400);
-    await search(owner, prefix, 0).expect(400);
-    const first = await search(owner, ` ${prefix.toUpperCase()} `)
-      .expect('Cache-Control', 'no-store')
-      .expect(200);
-    const adminResults = await search(admin, prefix).expect(200);
-    assert.deepEqual(adminResults.body, first.body);
-    assert.deepEqual(first.body, {
-      accounts: rows.slice(0, 4).map((row, index) => ({
-        id: row.id,
-        email: row.email,
-        fullName: names[index],
-        eligibility: ['member', 'pending', 'eligible', 'eligible'][index],
-      })),
-      page: 1,
-      pageCount: 2,
-    });
-    const next = await search(owner, prefix, 2).expect(200);
-    assert.deepEqual(
-      responseArray(next.body, 'accounts').map((row) =>
-        readTestResponseField(row, 'email'),
-      ),
-      [rows[4]?.email],
+    // Deleted endpoint must return 404
+    await api
+      .post('/api/v1/shop/team/accounts/search')
+      .set(ownerHeaders)
+      .send({ query: recipient.email, page: 1 })
+      .expect(404);
+
+    // Free shop -> 403 TEAM_PLAN_REQUIRED
+    const freeAttempt = await api
+      .post(outgoingPath)
+      .set(ownerHeaders)
+      .send({ email: recipient.email, offeredRole: 'member' })
+      .expect(403);
+    assert.equal(
+      readTestResponseField(freeAttempt.body, 'error', 'code'),
+      'TEAM_PLAN_REQUIRED',
     );
-    const byName = await search(owner, `DANA ${prefix.toUpperCase()}`).expect(
-      200,
+
+    // Solo shop -> 403 TEAM_PLAN_REQUIRED
+    await setShopPlan(connection, shopId, 'solo');
+    const soloAttempt = await api
+      .post(outgoingPath)
+      .set(ownerHeaders)
+      .send({ email: recipient.email, offeredRole: 'member' })
+      .expect(403);
+    assert.equal(
+      readTestResponseField(soloAttempt.body, 'error', 'code'),
+      'TEAM_PLAN_REQUIRED',
     );
-    assert.deepEqual(
-      responseArray(byName.body, 'accounts').map((row) =>
-        readTestResponseField(row, 'id'),
-      ),
-      [knownMember.id, pending.id],
+
+    // Expired team entitlement -> 403 TEAM_PLAN_REQUIRED
+    await setShopPlan(
+      connection,
+      shopId,
+      'team',
+      new Date(Date.now() - 60_000),
     );
-    const other = await search(outsider, prefix, 1, otherShopId).expect(200);
-    assert.ok(
-      responseArray(other.body, 'accounts').every(
-        (row) => readTestResponseField(row, 'eligibility') === 'eligible',
-      ),
+    const expiredAttempt = await api
+      .post(outgoingPath)
+      .set(ownerHeaders)
+      .send({ email: recipient.email, offeredRole: 'member' })
+      .expect(403);
+    assert.equal(
+      readTestResponseField(expiredAttempt.body, 'error', 'code'),
+      'TEAM_PLAN_REQUIRED',
     );
-    for (const special of ['%', '_', '\\']) {
-      const literal = await search(owner, `${prefix}${special}`).expect(200);
-      assert.deepEqual(readTestResponseField(literal.body, 'accounts'), []);
+
+    // Active team entitlement -> succeeds with normalized email and fullName: null
+    await setShopPlan(
+      connection,
+      shopId,
+      'team',
+      new Date(Date.now() + 3_600_000),
+    );
+    const created = await api
+      .post(outgoingPath)
+      .set(ownerHeaders)
+      .send({
+        email: `  ${recipient.email.toUpperCase()}  `,
+        offeredRole: 'member',
+      })
+      .expect(201);
+    const inviteId = z
+      .string()
+      .parse(readTestResponseField(created.body, 'invitation', 'id'));
+    assert.equal(
+      readTestResponseField(created.body, 'invitation', 'fullName'),
+      null,
+    );
+    assert.equal(
+      readTestResponseField(created.body, 'invitation', 'email'),
+      recipient.email,
+    );
+
+    // Downgraded solo shop can still view roster, view/cancel pending invites, and let members leave
+    await setShopPlan(connection, shopId, 'solo');
+    await api.get(rosterPath).set(ownerHeaders).expect(200);
+    const outgoing = await api.get(outgoingPath).set(ownerHeaders).expect(200);
+    assert.equal(
+      readTestResponseField(outgoing.body, 'invitations', 0, 'fullName'),
+      null,
+    );
+    await api
+      .delete(`${outgoingPath}/${inviteId}`)
+      .set(ownerHeaders)
+      .expect(204);
+    await api
+      .post('/api/v1/shop/team/leave')
+      .set({ ...member.headers, 'X-Shop-Id': shopId })
+      .expect(204);
+
+    // Per-user rate limit (10 / 15m): owner already made 4 calls above; 6 more succeed/404, 11th returns 429
+    await setShopPlan(connection, shopId, 'team');
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      await api
+        .post(outgoingPath)
+        .set(ownerHeaders)
+        .send({
+          email: `missing-${attempt}@example.test`,
+          offeredRole: 'member',
+        })
+        .expect(404);
     }
-    assert.ok(
-      events.some(
-        (event) =>
-          readTestResponseField(event, 'route') === searchPath &&
-          readTestResponseField(event, 'statusCode') === 200,
-      ),
+    const rateLimited = await api
+      .post(outgoingPath)
+      .set(ownerHeaders)
+      .send({ email: 'missing-over-limit@example.test', offeredRole: 'member' })
+      .expect(429);
+    assert.equal(
+      readTestResponseField(rateLimited.body, 'error', 'code'),
+      'RATE_LIMIT_EXCEEDED',
     );
-    assert.ok(!JSON.stringify(events).includes(prefix));
-    assert.ok(!JSON.stringify(events).includes(prefix.toUpperCase()));
+    assert.ok(Number(rateLimited.headers['retry-after']) >= 1);
   } finally {
     await app.close();
     await connection.end();
@@ -727,19 +766,21 @@ test('Admin and Owner can list both pending invitation roles only in their activ
     const foreignOwner = await account('Foreign Owner');
     const shopId = await shop(owner, 'Inviting Shop');
     const otherShopId = await shop(foreignOwner, 'Other Inviting Shop');
+    await setShopPlan(connection, shopId, 'team');
+    await setShopPlan(connection, otherShopId, 'team');
     await connection`INSERT INTO shop_members (shop_id, user_id, role) VALUES
       (${shopId}, ${admin.id}, 'admin'), (${shopId}, ${member.id}, 'member')`;
 
     const send = (
       actor: typeof owner,
-      recipientId: string,
+      email: string,
       offeredRole: string,
       scope = shopId,
     ) =>
       api
         .post(outgoingPath)
         .set({ ...actor.headers, 'X-Shop-Id': scope })
-        .send({ recipientId, offeredRole });
+        .send({ email, offeredRole });
     const list = (actor: typeof owner, scope = shopId) =>
       api.get(outgoingPath).set({ ...actor.headers, 'X-Shop-Id': scope });
 
@@ -751,25 +792,26 @@ test('Admin and Owner can list both pending invitation roles only in their activ
         Cookie: owner.headers.Cookie,
         'X-Shop-Id': shopId,
       })
-      .send({ recipientId: recipient.id, offeredRole: 'admin' })
+      .send({ email: recipient.email, offeredRole: 'admin' })
       .expect(403);
     for (const nonOwner of [member, foreignOwner]) {
-      await send(nonOwner, recipient.id, 'member').expect(403);
+      await send(nonOwner, recipient.email, 'member').expect(403);
     }
-    await send(admin, recipient.id, 'admin').expect(403);
+    await send(admin, recipient.email, 'admin').expect(403);
     await list(member).expect(403);
     await list(foreignOwner).expect(403);
     await list(owner, otherShopId).expect(403);
     await list(admin, otherShopId).expect(403);
-    await send(owner, recipient.id, 'admin', otherShopId).expect(403);
-    await send(owner, member.id, 'admin').expect(409);
-    await send(owner, recipient.id, 'owner').expect(400);
-    await send(owner, randomUUID(), 'member').expect(404);
+    await send(owner, recipient.email, 'admin', otherShopId).expect(403);
+    await send(owner, member.email, 'admin').expect(409);
+    await send(owner, recipient.email, 'owner').expect(400);
+    await send(owner, `missing-${randomUUID()}@example.test`, 'member').expect(
+      404,
+    );
 
-    const payload = { recipientId: recipient.id, offeredRole: 'admin' };
     const attempts = await Promise.all([
-      send(owner, recipient.id, 'admin'),
-      send(owner, recipient.id, 'admin'),
+      send(owner, recipient.email, 'admin'),
+      send(owner, recipient.email, 'admin'),
     ]);
     assert.deepEqual(
       attempts.map((response) => response.status).sort(),
@@ -788,12 +830,13 @@ test('Admin and Owner can list both pending invitation roles only in their activ
     );
     assert.deepEqual(invite, {
       id: readTestResponseField(created.body, 'invitation', 'id'),
-      ...payload,
-      fullName: 'Invite Recipient',
+      recipientId: recipient.id,
+      offeredRole: 'admin',
+      fullName: null,
       email: recipient.email,
       createdAt: readTestResponseField(created.body, 'invitation', 'createdAt'),
     });
-    await send(owner, memberRecipient.id, 'member').expect(201);
+    await send(owner, memberRecipient.email, 'member').expect(201);
     const ownerList = await list(owner).expect(200);
     const adminList = await list(admin).expect(200);
     assert.deepEqual(adminList.body, ownerList.body);
@@ -818,7 +861,7 @@ test('Admin and Owner can list both pending invitation roles only in their activ
     await cancel(admin, inviteId).expect(403);
     await cancel(admin, memberOfferId).expect(204);
     await cancel(admin, memberOfferId).expect(409);
-    const delegated = await send(admin, memberRecipient.id, 'member').expect(
+    const delegated = await send(admin, memberRecipient.email, 'member').expect(
       201,
     );
     assert.equal(
@@ -842,7 +885,7 @@ test('Admin and Owner can list both pending invitation roles only in their activ
         { pid: number }[]
       >`SELECT pg_backend_pid() AS pid FROM shops WHERE id = ${shopId} FOR UPDATE`;
       assert.ok(blocker);
-      const attempt = send(admin, memberRecipient.id, 'member').then(
+      const attempt = send(admin, memberRecipient.email, 'member').then(
         (response) => response.status,
       );
       await waitForBlockedTransactions(connection, blocker.pid, 1);
@@ -857,7 +900,9 @@ test('Admin and Owner can list both pending invitation roles only in their activ
       ),
       [invite],
     );
-    await send(foreignOwner, recipient.id, 'member', otherShopId).expect(201);
+    await send(foreignOwner, recipient.email, 'member', otherShopId).expect(
+      201,
+    );
     const otherList = await list(foreignOwner, otherShopId).expect(200);
     assert.deepEqual(
       responseArray(otherList.body, 'invitations').map((row) =>
@@ -889,18 +934,20 @@ test('reading displayed invitations affects only the signed-in recipient and pre
     const unrelated = await account('Other Recipient');
     const firstShopId = await shop(owner, 'First Shop');
     const secondShopId = await shop(owner, 'Second Shop');
-    const send = async (shopId: string, recipientId: string) => {
+    await setShopPlan(connection, firstShopId, 'team');
+    await setShopPlan(connection, secondShopId, 'team');
+    const send = async (shopId: string, email: string) => {
       const result = await api
         .post(outgoingPath)
         .set({ ...owner.headers, 'X-Shop-Id': shopId })
-        .send({ recipientId, offeredRole: 'member' })
+        .send({ email, offeredRole: 'member' })
         .expect(201);
       return z
         .string()
         .parse(readTestResponseField(result.body, 'invitation', 'id'));
     };
-    const firstId = await send(firstShopId, recipient.id);
-    const foreignId = await send(firstShopId, unrelated.id);
+    const firstId = await send(firstShopId, recipient.email);
+    const foreignId = await send(firstShopId, unrelated.email);
     const read = (invitationIds: string[]) =>
       api.post(readPath).set(recipient.headers).send({ invitationIds });
     const inbox = () => api.get(inboxPath).set(recipient.headers).expect(200);
@@ -917,7 +964,7 @@ test('reading displayed invitations affects only the signed-in recipient and pre
     assert.ok(displayed);
     assert.equal(displayed.id, firstId);
     assert.equal(displayed.readAt, null);
-    const lateId = await send(secondShopId, recipient.id);
+    const lateId = await send(secondShopId, recipient.email);
 
     await api
       .post(readPath)
@@ -992,6 +1039,7 @@ test('invitations resolve once across shop management and zero-shop recipient ro
     const admin = await account('Invitation Race Admin');
     const outsider = await account('Unrelated Owner');
     const shopId = await shop(owner, 'Invitation Race Shop');
+    await setShopPlan(connection, shopId, 'team');
     const otherShopId = await shop(outsider, 'Unrelated Shop');
     const ownerHeaders = { ...owner.headers, 'X-Shop-Id': shopId };
     const adminHeaders = { ...admin.headers, 'X-Shop-Id': shopId };
@@ -1013,7 +1061,7 @@ test('invitations resolve once across shop management and zero-shop recipient ro
       const response = await api
         .post(outgoingPath)
         .set(ownerHeaders)
-        .send({ recipientId: recipient.id, offeredRole })
+        .send({ email: recipient.email, offeredRole })
         .expect(201);
       return z
         .string()

@@ -169,6 +169,17 @@ test('stock batches rollback, serialize retries, reject payload reuse and foreig
         8,
         'admin replay applies once, member replay applies nothing',
       );
+
+      // Sequential positive adjustments exceeding numeric(12,3) fail with 400
+      const large = await send([
+        { inventoryItemId: first, deltaQuantity: 600_000_000 },
+      ]);
+      assert.equal(large.statusCode, 200, large.body);
+      const overflow = await send([
+        { inventoryItemId: first, deltaQuantity: 500_000_000 },
+      ]);
+      assert.equal(overflow.statusCode, 400, overflow.body);
+      assert.equal((await amounts())[first], 600_000_012);
     } finally {
       await admin.close();
       await member.close();

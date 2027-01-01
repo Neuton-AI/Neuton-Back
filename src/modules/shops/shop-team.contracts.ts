@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import type { ShopRole } from '../../db/schema/enums.js';
 import { INVITABLE_SHOP_ROLES } from '../../db/schema/shop-invitations.js';
+import { signupEmail } from '../identity/signup-fields.js';
 
 export const sendShopInvitationSchema = z
   .object({
-    recipientId: z.guid(),
+    email: signupEmail,
     offeredRole: z.enum(INVITABLE_SHOP_ROLES),
   })
   .strict();
@@ -24,31 +25,12 @@ export const readShopInvitationsSchema = z
   })
   .strict();
 
-export const searchShopAccountsSchema = z
-  .object({
-    query: z
-      .string()
-      .trim()
-      .min(1)
-      .max(320)
-      .refine((query) => !query.includes('\0')),
-    page: z.number().int().positive().max(1_000_000).default(1),
-  })
-  .strict();
-
-export type SearchShopAccounts = z.infer<typeof searchShopAccountsSchema>;
-
-export interface ShopAccountMatch {
+export interface ShopTeamMember {
   id: string;
   fullName: string | null;
   email: string;
-  eligibility: 'eligible' | 'member' | 'pending';
+  role: ShopRole;
 }
-
-export type ShopTeamMember = Pick<
-  ShopAccountMatch,
-  'id' | 'fullName' | 'email'
-> & { role: ShopRole };
 
 export interface OutgoingShopInvitation {
   id: string;

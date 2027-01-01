@@ -31,7 +31,7 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
       sourceId: randomUUID(),
       storagePath: `${shopId}/receipts/${page}.jpg`,
       contentType: 'image/jpeg',
-      byteSize: 2,
+      byteSize: 4,
       originalFilename: `${page}.jpg`,
     }));
     await sql`insert into shops (country_code, id, name, slug, timezone) values ('ES', ${shopId}, 'Settlement', ${shopId}, 'UTC')`;
@@ -58,7 +58,8 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
       ...defaultWorkerDeps,
       db,
       createSourcePreview: undefined,
-      getObjectBytes: () => Promise.resolve(new Uint8Array([1, 2])),
+      getObjectBytes: () =>
+        Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
       extractReceipt: (
         document: Parameters<typeof defaultWorkerDeps.extractReceipt>[0],
       ) => {
@@ -229,7 +230,7 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
       db,
       createPresignedUploadUrl: (path: string) => Promise.resolve(path),
       getObjectMetadata: () =>
-        Promise.resolve({ contentType: 'image/jpeg', byteSize: 2 }),
+        Promise.resolve({ contentType: 'image/jpeg', byteSize: 4 }),
       enqueueMediaJob: (jobData: MediaJobData) => {
         recipeData = jobData;
         return Promise.resolve({
@@ -244,7 +245,7 @@ test('grouped receipt and recipe jobs settle once across redelivery and downgrad
         ...actor,
         body: {
           kind: 'recipe',
-          sources: [{ contentType: 'image/jpeg', byteSize: 2 }],
+          sources: [{ contentType: 'image/jpeg', byteSize: 4 }],
         },
       });
     const recipeUpload = await presign();

@@ -24,6 +24,7 @@ import {
   resolveEditedIngredients,
   type SavedRecipeIngredientConversion,
 } from '../../lib/recipeEdits.js';
+import { escapeLikePattern } from '../../lib/recipeName.js';
 import { saveScrapyPrice } from '../../lib/recipePriceFallback.js';
 import { assertRecipeCapacity } from '../billing/quota.persistence.js';
 import type {
@@ -161,7 +162,6 @@ export class RecipePersistence {
           shopId,
           name: input.name,
           description: input.description ?? null,
-          imageUrl: input.imageUrl ?? null,
           categoryId: input.categoryId ?? null,
           prepTimeMinutes: input.prepTimeMinutes,
           yieldQuantity: quantity(input.yieldQuantity),
@@ -194,7 +194,6 @@ export class RecipePersistence {
     if (input.name !== undefined) patch.name = input.name;
     if (input.description !== undefined)
       patch.description = input.description ?? null;
-    if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl ?? null;
     if (input.categoryId !== undefined)
       patch.categoryId = input.categoryId ?? null;
     if (input.prepTimeMinutes !== undefined)
@@ -362,8 +361,10 @@ export class RecipePersistence {
     if (!query.includeInactive) conditions.push(eq(recipes.isActive, true));
     if (!query.includeUnverified)
       conditions.push(eq(recipes.status, 'verified'));
-    if (query.search)
-      conditions.push(sql`${recipes.name} ilike ${`%${query.search}%`}`);
+    if (query.search) {
+      const pattern = `%${escapeLikePattern(query.search)}%`;
+      conditions.push(sql`${recipes.name} ILIKE ${pattern} ESCAPE '\\'`);
+    }
     const rows = await this.database
       .select()
       .from(recipes)

@@ -72,7 +72,7 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
         path.startsWith(`${shopId}/recipes/`),
         'only current recipe objects may be read',
       );
-      return Promise.resolve(new Uint8Array([1, 2]));
+      return Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
     },
     extractRecipe: () =>
       Promise.resolve({
@@ -133,7 +133,7 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
       getObjectMetadata: () =>
         Promise.resolve({
           contentType: 'image/jpeg',
-          byteSize: 2,
+          byteSize: 4,
         }),
       enqueueMediaJob: async (data: MediaJobData) => {
         const job = await queue.add(data.kind, data);
@@ -146,7 +146,7 @@ test('BullMQ drains the old worker and retires waiting, delayed and retried orde
       ...actor,
       body: {
         kind: 'recipe',
-        sources: [{ contentType: 'image/jpeg', byteSize: 2 }],
+        sources: [{ contentType: 'image/jpeg', byteSize: 4 }],
       },
     });
     const completed = await completeDocument(uploads, {
@@ -256,7 +256,8 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
     ...defaultWorkerDeps,
     db,
     createSourcePreview: undefined,
-    getObjectBytes: () => Promise.resolve(new Uint8Array([1, 2])),
+    getObjectBytes: () =>
+      Promise.resolve(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])),
     extractReceipt: async () => {
       if (++attempts === 2) await firstFailureObserved;
       throw new Error('Transient extraction failure');
@@ -280,7 +281,7 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
       getObjectMetadata: () =>
         Promise.resolve({
           contentType: 'image/jpeg',
-          byteSize: 2,
+          byteSize: 4,
         }),
       enqueueMediaJob: (data: MediaJobData) => enqueueMediaJobOn(queue, data),
     };
@@ -288,7 +289,7 @@ test('BullMQ keeps a receipt reservation through automatic retry and releases on
       ...actor,
       body: {
         kind: 'receipt',
-        sources: [{ contentType: 'image/jpeg', byteSize: 2 }],
+        sources: [{ contentType: 'image/jpeg', byteSize: 4 }],
       },
     });
     const observed = new Promise<void>((resolve, reject) => {
