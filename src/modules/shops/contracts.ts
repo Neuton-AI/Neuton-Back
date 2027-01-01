@@ -7,6 +7,17 @@ import {
   existingPasswordSchema,
   newPasswordSchema,
 } from '../identity/password-policy.js';
+
+const SUPPORTED_CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+const SUPPORTED_TIMEZONES = new Set([
+  'UTC',
+  ...Intl.supportedValuesOf('timeZone'),
+]);
+
+export function isSupportedCurrency(code: string): boolean {
+  return SUPPORTED_CURRENCIES.has(code);
+}
+
 export const shopSettingsSchema = z.object({
   name: htmlFree(z.string().trim().min(2).max(120)).optional(),
   slug: z
@@ -23,8 +34,18 @@ export const shopSettingsSchema = z.object({
   targetProfitMargin: z.coerce.number().min(0).max(999).optional(),
   hourlyLaborCost: z.coerce.number().min(0).max(100_000).optional(),
   deliveryBaseFee: z.coerce.number().min(0).max(100_000).optional(),
-  currency: htmlFree(z.string().trim().length(3).toUpperCase()).optional(),
-  timezone: htmlFree(z.string().trim().min(1).max(80)).optional(),
+  currency: htmlFree(z.string().trim().length(3).toUpperCase())
+    .refine(
+      (value) => SUPPORTED_CURRENCIES.has(value),
+      'Enter a supported ISO 4217 currency code',
+    )
+    .optional(),
+  timezone: htmlFree(z.string().trim().min(1).max(80))
+    .refine(
+      (value) => SUPPORTED_TIMEZONES.has(value),
+      'Enter a valid IANA time zone',
+    )
+    .optional(),
 });
 
 export const deleteShopSchema = z

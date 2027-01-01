@@ -12,7 +12,11 @@ import {
   SessionVerifier,
 } from '../src/modules/identity/identity.ports.js';
 import { DrizzleIdentityRepository } from '../src/modules/identity/identity.repository.js';
-import { createShopSchema } from '../src/modules/shops/contracts.js';
+import {
+  createShopSchema,
+  isSupportedCurrency,
+  shopSettingsSchema,
+} from '../src/modules/shops/contracts.js';
 import {
   SHOPS_DATABASE,
   ShopsPersistence,
@@ -202,6 +206,39 @@ test('shop settings require independent read and edit grants while personal prof
       readTestResponseField(edited.json(), 'shop', 'hourlyLaborCost'),
       '30.00',
     );
+    const validLocale = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/shop',
+      headers: headers(owner),
+      payload: { currency: 'ils', timezone: 'UTC' },
+    });
+    assert.equal(validLocale.statusCode, 200, validLocale.body);
+    assert.equal(
+      readTestResponseField(validLocale.json(), 'shop', 'currency'),
+      'ILS',
+    );
+    assert.equal(
+      readTestResponseField(validLocale.json(), 'shop', 'timezone'),
+      'UTC',
+    );
+    for (const badPayload of [
+      { currency: 'ZZZ' },
+      { currency: '123' },
+      { timezone: 'Not/Valid' },
+      { timezone: '+02:00' },
+    ]) {
+      const rejected = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/shop',
+        headers: headers(owner),
+        payload: badPayload,
+      });
+      assert.equal(
+        rejected.statusCode,
+        400,
+        `expected 400 for ${JSON.stringify(badPayload)}`,
+      );
+    }
     assert.equal(
       readTestResponseField(
         (await read(admin)).json(),
@@ -287,5 +324,33 @@ test('shop settings require independent read and edit grants while personal prof
     await connection`DELETE FROM shops WHERE id IN (${shopId}, ${foreignShopId})`;
     await connection`DELETE FROM users WHERE id IN ${connection(accounts.map((account) => account.id))}`;
     await connection.end();
+  }
+});
+
+test('shopSettingsSchema accepts UTC, IANA time zones, and ISO 4217 currencies and rejects invalid locales', () => {
+  for (const valid of [
+    { currency: 'USD', timezone: 'UTC' },
+    { currency: 'ils', timezone: 'Asia/Jerusalem' },
+    { currency: 'EUR', timezone: 'America/New_York' },
+  ]) {
+    assert.equal(
+      shopSettingsSchema.safeParse(valid).success,
+      true,
+      JSON.stringify(valid),
+    );
+  }
+  assert.equal(isSupportedCurrency('USD'), true);
+  assert.equal(isSupportedCurrency('ZZZ'), false);
+  for (const invalid of [
+    { currency: 'ZZZ' },
+    { currency: '123' },
+    { timezone: 'Not/Valid' },
+    { timezone: '+02:00' },
+  ]) {
+    assert.equal(
+      shopSettingsSchema.safeParse(invalid).success,
+      false,
+      JSON.stringify(invalid),
+    );
   }
 });
