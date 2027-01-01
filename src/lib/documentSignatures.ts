@@ -92,7 +92,7 @@ function matchesHeif(bytes: Uint8Array): boolean {
   return false;
 }
 
-export function hasValidDocumentMagicBytes(
+function hasValidDocumentMagicBytes(
   bytes: Uint8Array,
   contentType: string,
 ): boolean {
