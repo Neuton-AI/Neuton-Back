@@ -32,11 +32,6 @@ const exponentialBackoff = z.object({
 function retryDelays(): number[] {
   const attempts = DEFAULT_JOB_OPTIONS.attempts ?? 1;
   const backoff = exponentialBackoff.parse(DEFAULT_JOB_OPTIONS.backoff);
-  assert.equal(
-    backoff.type,
-    'exponential',
-    'this schedule only models exponential backoff',
-  );
   return Array.from({ length: Math.max(attempts - 1, 0) }, (_, i) =>
     Math.round(2 ** i * backoff.delay),
   );
