@@ -73,7 +73,7 @@ test('stock adjustment uses one transaction and a durable claim before applying 
   const h = await buildCatalogApp();
   const db = new FakeDb({
     'insert:inventoryAdjustmentBatches': [[{ id: KEY }]],
-    'select:inventoryItems': [[{ id: ID }]],
+    'select:inventoryItems': [[{ id: ID, currentQuantity: '0' }]],
   });
   h.use({ db, deleteObject: () => Promise.resolve(undefined) });
   try {

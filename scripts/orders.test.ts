@@ -661,3 +661,44 @@ test('POST /orders rejects a price override before pricing', async () => {
     await h.close();
   }
 });
+
+test('POST /orders returns 400 when computed order totals exceed numeric(10,2) bounds', async () => {
+  const expensiveRecipe = {
+    ...recipeRow,
+    prepTimeMinutes: 0,
+    yieldQuantity: '1',
+    targetMarginPct: '0',
+  };
+  const h = await harness('owner', {
+    'select:shops': [[TEST_SHOP]],
+    'select:recipes': [[expensiveRecipe]],
+    'select:recipeIngredients': [
+      [
+        {
+          recipeId: RECIPE_ID,
+          quantity: '1.000',
+          averageUnitCost: '50000000.00',
+        },
+      ],
+    ],
+  });
+  try {
+    const result = await h.post('/api/v1/orders', {
+      orderDate: '2026-11-20T12:00:00Z',
+      deliveryDate: '2026-11-20',
+      deliveryFee: 0,
+      items: [
+        {
+          recipeId: RECIPE_ID,
+          quantity: 3,
+          expectedUnitPrice: '50000000.00',
+        },
+      ],
+    });
+    assert.equal(result.status, 400);
+    assert.equal(orderError.parse(result.body).error.code, 'BAD_REQUEST');
+    assert.deepEqual(h.db.callsTo('insert', 'orders'), []);
+  } finally {
+    await h.close();
+  }
+});

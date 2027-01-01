@@ -111,7 +111,7 @@ const recipeIngredientSchema = z
     generalPriceId: z.guid().nullable().optional(),
     extractedName: htmlFree(z.string().trim().min(1).max(160)),
     rawMaterialName: htmlFree(z.string().trim().min(1).max(160)),
-    quantity: z.coerce.number().positive(),
+    quantity: z.number().positive().max(999_999_999.999),
     rawSrcUnit: htmlFree(z.string().trim().min(1).max(24)),
     baseUnit: z.enum(['g', 'ml', 'each']).nullable().optional(),
     baseUnitAmount: z

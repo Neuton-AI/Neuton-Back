@@ -35,6 +35,32 @@ import {
   type OrdersTransaction,
 } from './orders.persistence.js';
 
+const MAX_ORDER_MONEY = 99_999_999.99;
+
+function assertOrderTotalsWithinBounds(
+  totals: { totalAmount: number; totalCost: number; netProfit: number },
+  profitSnapshot?: string,
+): void {
+  const totalAmount = Number(money(totals.totalAmount));
+  const totalCost = Number(money(totals.totalCost));
+  const netProfit =
+    profitSnapshot !== undefined
+      ? Number(profitSnapshot)
+      : Number(money(totals.netProfit));
+  if (
+    !Number.isFinite(totalAmount) ||
+    !Number.isFinite(totalCost) ||
+    !Number.isFinite(netProfit) ||
+    totalAmount < 0 ||
+    totalCost < 0 ||
+    totalAmount > MAX_ORDER_MONEY ||
+    totalCost > MAX_ORDER_MONEY ||
+    Math.abs(netProfit) > MAX_ORDER_MONEY
+  ) {
+    throw badRequest('Order total exceeds the supported amount.');
+  }
+}
+
 function validateLinePricing(retailPrice: number, knownUnitCost: number): void {
   if (
     !Number.isFinite(retailPrice) ||
@@ -233,12 +259,7 @@ export class OrdersService {
       items: priced,
       deliveryFee: body.deliveryFee,
     });
-    if (
-      totals.totalAmount > 99_999_999.99 ||
-      totals.totalCost > 99_999_999.99
-    ) {
-      throw badRequest('Order total exceeds the supported amount.');
-    }
+    assertOrderTotalsWithinBounds(totals);
     const created = await this.persistence.create(
       shop.id,
       actor.user.id,
@@ -413,13 +434,7 @@ export class OrdersService {
         ),
       );
     }
-    if (
-      totals.totalAmount < 0 ||
-      totals.totalAmount > 99_999_999.99 ||
-      totals.totalCost > 99_999_999.99
-    ) {
-      throw badRequest('Order total exceeds the supported amount.');
-    }
+    assertOrderTotalsWithinBounds(totals, profitSnapshot);
     await this.persistence.edit(
       order,
       body,

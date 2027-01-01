@@ -7,11 +7,13 @@ import {
   RequestValidationError,
 } from '../src/http/parse-request.js';
 import { dateTimeSchema } from '../src/lib/dateTimeSchema.js';
+import { inventoryAdjustmentSchema } from '../src/lib/inventoryAdjustments.js';
 import { httpsUrlSchema, urlSchema } from '../src/lib/urlSchema.js';
 import {
   existingPasswordSchema,
   newPasswordSchema,
 } from '../src/modules/identity/password-policy.js';
+import { verifySchema } from '../src/modules/receipts/contracts.js';
 import {
   recipePatchSchema,
   recipeSchema,
@@ -26,7 +28,7 @@ test('recipe creation applies defaults and recipe patches retain omitted fields'
       {
         extractedName: 'Flour',
         rawMaterialName: 'Flour',
-        quantity: '2',
+        quantity: 2,
         rawSrcUnit: 'cup',
       },
     ],
@@ -147,5 +149,117 @@ test('parseRequest rejects null bytes in top-level, nested objects, and arrays w
       assert.equal(JSON.stringify(error.details).includes('raw'), false);
       return true;
     },
+  );
+});
+
+test('JSON body numeric fields enforce strict numbers and PostgreSQL numeric(p,s) bounds', () => {
+  const validId = '11111111-1111-4111-8111-111111111111';
+  for (const bad of [
+    '',
+    null,
+    true,
+    false,
+    '2',
+    0,
+    1_000_000_000,
+    -1_000_000_000,
+  ]) {
+    assert.equal(
+      inventoryAdjustmentSchema.safeParse({
+        adjustments: [{ inventoryItemId: validId, deltaQuantity: bad }],
+      }).success,
+      false,
+      `deltaQuantity=${JSON.stringify(bad)}`,
+    );
+  }
+  assert.equal(
+    inventoryAdjustmentSchema.safeParse({
+      adjustments: [
+        { inventoryItemId: validId, deltaQuantity: 999_999_999.999 },
+      ],
+    }).success,
+    true,
+  );
+
+  for (const bad of ['', null, true, false, '1']) {
+    assert.equal(
+      verifySchema.safeParse({
+        items: [{ id: validId, accepted: true, quantity: bad }],
+      }).success,
+      false,
+    );
+    assert.equal(
+      verifySchema.safeParse({
+        items: [{ id: validId, accepted: true, unitPrice: bad }],
+      }).success,
+      false,
+    );
+    assert.equal(
+      verifySchema.safeParse({
+        items: [{ id: validId, accepted: true, totalPrice: bad }],
+      }).success,
+      false,
+    );
+    assert.equal(
+      recipeSchema.safeParse({
+        name: 'Strict Recipe',
+        ingredients: [
+          {
+            extractedName: 'Flour',
+            rawMaterialName: 'flour',
+            quantity: bad,
+            rawSrcUnit: 'kg',
+          },
+        ],
+      }).success,
+      false,
+    );
+  }
+
+  assert.equal(
+    verifySchema.safeParse({
+      items: [
+        {
+          id: validId,
+          accepted: true,
+          quantity: 999_999_999.999,
+          unitPrice: 99_999_999.9999,
+          totalPrice: 9_999_999_999.99,
+        },
+      ],
+    }).success,
+    true,
+  );
+  assert.equal(
+    verifySchema.safeParse({
+      items: [{ id: validId, accepted: true, quantity: 1_000_000_000 }],
+    }).success,
+    false,
+  );
+  assert.equal(
+    verifySchema.safeParse({
+      items: [{ id: validId, accepted: true, unitPrice: 100_000_000 }],
+    }).success,
+    false,
+  );
+  assert.equal(
+    verifySchema.safeParse({
+      items: [{ id: validId, accepted: true, totalPrice: 10_000_000_000 }],
+    }).success,
+    false,
+  );
+  assert.equal(
+    recipeSchema.safeParse({
+      name: 'Overflow Recipe',
+      ingredients: [
+        {
+          extractedName: 'Flour',
+          rawMaterialName: 'flour',
+          quantity: 1_000_000_000,
+          rawSrcUnit: 'kg',
+        },
+      ],
+    }).success,
+    false,
   );
 });
